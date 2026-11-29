@@ -1338,6 +1338,9 @@ def cmd_institution(args):
     import getpass
     from . import institution_access as access, institution_web
     try:
+        expected_backup_id=getattr(args,"expected_backup_id",None)
+        if expected_backup_id is not None and args.action not in ("backup-check","backup-restore"):
+            raise access.AccessDenied("--expected-backup-id applies only to backup-check or backup-restore")
         if args.action == "serve":
             if not args.origin:
                 raise access.AccessDenied("--origin must be the exact HTTPS origin")
@@ -1347,14 +1350,15 @@ def cmd_institution(args):
         if args.action in ("backup-create","backup-check","backup-restore"):
             from . import institution_backup as backup
             if args.action == "backup-check":
-                result = backup.check(args.path)
+                result = backup.check(args.path,expected_backup_id=expected_backup_id)
             else:
                 if not args.destination:
                     raise access.AccessDenied("--destination is required")
                 if args.action == "backup-create":
                     result = backup.create(args.path,args.destination,services_stopped=args.confirm_services_stopped)
                 else:
-                    result = backup.restore(args.path,args.destination,services_stopped=args.confirm_services_stopped)
+                    result = backup.restore(args.path,args.destination,services_stopped=args.confirm_services_stopped,
+                                            expected_backup_id=expected_backup_id)
         elif args.action == "lifecycle-preflight":
             from . import institution_lifecycle_preflight as preflight
             result=preflight.check(args.path,services_stopped=args.confirm_services_stopped,expect_restored=args.expect_restored)
@@ -2069,6 +2073,7 @@ def main(argv=None):
     pin.add_argument("--protected-source-root",help="approved separate owner-only source projection directory (serve only)")
     pin.add_argument("--port", type=int, default=8767)
     pin.add_argument("--destination", help="new approved local backup or restored workspace directory")
+    pin.add_argument("--expected-backup-id",help="independently retained backup manifest digest (check or restore only)")
     pin.add_argument("--confirm-services-stopped", action="store_true", help="confirm gateway and all evaluation workers are stopped before backup or restore")
     pin.add_argument("--expect-restored",action="store_true",help="require no retained live authorizations in lifecycle preflight")
     pin.add_argument("--as-of",type=int,help="approved retention preview Unix timestamp")
