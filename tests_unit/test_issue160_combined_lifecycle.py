@@ -160,6 +160,7 @@ def test_combined_native_committee_and_recovery(completed,tmp_path):
         assert not result["decision_grade"]
         recovered=preflight.check(restored,services_stopped=True,expect_restored=True)
         assert recovered["ok"] and recovered["restored_authorization_cleared"]
+        assert recovered["protected_metadata_checkpoint"]==initial["protected_metadata_checkpoint"]
         with pytest.raises(access.AccessDenied):
             ingestion.check(restored,token)
         with pytest.raises(access.AccessDenied):

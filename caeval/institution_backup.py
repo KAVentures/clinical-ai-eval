@@ -119,7 +119,8 @@ def _read_file(source, expected, target=None):
 
 
 def _sqlite_check(root):
-    """Read-only integrity and active-work checks. No implicit crash recovery."""
+    """Read-only integrity and active-work checks. Return protected checkpoint if present."""
+    checkpoint=None
     for rel,table,column in (("institution/access.sqlite3",None,None),
                              ("evaluation-jobs/jobs.sqlite3","jobs","status"),
                              ("candidate-collections/collections.sqlite3","collections","state")):
@@ -136,19 +137,11 @@ def _sqlite_check(root):
             if conn.execute("PRAGMA quick_check").fetchall()!=[("ok",)]:
                 raise buyer.BuyerError("workspace database failed integrity check")
             if rel=="institution/access.sqlite3":
-                from . import oversight_institution_inventory as protected_replay
+                from . import oversight_native_inventory_checkpoint as protected
                 try:
-                    protected_replay.inspect_connection(conn)
-                    from . import oversight_native_audit_inventory as protected_audit
-                    protected_audit.inspect_connection(conn)
-                    from . import oversight_native_source
-                    oversight_native_source.inspect_connection(conn)
-                    from . import oversight_native_study_lock
-                    oversight_native_study_lock.inspect_connection(conn)
-                    from . import oversight_committee_release
-                    oversight_committee_release.inspect_connection(conn)
-                    from . import oversight_native_federation_lock
-                    oversight_native_federation_lock.inspect_connection(conn)
+                    conn.execute("PRAGMA query_only=ON")
+                    conn.execute("BEGIN")
+                    checkpoint=protected.inspect_connection(conn)
                 except ValueError as exc:
                     raise buyer.BuyerError("protected research metadata integrity failure") from exc
                 for name,column in (("conversation_jobs","status"),("monitoring_occurrences","state"),("research_collections","state")):
@@ -163,6 +156,7 @@ def _sqlite_check(root):
             raise buyer.BuyerError("workspace database could not be verified") from exc
         finally:
             conn.close()
+    return checkpoint
 
 
 def _procurement_paths(root,source_root):
