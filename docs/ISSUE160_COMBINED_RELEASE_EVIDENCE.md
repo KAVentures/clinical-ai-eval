@@ -57,7 +57,9 @@ Two archives are needed:
 - issue160-payload-comparison-RUN-ATTEMPT: core-application.json,
   core-dependencies.json, signing-application.json, signing-dependencies.json.
 
-The second archive has an exact allowed member roster. Partial archives can
+The signing comparison step also reconciles both pairs on the runner before
+uploading them; this is a runner-local consistency check, not an independent
+release approval. The second archive has an exact allowed member roster. Partial archives can
 be inspected and are incomplete; ambiguous member names, duplicates, links,
 encrypted or unsupported members, excessive sizes and provider digest
 mismatches are refused. Never unpack or reserialize the downloaded archive
@@ -154,5 +156,7 @@ malformed ZIPs and CI step/run/attempt/asset identity. They are software
 checks, not clinical or external-service verification. In the development
 environment the 106 new tests passed using the exact previously committed
 application/dependency tools and reconstructed excerpts of the canonical
-CI and gate helpers. Full repository integration and genuine provider
+CI and gate helpers. The additional native acceptance integration tests exercise the original
+installed-acceptance validator without substituting a mocked pass. They have
+not been executed locally. Full repository integration and genuine provider
 artifact replay remain necessary; the full checkout was unavailable locally.

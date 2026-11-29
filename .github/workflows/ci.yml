@@ -194,6 +194,22 @@ jobs:
           RELEASE_ID="$(python -c 'import json; print(json.load(open("/tmp/approved-federation-wheels/release.json"))["release_id"])')"
           python tools/issue160_release_payload.py --repository . --bundle /tmp/approved-federation-wheels --approve-release "$RELEASE_ID" --source-commit "$SOURCE_COMMIT" --installed /tmp/clean-federation-release --output /tmp/issue160-payload-comparison/signing-application.json
           python tools/issue160_dependency_payload.py --bundle /tmp/approved-federation-wheels --approve-release "$RELEASE_ID" --installed /tmp/clean-federation-release --output /tmp/issue160-payload-comparison/signing-dependencies.json
+          # Reconcile the original comparison receipts before the upload.
+          # These are runner-local release IDs, not independent approvals.
+          python - "$SOURCE_COMMIT" "$RELEASE_ID" <<'PY'
+          import sys
+          from pathlib import Path
+          from tools import issue160_integration_gate as gate
+          from tools import issue160_payload_receipts as comparison
+
+          root = Path("/tmp/issue160-payload-comparison")
+          core = gate.read_json("/tmp/approved-wheels/release.json")["release_id"]
+          reports = {name: gate.read_json(root / name) for name in comparison.REPORT_NAMES}
+          result = comparison.assess(reports, sys.argv[1], {"core": core, "signing": sys.argv[2]})
+          print("Payload receipt consistency:", result["sha256"])
+          if not result["payload"]["required_payload_receipts_consistent"]:
+              sys.exit(3)
+          PY
 
       - name: Upload approved payload comparison evidence
         if: ${{ !cancelled() && (steps.core_payload_comparison.outcome == 'success' || steps.core_payload_comparison.outcome == 'failure' || steps.signing_payload_comparison.outcome == 'success' || steps.signing_payload_comparison.outcome == 'failure') }}
