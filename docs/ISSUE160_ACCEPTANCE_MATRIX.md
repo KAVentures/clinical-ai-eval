@@ -145,3 +145,10 @@ Together with the independent replay boundary suite, 212 cases passed.
 These are not full native integration or genuine Clinical AI Eval acceptance
 results. Repository DNS access was unavailable locally, so the complete native
 test suite and real CI artifact replay remain required.
+
+## Master issue requirement-level traceability
+
+For the complete 98-item proposed requirement map and exact source-review
+ordering across revisions, see [master traceability](ISSUE160_MASTER_TRACEABILITY.md).
+This extends the curated source inventory and does not establish semantic
+coverage, scientific qualification or independent release authorization.

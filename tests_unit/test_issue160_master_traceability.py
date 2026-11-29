@@ -12,7 +12,7 @@ import pytest
 
 from tools import issue160_capability_gate as cap
 from tools import issue160_integration_gate as gate
-from tools import issue160_requirement_traceability as trace
+from tools import issue160_master_traceability as trace
 
 
 CHECKLIST_PIN = "29212d31fc61e796eb7d85728f2e3ec3c169f0a369d61afb4487da673850d834"
