@@ -95,6 +95,17 @@ def render(directory, actor, plan_id, *, actions=False):
                             " of "+esc(evidence["planned_sites"])+" site receipts received. Site counts only.</p>")
                 body.append("<ul>"+"".join("<li>"+esc(k)+": "+esc(v)+"</li>" for k,v in
                             sorted(evidence["site_state_counts"].items()))+"</ul>")
+            for custody in row.get("federation_custody_reviews",[]):
+                status=custody["state"]
+                body.append("<p>Independent custody review: "+esc(status.replace("_"," "))+
+                            ". Not a clinical safety finding.</p>")
+                if custody["summary"] is not None:
+                    c=custody["summary"]["payload"]
+                    body.append("<ul>"+"".join("<li>"+esc(k.replace("_"," "))+": "+esc(v)+"</li>"
+                        for k,v in sorted(c["site_review_state_counts"].items()))+"</ul>")
+                    if c["requires_governance_review"]:
+                        body.append("<p><strong>Unresolved custody review: current committee sharing "
+                                    "is suppressed pending a governance decision. No live clinical action taken.</strong></p>")
         else:
             body.append("<p>Standalone research replay; native physician study provenance not established.</p>")
         body.extend([
@@ -128,7 +139,8 @@ def render(directory, actor, plan_id, *, actions=False):
                         "<button>Withdraw association</button></form>")
         if actions and actor["role"]=="admin":
             prior=publications.get(row["association_sha256"])
-            if prior is None and row["association_status"]=="acknowledged_metadata_only":
+            unresolved=any(c["state"]=="unresolved_custody_review" for c in row.get("federation_custody_reviews",[]))
+            if prior is None and row["association_status"]=="acknowledged_metadata_only" and not unresolved:
                 body.append("<form method=\'post\' action=\'/protected-replay-publish\'>"+
                     _hidden("csrf",actor["csrf"])+_hidden("plan_id",plan_id)+
                     _hidden("association",row["association_sha256"])+_hidden("expected_head",row["event_head_sha256"])+

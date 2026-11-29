@@ -205,7 +205,8 @@ def suite_projection(native_plan, handoffs):
     rows = _required(native_plan)
     grouped = {r["suite"]: [] for r in rows}
     for item in handoffs:
-        if item["association_status"] != "acknowledged_metadata_only":
+        if item["association_status"] != "acknowledged_metadata_only" or any(
+                row["state"]=="unresolved_custody_review" for row in item.get("federation_custody_reviews",[])):
             continue
         for job in item["handoff"]["payload"]["job_associations"]:
             for key in job["related_suites"]:

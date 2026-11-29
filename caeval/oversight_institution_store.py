@@ -166,6 +166,8 @@ def _history(conn, row):
                    "stored research event head or count differs from history")
     from . import oversight_native_federation_lock as federation_lock
     federation_lock.verify_association(conn,receipt)
+    from . import oversight_native_custody_registry as custody_registry
+    custody_registry.association_status(conn,receipt,events)
     return receipt, state, previous, events
 
 
@@ -307,11 +309,14 @@ def _view_row(conn, row, native, is_current):
         target = bound["payload"]["target_identity_sha256"]
         audit._require(handoff.scope(native, target) == bound, "research scope binding differs")
     effective = status if is_current or status == "withdrawn" else "native_scope_stale"
+    from . import oversight_native_custody_registry as custody_registry
+    custody = custody_registry.association_status(conn,receipt,events)
     return {
         "association_sha256": receipt["sha256"],
         "association_status": effective, "recorded_association_status": status,
         "event_head_sha256": head, "event_count": len(events),
         "handoff": metadata, "package_replayed_during_view": False,
+        **({"federation_custody_reviews":custody} if custody else {}),
         "stored_metadata_integrity_checked": True,
         "clinical_validation": False, "decision_grade": False, "deployment_authorized": False,
     }

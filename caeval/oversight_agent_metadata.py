@@ -119,7 +119,8 @@ def aggregate(directory, owner):
             status = view["association_status"]
             audit._require(status in ASSOCIATION_STATES, "unexpected protected association state")
             states[status] += 1
-            if status == "acknowledged_metadata_only":
+            if status == "acknowledged_metadata_only" and not any(
+                    r["state"]=="unresolved_custody_review" for r in view.get("federation_custody_reviews",[])):
                 for job in view["handoff"]["payload"]["job_associations"]:
                     value = job["computation_status"]
                     audit._require(value in COMPUTATION_STATES,

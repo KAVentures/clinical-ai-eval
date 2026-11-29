@@ -330,6 +330,10 @@ def inspect_connection(conn):
             audit._require(len(associations)<=store.MAX_ASSOCIATIONS,"native association limit exceeded")
             for row in associations:
                 verify_association(conn,store._read_receipt(row))
+        # Check the independent review inventory as part of the existing
+        # backup and retention validation, without changing old lock digests.
+        from . import oversight_native_custody_registry as custody_registry
+        custody_registry.inspect_connection(conn)
         return audit._seal(INVENTORY,{"registration_count":len(rows),"consumed_count":len(links),
             "registrations":heads,"eligible_for_automated_deletion":0,
             "external_locks_included":False,"source_packages_included":False,

@@ -12,6 +12,7 @@ from . import oversight_audit as audit
 from . import oversight_institution_store as store
 from . import oversight_native_federation_lock as registration
 from . import oversight_federation_custody_review as review
+from . import oversight_native_custody_registry as registry
 
 SCHEMA="protected-native-federation-custody-withdrawal/1"
 BASIS="protected-native-federation-custody-withdrawal-basis/1"
@@ -73,10 +74,11 @@ def withdraw(directory,actor,association,expected_association_head,
     with access.db(directory) as conn:
         store._actor(conn,actor,"admin")
         row=store._stored(conn,association)
-        receipt,status,head,_=store._history(conn,row)
+        receipt,status,head,events=store._history(conn,row)
         audit._require(actor["user_id"]!=row["owner"],"distinct administrator withdrawal required")
         audit._require(head==audit._digest(expected_association_head) and status!="withdrawn",
                        "current nonwithdrawn association head required")
+        admission=registry.require_report(conn,receipt,events,expected_lock,expected_report,actor)
     # Full expensive replay outside the mutation transaction.
     review.verify_report(lock,expected_lock,plan,expected_plan,recovery,expected_recovery,
         expected_terminal_head,site_pins,statements,review_pins,report,expected_report)
@@ -85,15 +87,21 @@ def withdraw(directory,actor,association,expected_association_head,
         conn.execute("BEGIN IMMEDIATE")
         store._actor(conn,actor,"admin")
         row=store._stored(conn,association)
-        latest,latest_status,latest_head,_=store._history(conn,row)
+        latest,latest_status,latest_head,latest_events=store._history(conn,row)
         audit._require(latest==receipt and latest_status==status and latest_head==head and
                        actor["user_id"]!=row["owner"],"native association changed during custody replay")
+        audit._require(registry.require_report(conn,latest,latest_events,expected_lock,expected_report,actor)
+                       ==admission,"native custody admission changed during replay")
         result=store._append(conn,actor,row,head,"withdraw",REASON,basis["sha256"])
-    return audit._seal(SCHEMA,{
-        "native_result":result,"withdrawal_basis":basis,"withdrawal_basis_sha256":basis["sha256"],
-        "custody_report_recomputed":True,"clinical_control_changed":False,
-        "historical_study_changed":False,"historical_committee_snapshots_changed":False,
-        "clinical_validation":False,"decision_grade":False,"deployment_authorized":False})
+        envelope=audit._seal(SCHEMA,{
+            "native_result":result,"withdrawal_basis":basis,"withdrawal_basis_sha256":basis["sha256"],
+            "custody_report_recomputed":True,"clinical_control_changed":False,
+            "historical_study_changed":False,"historical_committee_snapshots_changed":False,
+            "clinical_validation":False,"decision_grade":False,"deployment_authorized":False})
+        updated=store._stored(conn,association)
+        _,_,_,events=store._history(conn,updated)
+        registry.record_withdrawal(conn,receipt,events,envelope,expected_lock,actor)
+    return envelope
 
 
 def verify_withdrawal(directory,actor,association,expected_head,withdrawal,expected_withdrawal,
@@ -107,6 +115,11 @@ def verify_withdrawal(directory,actor,association,expected_head,withdrawal,expec
         receipt,state,head,events=store._history(conn,row)
         audit._require(state=="withdrawn" and head==audit._digest(expected_head),
                        "terminal withdrawal head required")
+        record=conn.execute("SELECT * FROM protected_custody_review_withdrawals WHERE association=?",
+                            (association,)).fetchone() if registry._tables(conn)==set(registry.TABLES) else None
+        audit._require(record is not None,"durable custody withdrawal receipt unavailable")
+        audit._require(registry._withdrawal(conn,record,receipt,events)==withdrawal,
+                       "withdrawal differs from durable native record")
     review.verify_report(lock,expected_lock,plan,expected_plan,recovery,expected_recovery,
         expected_terminal_head,site_pins,statements,review_pins,report,expected_report)
     p=audit._open(withdrawal,SCHEMA,expected_withdrawal)

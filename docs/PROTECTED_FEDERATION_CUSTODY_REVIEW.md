@@ -86,7 +86,28 @@ through an independent governed process before data collection.
 
     python -m caeval.oversight_federation_custody_review_cli freeze --lock PRIVATE/buyer-lock.json --lock-sha256 LOCK --spec PRIVATE/review-spec.json --output PRIVATE/review-plan.json
 
-Retain the plan and pin separately. Review keys are generated and
+Retain the plan and pin separately. In a native buyer workspace, the
+buyer lock must already be registered by its original custodian. A
+distinct active administrator must then register this exact review
+protocol **before the native buyer evidence association is attached**:
+
+    python -m caeval.oversight_native_federation_custody_cli --workspace WORKSPACE --user ADMIN register --lock PRIVATE/buyer-lock.json --lock-sha256 LOCK --review PRIVATE/review-plan.json --review-sha256 REVIEW --registration-basis-sha256 EXTERNAL_REGISTRATION_BASIS --confirm --output PRIVATE/native-review-registration.json
+
+The native record pins the original buyer lock registration, complete
+review plan digest, governed review window and external registration
+basis. It does not store the reviewer roster or its key material.
+The account's local audit order proves only that the native record
+precedes native attachment, not that it precedes real-world accrual.
+Use separate independent preregistration before any clinical data
+collection. A duplicate or later native registration is rejected;
+do not change the review protocol to accommodate observed findings.
+
+Recover an exact registration record through the native authenticated
+CLI if exclusive output publication was interrupted:
+
+    python -m caeval.oversight_native_federation_custody_cli --workspace WORKSPACE --user ADMIN registration --lock-sha256 LOCK --output PRIVATE/native-review-registration-recovered.json
+
+Review keys are generated and
 provisioned under independent institutional custody. Each private
 seed file contains only seed_hex, the 64 lowercase hex characters
 representing a high-entropy 32-byte seed. Use approved private
@@ -190,14 +211,50 @@ clearance. The complete review roster and review output must remain
 independently pinned. Selective presentation of only favorable
 statements cannot be treated as a complete review.
 
-## 6. Native explicit withdrawal of supplementary evidence
+## 6. Native admission of a complete signed custody report
+
+Once the original buyer association exists, a distinct active
+administrator must admit the complete signed custody report. The
+native service replays the original terminal and review evidence
+and compares it with the exact native scope, terminal report and
+independently registered review plan. It does not accept a generic
+self-supplied status summary as evidence.
+
+    python -m caeval.oversight_native_federation_custody_cli --workspace WORKSPACE --user ADMIN admit --association ASSOCIATION --expected-head ASSOCIATION_HEAD --lock PRIVATE/buyer-lock.json --lock-sha256 LOCK --review PRIVATE/review-plan.json --review-sha256 REVIEW --recovery PRIVATE/coordinator-recovery.json --recovery-sha256 RECOVERY --terminal-head TERMINAL_HEAD --site-pins PRIVATE/site-pins.json --statements PRIVATE/statements.json --review-pins PRIVATE/review-pins.json --report PRIVATE/custody-report.json --report-sha256 REPORT --admission-basis-sha256 ADMISSION_BASIS --confirm --output PRIVATE/native-review-admission.json
+
+The report admission has no authority to alter patient care, grant
+deployment permission, or upgrade a clinical claim. It stores a
+restricted administrative summary and report digest, not raw reviewer
+statements, site identities, keys, or the original source package.
+A review with missing or adverse findings is visibly unresolved.
+For an acknowledged native association with an admitted unresolved
+review, new committee sharing is refused, already released metadata
+is suppressed from newly generated committee views, and the associated
+jobs are excluded from current supplementary coverage and agent
+computation counts. The historical association status, older frozen
+committee snapshots, and original study remain unchanged. The native
+manager view distinguishes not registered, not admitted, unresolved
+and attestations recorded. Absence of the review is not an implicit
+favorable finding.
+
+A second report under the same registered lock cannot overwrite the
+first, even if it is more favorable. Further investigations must
+retain the historical report and follow a separately governed
+process. An exact native report admission can be recovered with the
+current association head and original lock digest:
+
+    python -m caeval.oversight_native_federation_custody_cli --workspace WORKSPACE --user ADMIN admission --association ASSOCIATION --expected-head ASSOCIATION_HEAD --lock-sha256 LOCK --output PRIVATE/native-review-admission-recovered.json
+
+## 7. Native explicit withdrawal of supplementary evidence
 
 A review with an adverse or missing finding requires a governance
 decision. The native action does not automatically withdraw, stop
 a clinical system, alter a committee decision or change patient care.
-A distinct authorized active native administrator can decide to
-withdraw the exact supplementary federation association using the
-original complete signed review and an external decision-basis digest.
+A distinct authorized active native administrator, different from
+both the association custodian and report-admitting administrator,
+can decide to withdraw the exact supplementary federation association
+using the original complete independently admitted signed review and
+an external decision-basis digest.
 
     python -m caeval.oversight_native_federation_custody_cli --workspace WORKSPACE --user ADMIN withdraw --association ASSOCIATION --expected-head ASSOCIATION_HEAD --lock PRIVATE/buyer-lock.json --lock-sha256 LOCK --review PRIVATE/review-plan.json --review-sha256 REVIEW --recovery PRIVATE/coordinator-recovery.json --recovery-sha256 RECOVERY --terminal-head TERMINAL_HEAD --site-pins PRIVATE/site-pins.json --statements PRIVATE/statements.json --review-pins PRIVATE/review-pins.json --report PRIVATE/custody-report.json --report-sha256 REPORT --decision-basis-sha256 DECISION_BASIS --confirm --output PRIVATE/withdrawal.json
 
@@ -207,8 +264,9 @@ transaction it rechecks the active administrator, original association,
 registered lock, exact event head and complete history. The review
 must match the exact native scope, terminal report, recovery and head.
 It appends the existing native terminal withdrawal event, with a
-digest-bound withdrawal basis. It stores no review statements, site
-keys or clinical records in the native association database.
+digest-bound withdrawal basis. It stores the exact withdrawal envelope and pins it in the same
+transaction as the canonical withdrawal event. It stores no review
+statements, site keys or clinical records in the native database.
 
 Subsequent native current views and committee projections use the
 existing withdrawal semantics. Previously exported frozen committee
@@ -220,8 +278,11 @@ decisions. This is supplementary metadata withdrawal only.
 Retain the withdrawal receipt, report, plan, statements, original
 pins and external decision basis separately. If receipt publication
 fails after the native transaction, inspect the native history before
-any retry. The native history preserves the exact event and withdrawal
-basis commitment but is not a source package backup.
+any retry. The durable native registry can recover the exact withdrawal receipt:
+
+    python -m caeval.oversight_native_federation_custody_cli --workspace WORKSPACE --user ADMIN recover-withdrawal --association ASSOCIATION --expected-head WITHDRAWN_HEAD --output PRIVATE/withdrawal-recovered.json
+
+The native history and receipt registry are not a source package backup.
 
 Use verify-withdrawal with the terminal native association head,
 original withdrawal receipt and its independent pin, plus the same
@@ -230,7 +291,31 @@ owner or an administrator can reverify, but only a distinct administrator
 can execute this withdrawal. The normal native withdrawal path remains
 available for urgent concerns not fitting this locked review protocol.
 
-## 7. Software acceptance and remaining evidence gaps
+## 8. Inventory, recovery and retention
+
+The native registry validates the complete record and exact digest
+against separate indexed audit entries, including the recorded sequence
+of registration, attachment, report admission and any evidence-linked
+withdrawal. Tampered, missing or orphan records fail closed. Native
+backup and retention already invoke the buyer federation-lock inventory;
+that check now also verifies the custody registry. No registry record
+is eligible for automatic deletion.
+
+An administrator can retain the complete independent checkpoint
+before a stopped-workspace backup and compare after restoration:
+
+    python -m caeval.oversight_native_federation_custody_cli --workspace WORKSPACE --user ADMIN inventory --output PRIVATE/custody-inventory.json
+
+    python -m caeval.oversight_native_federation_custody_cli --workspace RESTORED --user ADMIN check-checkpoint --checkpoint PRIVATE/custody-inventory.json --checkpoint-sha256 INVENTORY --output PRIVATE/restored-custody-inventory.json
+
+This is exact equality of restricted native metadata, not evidence
+that original source packages remain available or true. Independently
+retain both the native checkpoint and the full external review
+materials. Local database and audit integrity do not protect against
+an administrator who can replace the entire database and independently
+retained checkpoint.
+
+## 9. Software acceptance and remaining evidence gaps
 
     python -m pytest -q tests_unit/test_oversight_federation_custody_review.py tests_unit/test_oversight_federation_replay_bridge.py tests_unit/test_oversight_shadow_federation_signed_store.py
 
@@ -238,7 +323,9 @@ The synthetic acceptance suite exercises real native site replay and
 Ed25519 verification, the frozen key roster, malformed signatures and
 pins, role substitution, missing and adverse findings, original report
 preservation, native authorization, stale heads, committee withdrawal
-semantics and offline CLI operation.
+semantics, prior protocol registration, one-use report admission,
+independent administrator separation, unresolved-sharing suppression,
+indexed audit tampering, recovery and offline CLI operation.
 
 These are software tests. Actual reviewer identity, organizational
 independence, site source correctness, trust in clocks, key revocation
