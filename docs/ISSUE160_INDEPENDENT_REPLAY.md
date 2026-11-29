@@ -159,3 +159,13 @@ including real Git merge objects and filesystem roots. The full committed
 native tests and genuine Clinical AI Eval wheel/CI replay were not run
 locally because repository checkout was blocked by DNS. Those checks must
 run before relying on this new integration.
+
+## Optional custody of original approved wheel bytes
+
+The CI metadata receipts do not themselves retain wheel bytes. An IT owner
+may separately preserve the exact approved wheelhouse, inspect it without
+installing code, and restore it into a new private wheel directory using
+[the wheelhouse custody tool](ISSUE160_WHEELHOUSE_CUSTODY.md). Retain the
+approval ID and archive SHA-256 independently. This is an optional local
+custody procedure, not an automatic CI upload, release promotion, or
+replacement for the independent review described above.

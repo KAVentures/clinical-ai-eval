@@ -147,6 +147,10 @@ of two synthetic wheels passed with 29 installed RECORD rows; altering a
 generated launcher produced the expected adverse mismatch. These were not
 the actual Clinical AI Eval wheels or their real external dependencies.
 
-The additional native approved-release capture/CLI integration tests must
-run in repository CI; the complete checkout was unavailable locally. No
+An additional 16 native approved-release capture/CLI integration tests
+passed locally, for 88 new RECORD-audit tests and 218 tests including the
+prior application/dependency suite. The canonical approval and report
+helpers were locally reconstructed from matching source excerpts; the
+complete checkout was unavailable locally because of DNS. The full
+repository CI and actual release-wheel replay remain unverified. No
 extra workflow or matrix job has been introduced.
