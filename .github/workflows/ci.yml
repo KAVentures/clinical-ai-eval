@@ -175,3 +175,31 @@ jobs:
             /tmp/issue160-acceptance/receipts/*.json
           if-no-files-found: error
           retention-days: 30
+
+      - name: Compare approved core application and dependency payloads
+        id: core_payload_comparison
+        run: |
+          mkdir -m 700 /tmp/issue160-payload-comparison
+          SOURCE_COMMIT="$(git rev-parse HEAD)"
+          RELEASE_ID="$(python -c 'import json; print(json.load(open("/tmp/approved-wheels/release.json"))["release_id"])')"
+          python tools/issue160_release_payload.py --repository . --bundle /tmp/approved-wheels --approve-release "$RELEASE_ID" --source-commit "$SOURCE_COMMIT" --installed /tmp/clean-release --output /tmp/issue160-payload-comparison/core-application.json
+          python tools/issue160_dependency_payload.py --bundle /tmp/approved-wheels --approve-release "$RELEASE_ID" --installed /tmp/clean-release --output /tmp/issue160-payload-comparison/core-dependencies.json
+
+      - name: Compare approved signing application and dependency payloads
+        id: signing_payload_comparison
+        if: ${{ !cancelled() && steps.installed_acceptance.outcome == 'success' }}
+        run: |
+          mkdir -p -m 700 /tmp/issue160-payload-comparison
+          SOURCE_COMMIT="$(git rev-parse HEAD)"
+          RELEASE_ID="$(python -c 'import json; print(json.load(open("/tmp/approved-federation-wheels/release.json"))["release_id"])')"
+          python tools/issue160_release_payload.py --repository . --bundle /tmp/approved-federation-wheels --approve-release "$RELEASE_ID" --source-commit "$SOURCE_COMMIT" --installed /tmp/clean-federation-release --output /tmp/issue160-payload-comparison/signing-application.json
+          python tools/issue160_dependency_payload.py --bundle /tmp/approved-federation-wheels --approve-release "$RELEASE_ID" --installed /tmp/clean-federation-release --output /tmp/issue160-payload-comparison/signing-dependencies.json
+
+      - name: Upload approved payload comparison evidence
+        if: ${{ !cancelled() && (steps.core_payload_comparison.outcome == 'success' || steps.core_payload_comparison.outcome == 'failure' || steps.signing_payload_comparison.outcome == 'success' || steps.signing_payload_comparison.outcome == 'failure') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: issue160-payload-comparison-${{ github.run_id }}-${{ github.run_attempt }}
+          path: /tmp/issue160-payload-comparison/*.json
+          if-no-files-found: error
+          retention-days: 30
