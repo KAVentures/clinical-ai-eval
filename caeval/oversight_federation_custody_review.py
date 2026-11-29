@@ -153,9 +153,25 @@ def _statement_body(p,expected_plan,b,state,report,expected_recovery,expected_he
     site=audit._token(site)
     roster=_roster(p)
     audit._require(site in roster and site in state.receipts,"custody review requires an admitted site receipt")
-    pin=state.pins[site]
+    return _body_for_receipt(p,expected_plan,report["sha256"],expected_recovery,expected_head,
+                             site,role,finding,observed_at,basis,state.receipts[site],state.pins[site])
+
+
+def _body_for_receipt(p,expected_plan,terminal_report_sha256,expected_recovery,expected_head,
+                      site,role,finding,observed_at,basis,signed_receipt,pin):
+    """Common statement contract for full and selective delivery workflows."""
+    role=_role(role)
+    finding=_find(role,finding)
+    site=audit._token(site)
+    roster=_roster(p)
+    audit._require(site in roster,"unknown independent custody reviewer site")
+    audit._fields(pin,("signed_sha256","receipt_sha256"),"original receipt pin pair required")
     reviewer=roster[site][role]
-    original=state.receipts[site]["payload"]["statement"]
+    original=signed_receipt["payload"]["statement"]
+    audit._require(original["federation_site"]==site and
+                   signed_receipt["sha256"]==audit._digest(pin["signed_sha256"]) and
+                   original["site_receipt_sha256"]==audit._digest(pin["receipt_sha256"]),
+                   "custody review statement differs from original signed receipt")
     at=identity.timestamp(observed_at)
     audit._require(identity.timestamp(p["original_study_as_of"])<=at<=identity.timestamp(p["review_as_of"]),
                    "custody review observation outside locked review window")
@@ -164,7 +180,7 @@ def _statement_body(p,expected_plan,b,state,report,expected_recovery,expected_he
         "federation_plan_sha256":p["federation_plan_sha256"],
         "signing_plan_sha256":p["signing_plan_sha256"],
         "terminal_recovery_sha256":audit._digest(expected_recovery),
-        "terminal_head_sha256":audit._digest(expected_head),"terminal_signed_report_sha256":report["sha256"],
+        "terminal_head_sha256":audit._digest(expected_head),"terminal_signed_report_sha256":audit._digest(terminal_report_sha256),
         "federation_site":site,"review_role":role,"reviewer_key_id":reviewer["key_id"],
         "reviewer_role_basis_sha256":reviewer["role_basis_sha256"],
         "original_site_signing_key_id":original["key_id"],
