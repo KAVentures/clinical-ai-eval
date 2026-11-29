@@ -284,3 +284,30 @@ def test_label_free_budget_comparison_cannot_change_frame():
         result["alternatives"][1]["primary_review_seconds"])
     with pytest.raises(audit.AuditError):
         audit.compare_fixed_budgets(plan, sha, SEED, policies * 2)
+
+
+def test_resealed_type_confusion_is_not_valid_replay():
+    plan, sha, receipt, _ = locked()
+    payload = copy.deepcopy(receipt["payload"])
+    payload["decision_grade"] = 0  # equal to False under Python equality
+    forged = audit._seal(audit.DRAW_SCHEMA, payload)
+    with pytest.raises(audit.AuditError, match="replay"):
+        audit.verify_draw(plan, sha, forged, forged["sha256"])
+    args = locked()
+    report = audit.analyze(*args, [])
+    payload = copy.deepcopy(report["payload"])
+    payload["deployment_authorized"] = 0
+    forged = audit._seal(audit.REPORT_SCHEMA, payload)
+    with pytest.raises(audit.AuditError, match="replay"):
+        audit.verify_report(*args, [], forged, forged["sha256"])
+
+
+def test_known_discovery_events_cannot_be_hidden_by_ceiling_comparison():
+    args = locked()
+    random, discovery = selections(args)
+    rows = [r for unit in random for r in both(args, unit, "non_event")]
+    rows += [r for unit in discovery for r in both(args, unit, "event")]
+    result = audit.analyze(*args, rows)["payload"]
+    assert result["arithmetic_ceiling_comparison"] in (
+        "known_events_above_ceiling",
+        "known_events_conflict_with_statistical_upper_bound")

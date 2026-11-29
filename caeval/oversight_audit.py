@@ -184,7 +184,8 @@ def freeze(spec):
 
 def verify_plan(plan, expected):
     spec = _open(plan, PLAN_SCHEMA, expected)
-    _require(_normalize_spec(spec) == spec, "noncanonical frozen plan")
+    _require(_canonical(_normalize_spec(spec)) == _canonical(spec),
+             "noncanonical frozen plan")
     return spec
 
 
@@ -285,7 +286,7 @@ def verify_draw(plan, expected_plan, receipt, expected_draw):
     _require(isinstance(payload, dict) and "seed_reveal" in payload,
              "missing seed reveal")
     rebuilt = _draw_payload(spec, expected_plan, payload["seed_reveal"])
-    _require(payload == rebuilt, "draw does not replay")
+    _require(_canonical(payload) == _canonical(rebuilt), "draw does not replay")
     return spec, payload
 
 
@@ -454,6 +455,16 @@ def _analysis_payload(spec, payload, expected_plan, expected_draw, rows):
         for unit in sorted(audit | discovery)
     ]
     ordered_rows = [index[key] for key in sorted(index)]
+    logical_lower = Fraction(known, frame_size)
+    upper = stats["conservative_upper_rate"]
+    if logical_lower > upper:
+        comparison = "known_events_conflict_with_statistical_upper_bound"
+    elif logical_lower > ceiling:
+        comparison = "known_events_above_ceiling"
+    elif upper <= ceiling:
+        comparison = "upper_bound_at_or_below_ceiling"
+    else:
+        comparison = "upper_bound_above_ceiling"
     return _fraction({
         "plan_sha256": expected_plan,
         "draw_sha256": expected_draw,
@@ -466,12 +477,10 @@ def _analysis_payload(spec, payload, expected_plan, expected_draw, rows):
         "discovery": discovered,
         "finite_frame_inference": stats,
         "prespecified_ceiling": ceiling,
-        "arithmetic_ceiling_comparison": (
-            "upper_bound_at_or_below_ceiling"
-            if stats["conservative_upper_rate"] <= ceiling
-            else "upper_bound_above_ceiling"),
+        "arithmetic_ceiling_comparison": comparison,
+        "known_events_conflict_with_statistical_bound": logical_lower > upper,
         "all_reviewed_units_logical_rate_range": [
-            Fraction(known, frame_size), Fraction(logical_upper, frame_size)],
+            logical_lower, Fraction(logical_upper, frame_size)],
         "reference_resolution": references,
         "workload": {
             "selected_units": len(audit | discovery),
@@ -521,7 +530,7 @@ def verify_report(plan, expected_plan, receipt, expected_draw, reviews,
                   report, expected_report):
     _open(report, REPORT_SCHEMA, expected_report)
     rebuilt = analyze(plan, expected_plan, receipt, expected_draw, reviews)
-    _require(report == rebuilt, "report does not replay")
+    _require(_canonical(report) == _canonical(rebuilt), "report does not replay")
     return True
 
 
