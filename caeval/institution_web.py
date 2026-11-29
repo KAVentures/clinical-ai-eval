@@ -151,6 +151,7 @@ def _dashboard(directory, actor):
         body += "<p><a href='/matched-regression'>Matched longitudinal research</a></p>"
     if role in ("admin","operator"):
         body += "<p><a href='/diagnostic-imaging'>Diagnostic imaging research</a></p>"
+        body += "<p><a href='/protected-replay'>Protected research replay evidence</a></p>"
         body += "<p><a href='/rag-trace'>Synthetic RAG context rehearsal</a></p>"
     if role in ("admin","operator","observer","reviewer"):
         body += "<p><a href='/hospital-referral'>Hospital-specific referral policy</a></p>"
@@ -283,6 +284,19 @@ class InstitutionApp:
                 else:
                     self.identity.logout(self.directory,env,token)
                 return respond("303 See Other",extra=[("Location","/login"),("Set-Cookie",COOKIE+"=; Max-Age=0; Secure; HttpOnly; SameSite=Strict; Path=/")])
+            if path in ("/protected-replay","/protected-replay-coverage","/protected-replay-scope","/protected-replay-withdraw"):
+                from . import oversight_institution_routes as protected_replay
+                access.require(actor,"admin","operator")
+                if method=="GET":
+                    return respond("200 OK",protected_replay.read(self.directory,actor,path,_query(env)))
+                form=_form(env)
+                _csrf(actor,form)
+                kind,body=protected_replay.write(self.directory,actor,path,form)
+                if kind=="scope":
+                    return respond("200 OK",body,
+                        extra=[("Content-Disposition",'attachment; filename="protected-replay-scope.json"')],
+                        content_type="application/json; charset=utf-8")
+                return respond("303 See Other",extra=[("Location",body)])
             if path=="/retention" and method=="GET":
                 from . import institution_retention_web as retention_web
                 access.require(actor,"admin")

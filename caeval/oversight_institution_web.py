@@ -1,11 +1,10 @@
 """Read-only native institutional view adapter for protected replay metadata.
 
-Mount only after the canonical InstitutionApp has authenticated the
+Used only after the canonical InstitutionApp has authenticated the
 request and applied its host, origin, SSO, session and response-header
 controls. No standalone web server, new login, upload endpoint, browser
-actor parsing or write route is supplied here. The integration owner
-must mount the explicit GET route in the canonical router after branch
-consolidation. The native store checks current account/owner roles again.
+actor parsing or write route is supplied here. The canonical router mounts the read-only view and separately
+handles bounded metadata-only actions using native CSRF checks. The native store checks current account/owner roles again.
 """
 from . import institution_access as access
 from . import oversight_institution_store as store
@@ -27,9 +26,9 @@ COMPUTATION = {
 }
 
 
-def render(directory, actor, plan_id):
+def render(directory, actor, plan_id, *, actions=False):
     """Render only authorized metadata; never expose native input/results."""
-    from .institution_web import page, esc
+    from .institution_web import page, esc, _hidden
 
     view = store.overview(directory, actor, plan_id)["payload"]
     body = [
@@ -48,7 +47,23 @@ def render(directory, actor, plan_id):
         body.append("<tr><td>" + esc(row["suite"]) + "</td><td>" +
                     esc(row["canonical_selection_status"]) + "</td><td>" +
                     esc(len(row["supplementary_research_jobs"])) + "</td></tr>")
-    body.append("</tbody></table><h2>Restricted research associations</h2>")
+    body.append("</tbody></table>")
+    if actions:
+        body.append("<h2>Prepare a research scope receipt</h2>")
+        if view["native_plan_current"]:
+            body.append("<p>Supply the independently governed target identity digest. "
+                        "Use the resulting scope receipt when freezing each replay job. "
+                        "Full package replay and attachment take place in the approved local CLI.</p>"
+                        "<form method='post' action='/protected-replay-scope'>" +
+                        _hidden("csrf",actor["csrf"]) + _hidden("plan_id",view["buyer_plan_id"]) +
+                        "<label>Target identity SHA-256 <input name='target_identity_sha256' "
+                        "required minlength='64' maxlength='64' pattern='[0-9a-f]{64}'></label>"
+                        "<label><input type='checkbox' name='confirm' value='yes' required> "
+                        "Confirm this exact scope and identity commitment for research.</label>"
+                        "<button>Download scope receipt</button></form>")
+        else:
+            body.append("<p>A stale native scope cannot prepare new receipts.</p>")
+    body.append("<h2>Restricted research associations</h2>")
     if not view["associations"]:
         body.append("<p>No visible associations. This is not evidence that the evaluation is complete.</p>")
     for row in view["associations"]:
@@ -72,7 +87,24 @@ def render(directory, actor, plan_id):
                         esc(COMPUTATION.get(job["computation_status"], "Unavailable")) +
                         "</td><td>" + esc(", ".join(job["related_suites"]) or "None declared") +
                         "</td></tr>")
-        body.append("</tbody></table></section>")
+        body.append("</tbody></table>")
+        if actions and actor["role"] == "admin" and row["recorded_association_status"] != "withdrawn":
+            options = "".join("<option value='" + esc(reason) + "'>" +
+                              esc(reason.replace("_"," ")) + "</option>"
+                              for reason in sorted(store.REASONS - {"scope_association_reviewed"}))
+            body.append("<form method='post' action='/protected-replay-withdraw'>" +
+                        _hidden("csrf",actor["csrf"]) + _hidden("plan_id",view["buyer_plan_id"]) +
+                        _hidden("association",row["association_sha256"]) +
+                        _hidden("expected_head",row["event_head_sha256"]) +
+                        "<label>Withdrawal reason <select name='reason' required>" + options +
+                        "</select></label><label>External withdrawal basis SHA-256 "
+                        "<input name='basis_sha256' required minlength='64' maxlength='64' "
+                        "pattern='[0-9a-f]{64}'></label>"
+                        "<label><input type='checkbox' name='confirm' value='yes' required> "
+                        "Record terminal supplementary metadata withdrawal. "
+                        "This does not change patient care or deployment state.</label>"
+                        "<button>Withdraw association</button></form>")
+        body.append("</section>")
     return page("Protected research replay coverage", "".join(body))
 
 

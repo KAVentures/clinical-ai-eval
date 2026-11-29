@@ -136,6 +136,11 @@ def _sqlite_check(root):
             if conn.execute("PRAGMA quick_check").fetchall()!=[("ok",)]:
                 raise buyer.BuyerError("workspace database failed integrity check")
             if rel=="institution/access.sqlite3":
+                from . import oversight_institution_inventory as protected_replay
+                try:
+                    protected_replay.inspect_connection(conn)
+                except ValueError as exc:
+                    raise buyer.BuyerError("protected research metadata integrity failure") from exc
                 for name,column in (("conversation_jobs","status"),("monitoring_occurrences","state"),("research_collections","state")):
                     if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(name,)).fetchone():
                         if conn.execute("SELECT count(*) FROM "+name+" WHERE "+column+"='running'").fetchone()[0]:

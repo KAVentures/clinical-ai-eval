@@ -77,6 +77,9 @@ def issue(directory,owner,scopes,ttl,calls,generation,*,confirmed=False):
         _schema(conn)
         conn.execute("BEGIN IMMEDIATE")
         _owner(conn,owner)
+        if agent_mcp.PROTECTED_LIVE_TOOL in scopes:
+            from . import oversight_agent_metadata
+            oversight_agent_metadata.role(conn,owner)
         if conn.execute("SELECT count(*) FROM agent_grants WHERE revoked=0 AND expires>?",(now,)).fetchone()[0]>=MAX_GRANTS:
             raise access.AccessDenied("active grant limit")
         conn.execute("INSERT INTO agent_grants VALUES(?,?,?,?,?,?,?,?,0)",
@@ -115,6 +118,9 @@ def _grant(conn,directory,token,generation):
         raise access.AccessDenied("agent grant denied")
     _owner(conn,row["owner"])
     scopes=_scopes(json.loads(row["scopes"]))
+    if agent_mcp.PROTECTED_LIVE_TOOL in scopes:
+        from . import oversight_agent_metadata
+        oversight_agent_metadata.role(conn,row["owner"])
     return row,scopes
 
 
@@ -143,15 +149,22 @@ def query(directory,token,generation,tool):
         owner=row["owner"]
         access._audit(conn,owner,"agent-read-requested:"+tool,identifier)
     try:
-        envelope=agent_snapshot.build(directory)
-        agent_snapshot._validate(envelope["payload"])
-        if buyer_plan._digest(envelope["payload"])!=envelope["digest"]:
-            raise access.AccessDenied("invalid summary digest")
-        if len(buyer_plan._canonical(envelope))>agent_snapshot.MAX_BYTES:
-            raise access.AccessDenied("summary too large")
-        key=agent_mcp.TOOLS[tool][1]
+        if tool == agent_mcp.PROTECTED_LIVE_TOOL:
+            from . import oversight_agent_metadata
+            data=oversight_agent_metadata.validate(oversight_agent_metadata.aggregate(directory,owner))
+            if len(buyer_plan._canonical(data))>agent_snapshot.MAX_BYTES:
+                raise access.AccessDenied("protected aggregate exceeds limit")
+        else:
+            envelope=agent_snapshot.build(directory)
+            agent_snapshot._validate(envelope["payload"])
+            if buyer_plan._digest(envelope["payload"])!=envelope["digest"]:
+                raise access.AccessDenied("invalid summary digest")
+            if len(buyer_plan._canonical(envelope))>agent_snapshot.MAX_BYTES:
+                raise access.AccessDenied("summary too large")
+            key=agent_mcp.TOOLS[tool][1]
+            data=envelope["payload"][key]
         result={"live":True,"decision_grade":False,"scope":"aggregate_live_read_only",
-                "data":envelope["payload"][key]}
+                "data":data}
         # Digest only the permitted view, not other scopes. Not a signature.
         result["view_digest"]=buyer_plan._digest(result)
         with access.db(directory) as conn:
@@ -160,6 +173,10 @@ def query(directory,token,generation,tool):
             row,scopes=_grant(conn,directory,token,generation)
             if row["id"]!=identifier or tool not in scopes:
                 raise access.AccessDenied("agent grant changed during computation")
+            if tool == agent_mcp.PROTECTED_LIVE_TOOL:
+                current_role=oversight_agent_metadata.role(conn,owner)
+                if data["visibility"] != ("workspace_associations" if current_role=="admin" else "own_associations"):
+                    raise access.AccessDenied("protected metadata role changed during read")
             access._audit(conn,owner,"agent-read-returned:"+tool,identifier)
         return result
     except (OSError,ValueError,RuntimeError,KeyError,TypeError):

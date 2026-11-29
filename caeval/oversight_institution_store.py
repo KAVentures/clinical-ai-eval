@@ -262,7 +262,7 @@ def acknowledge(directory, actor, association, expected_head, package, expected_
 
 
 def withdraw(directory, actor, association, expected_head, reason, basis_sha256,
-             *, confirmed=False):
+             *, confirmed=False, expected_plan=None):
     """Record a terminal metadata withdrawal, even for an obsolete buyer plan."""
     if confirmed is not True:
         raise access.AccessDenied("explicit research association withdrawal required")
@@ -271,6 +271,9 @@ def withdraw(directory, actor, association, expected_head, reason, basis_sha256,
         conn.execute("BEGIN IMMEDIATE")
         _actor(conn, actor, "admin")
         row = _stored(conn, association)
+        if expected_plan is not None:
+            audit._require(row["buyer_plan_id"] == audit._digest(expected_plan),
+                           "withdrawal does not match the selected buyer plan")
         return _append(conn, actor, row, expected_head, "withdraw", reason, basis_sha256)
 
 
@@ -414,4 +417,40 @@ def reverify(directory, actor, association, expected_head, package, expected_pac
             "clinical_validation": False, "decision_grade": False, "deployment_authorized": False,
         })
         access._audit(conn, actor["user_id"], "protected-replay-reverified", association)
+        return result
+
+
+RECOVERY_SCHEMA = "protected-institution-replay-recovery/1"
+
+
+def recover(directory, actor, plan_id, package_sha256):
+    """Recover metadata pins after interruption or local receipt loss.
+
+    This is not a retry or write. The original association is located by
+    exact buyer-plan and package digest. Ownership is checked before any
+    metadata leaves the native service. A missing association and an
+    unauthorized association both fail closed. No new package is stored
+    and no clinical decision is inferred.
+    """
+    with access.db(directory) as conn:
+        _schema(conn)
+        conn.execute("BEGIN IMMEDIATE")
+        _actor(conn, actor, "admin", "operator")
+        row = conn.execute("SELECT * FROM protected_replay_associations "
+                           "WHERE package_sha256=? AND buyer_plan_id=?",
+                           (audit._digest(package_sha256), audit._digest(plan_id))).fetchone()
+        if row is None:
+            raise access.AccessDenied("research association unavailable")
+        _owner_or_admin(conn, actor, row)
+        receipt, status, head, events = _history(conn, row)
+        result = audit._seal(RECOVERY_SCHEMA, {
+            "association_sha256": receipt["sha256"],
+            "event_head_sha256": head, "event_count": len(events),
+            "buyer_plan_id": plan_id, "package_sha256": package_sha256,
+            "recorded_association_status": status,
+            "recovered_from_native_metadata": True,
+            "package_recomputed": False, "association_state_changed": False,
+            "clinical_validation": False, "decision_grade": False, "deployment_authorized": False,
+        })
+        access._audit(conn, actor["user_id"], "protected-replay-recovery-viewed", receipt["sha256"])
         return result

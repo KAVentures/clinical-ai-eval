@@ -156,33 +156,25 @@ A corrupted association is unavailable. Neither case becomes a
 successful research finding. The view verifies stored metadata
 and event history only; it does not replay the external package.
 
-The read-only native browser adapter is supplied in
+The original read-only native browser adapter is supplied in
 oversight_institution_web.py. It uses the canonical page and
 escaping helpers and renders a restricted metadata-only view.
 It deliberately does NOT implement a second login, server,
 browser write endpoint or upload handler.
 
-After the native integration branch is reconciled, its router
-owner should mount the exact GET route, AFTER the existing host,
-session and SSO checks and BEFORE the native not-found branch:
+The canonical institutional router now mounts the protected
+replay page after its existing host, HTTPS origin, session/SSO
+and CSRF checks. Candidate setup links to the exact saved plan.
+The browser supports a scope-receipt download and confirmed
+terminal supplementary withdrawal only. Full package attachment
+and independent acknowledgement use the approved local native
+account CLI, not an HTTP upload or browser-side model call.
+See PROTECTED_INSTITUTION_LIVE_WORKFLOW.md for the integrated
+commands, live aggregate-agent grant, and retention/backup path.
 
-    if path == protected_replay_web.PATH and method == "GET":
-        return respond("200 OK", protected_replay_web.dispatch(
-            self.directory, actor, method, path, _query(env)))
-
-Use the actual native import name and existing response helpers.
-Do not bypass the native route's origin/session/CSRF controls.
-The new adapter is not mounted in the shared router in this PR;
-there is no claim of an accessible production browser feature.
-The release integration owner must add the native navigation
-entry, route tests and accessibility/authorization acceptance.
-
-The trusted attachment and acknowledgement service methods do
-not currently have HTTP write routes. A future integration needs
-approved bounded upload/worker custody, explicit confirmation,
-native CSRF/SSO checks, authorization and safe transaction
-reconciliation. Never add a direct browser-controlled path,
-execute a model or allow an agent to manufacture an actor.
+Shared-router and backup edits still require combined #161/#162
+CI and release acceptance. No real clinical authorization or
+production hospital acceptance is implied.
 
 ## 5. Reverify and preserve immutable history
 
@@ -258,6 +250,7 @@ They require the full installed repository and native test
 dependencies. Synthetic execution is not a hospital pilot or
 clinical qualification.
 
-The remaining shared-router mounting, actual independent
-clinical validation, security review, native retention and
-release acceptance are explicit outstanding integration gates.
+The mounted routes, native retention and backup hooks, and
+local CLI have committed integration tests; combined CI and
+actual security, clinical and hospital release acceptance are
+still outstanding.

@@ -21,6 +21,9 @@ def render(directory,actor):
         body+="<label><input type='checkbox' name='hold_"+esc(ident)+"' value='yes'"+(" checked" if ident in p.get("synthetic_holds",[]) else "")+"> "+esc(ident)+"</label>"
     body+="<label>Governance rationale<textarea name='rationale' required maxlength='2000'></textarea></label>"
     body+="<label><input type='checkbox' name='confirm' value='yes' required> Approve this explicit policy revision and hold inventory.</label><button>Approve retention policy</button></form>"
+    replay=data["protected_replay_metadata"]
+    body+=("<h2>Protected research replay metadata</h2><p>"+esc(replay["association_count"])+
+        " associations and "+esc(replay["event_count"])+" history events retained. Not eligible for automatic deletion. External source packages are not included in this store.</p>")
     body+="<h2>Policy history</h2>"
     for row in reversed(data["history"]):
         body+="<p>"+esc(row["id"])+" · "+esc(row["policy"]["approved_by"])+"</p>"
