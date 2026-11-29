@@ -87,8 +87,9 @@ Exit code 2 means invalid/unavailable inputs or exclusive output failure.
 A successful CI metadata assertion is not independent test execution.
 
 The assessor rejects mixed run attempts, stale heads, ambiguous PR associations,
-missing mandatory job steps, inconsistent state/conclusion pairs, duplicate
-records, incomplete pagination, altered archive bytes, unexpected archive
+missing or out-of-order mandatory job steps, unfinished or adverse steps,
+inconsistent state/conclusion pairs, duplicate records, incomplete pagination,
+altered archive bytes, ambiguous or unexpected archive
 members, missing/extra native stage receipts, semantically equivalent but
 byte-altered receipts, and inconsistent custody/report pins. It does not extract ZIP files
 to disk. It preserves all required jobs and required steps even when absent.

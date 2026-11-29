@@ -155,7 +155,11 @@ def read_receipt_directory(directory, report, identity):
     gate.require(root.is_dir() and not root.is_symlink(), "private receipt directory required")
     passed = {row["stage"] + ".json": row["stage"] for row in payload["stages"]
               if row["state"] == "passed"}
-    actual = {p.name for p in root.iterdir()}
+    actual = set()
+    for path in root.iterdir():
+        gate.require(path.name in passed and path.name not in actual,
+                     "unexpected retained receipt directory member")
+        actual.add(path.name)
     gate.require(actual == set(passed), "exact retained receipt directory roster required")
     return {stage: acceptance._read(root / name) for name, stage in passed.items()}
 
@@ -289,15 +293,19 @@ def _job_steps(job, name):
                      "invalid or duplicate CI step number")
         numbers.add(n)
         state, conclusion = _status(step)
-        by_name.setdefault(title, []).append((state, conclusion))
+        by_name.setdefault(title, []).append((n, state, conclusion))
     result = []
+    observed_numbers = []
     for title in REQUIRED_STEPS[name]:
         matches = by_name.get(title, [])
         gate.require(len(matches) <= 1, "duplicate required CI step")
-        state, conclusion = matches[0] if matches else ("not_observed", None)
-        result.append({"name": title, "status": state, "conclusion": conclusion})
-    bad = sum(state == "completed" and conclusion not in ("success", "skipped")
-              for rows in by_name.values() for state, conclusion in rows)
+        number, state, conclusion = matches[0] if matches else (None, "not_observed", None)
+        if number is not None:
+            observed_numbers.append(number)
+        result.append({"name": title, "number": number, "status": state, "conclusion": conclusion})
+    gate.require(observed_numbers == sorted(observed_numbers), "required CI step order differs")
+    bad = sum(state != "completed" or conclusion not in ("success", "skipped")
+              for rows in by_name.values() for _, state, conclusion in rows)
     return result, bad
 
 
@@ -318,7 +326,7 @@ def _jobs(doc, identity):
                         "required_steps": steps, "adverse_step_count": adverse,
                         "required_success_observed": passed}
     return [result.get(name, {"name": name, "job_id": None, "status": "not_observed", "conclusion": None,
-        "required_steps": [{"name": s, "status": "not_observed", "conclusion": None}
+        "required_steps": [{"name": s, "number": None, "status": "not_observed", "conclusion": None}
                            for s in REQUIRED_STEPS[name]], "adverse_step_count": None,
         "required_success_observed": False}) for name in sorted(REQUIRED_STEPS)]
 
@@ -359,7 +367,8 @@ def _read_archive(raw, expected):
             docs, receipts = {}, {}
             for entry in entries:
                 mode = entry.external_attr >> 16
-                gate.require(not entry.is_dir() and not (entry.flag_bits & 1) and
+                gate.require(entry.orig_filename == entry.filename and not entry.is_dir() and
+                             not (entry.flag_bits & 1) and
                              stat.S_IFMT(mode) in (0, stat.S_IFREG) and
                              entry.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED) and
                              0 < entry.file_size <= MAX_ENTRY, "unsupported receipt archive member")

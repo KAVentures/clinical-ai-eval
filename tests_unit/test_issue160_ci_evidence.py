@@ -383,3 +383,37 @@ def test_zip_symlink_refused():
     args[4]["artifacts"][0]["digest"] = "sha256:" + hashlib.sha256(args[5]).hexdigest()
     with pytest.raises(gate.GateError):
         assess(args)
+
+
+def test_required_step_order_mismatch():
+    args = bundle()
+    wheel = next(j for j in args[3]["jobs"] if j["name"] == "wheel")
+    wheel["steps"][0]["number"], wheel["steps"][1]["number"] = 2, 1
+    with pytest.raises(gate.GateError):
+        assess(args)
+
+
+def test_completed_job_with_unfinished_optional_step_blocked():
+    args = bundle()
+    job = args[3]["jobs"][0]
+    job["steps"].append({"number": 99, "name": "post-check", "status": "in_progress", "conclusion": None})
+    assert "required_job_success_not_observed:" + job["name"] in assess(args)["blockers"]
+
+
+def test_zip_nul_truncation_not_accepted():
+    args = bundle()
+    i = args[0]["identity"]
+    report = receipt(i)
+    receipts = native_receipts(report)
+    raw = archive([("manifest.jsonXhidden", ci.make_manifest(i, report, receipts)),
+                   ("report.json", report)] + receipt_members(receipts))
+    # Python's ZipInfo.filename silently truncates a NUL in a raw ZIP name.
+    # An otherwise valid, provider-rehashed archive must still be rejected.
+    raw = raw.replace(b"manifest.jsonXhidden", b"manifest.json\x00hidden")
+    with zipfile.ZipFile(io.BytesIO(raw)) as z:
+        assert z.infolist()[0].filename == "manifest.json"
+        assert z.infolist()[0].orig_filename != z.infolist()[0].filename
+    args[5] = raw
+    args[4]["artifacts"][0]["digest"] = "sha256:" + hashlib.sha256(raw).hexdigest()
+    with pytest.raises(gate.GateError):
+        assess(args)
