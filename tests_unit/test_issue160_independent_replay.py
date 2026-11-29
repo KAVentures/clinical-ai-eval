@@ -63,6 +63,7 @@ def actual(tmp_path):
     source_repository(repo)
     git(repo, "checkout", "-b", "candidate")
     put(repo, "docs/candidate.txt", b"candidate")
+    put(repo, "tests_unit/test_fixture.py", b"def test_fixture(): pass\n")
     git(repo, "add", ".")
     git(repo, "commit", "-m", "candidate")
     head = git(repo, "rev-parse", "HEAD")
