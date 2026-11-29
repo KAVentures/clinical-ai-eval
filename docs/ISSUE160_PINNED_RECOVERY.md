@@ -4,10 +4,10 @@ The native stopped-service backup format and version-one manifest remain
 unchanged. An administrator may now optionally require an independently
 retained backup ID when checking or restoring an original backup.
 
-    clinical-ai-eval institution backup-check --path BACKUP \
+    clinical-ai-eval institution backup-check BACKUP \
       --expected-backup-id INDEPENDENT_BACKUP_ID
 
-    clinical-ai-eval institution backup-restore --path BACKUP \
+    clinical-ai-eval institution backup-restore BACKUP \
       --destination NEW_WORKSPACE --confirm-services-stopped \
       --expected-backup-id INDEPENDENT_BACKUP_ID
 

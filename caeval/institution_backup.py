@@ -263,7 +263,11 @@ def _manifest(path,expected_backup_id=None):
         total+=entry["bytes"]
     if total>MAX_TOTAL:
         raise buyer.BuyerError("backup size limit exceeded")
-    if buyer_plan._digest({k:v for k,v in doc.items() if k!="backup_id"})!=doc["backup_id"]:
+    try:
+        actual_id=buyer_plan._digest({k:v for k,v in doc.items() if k!="backup_id"})
+    except (ValueError,TypeError,RecursionError) as exc:
+        raise buyer.BuyerError("backup manifest cannot be canonically encoded") from exc
+    if actual_id!=doc["backup_id"]:
         raise buyer.BuyerError("backup manifest fingerprint mismatch")
     return doc
 
@@ -316,7 +320,7 @@ def create(directory,output,*,services_stopped=False):
         doc["backup_id"]=buyer_plan._digest(doc)
         # The manifest is published last. Incomplete backups cannot verify.
         buyer._write_json(dest/MANIFEST,doc,create=True)
-        return check(dest)
+        return check(dest,expected_backup_id=doc["backup_id"])
     except BaseException:
         shutil.rmtree(dest)
         raise

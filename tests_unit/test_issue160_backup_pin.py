@@ -121,3 +121,51 @@ def test_changed_protected_checkpoint_never_publishes_restore(prepared,monkeypat
         backup.restore(dest,restored,services_stopped=True,expected_backup_id=report["backup_id"])
     assert not restored.exists()
     assert backup.check(dest,expected_backup_id=report["backup_id"])==report
+
+
+def test_create_checks_its_own_original_manifest_id(tmp_path,monkeypatch):
+    root=tmp_path/"workspace"
+    buyer.init(root,"Synthetic hospital","Review","ED","SE")
+    dest=tmp_path/"backup"
+    original=backup.check
+    def changed(path,*,expected_backup_id=None):
+        assert expected_backup_id is not None
+        reseal(path,lambda d:d.update(source_root=str(tmp_path/"alternate")))
+        return original(path,expected_backup_id=expected_backup_id)
+    monkeypatch.setattr(backup,"check",changed)
+    with pytest.raises(buyer.BuyerError):
+        backup.create(root,dest,services_stopped=True)
+    assert not dest.exists()
+
+
+def test_noncanonical_unicode_manifest_refused(prepared):
+    _,dest,_,_=prepared
+    path=dest/backup.MANIFEST
+    doc=json.loads(path.read_text())
+    doc["source_root"]="/synthetic/\ud800"
+    path.write_text(json.dumps(doc))
+    with pytest.raises(buyer.BuyerError,match="canonically"):
+        backup.check(dest)
+
+
+def test_cli_pinned_recovery_and_misplaced_option(prepared,capsys):
+    from caeval import cli
+    root,dest,report,restored=prepared
+    pin=report["backup_id"]
+    assert cli.main(["institution","backup-check",str(dest),
+                     "--expected-backup-id",pin]) is None
+    assert json.loads(capsys.readouterr().out)["result"]==report
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["institution","backup-check",str(dest),
+                  "--expected-backup-id","0"*64])
+    assert exc.value.code==1
+    assert not json.loads(capsys.readouterr().out)["ok"]
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["institution","backup-create",str(root),"--destination",
+                  str(restored),"--confirm-services-stopped","--expected-backup-id",pin])
+    assert exc.value.code==1
+    assert not restored.exists()
+    assert not json.loads(capsys.readouterr().out)["ok"]
+    cli.main(["institution","backup-restore",str(dest),"--destination",
+              str(restored),"--confirm-services-stopped","--expected-backup-id",pin])
+    assert json.loads(capsys.readouterr().out)["result"]["backup_id"]==pin
