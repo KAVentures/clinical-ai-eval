@@ -141,3 +141,17 @@ jobs:
         run: |
           unset CAEVAL_HOME PYTHONPATH
           /tmp/clean/bin/python tools/research_release_rehearsal.py
+
+      - name: Combined installed institutional and federation acceptance
+        timeout-minutes: 45
+        run: |
+          # Preserve the preceding minimal-core wheel acceptance. Use a
+          # separate approved wheelhouse for the optional signing feature.
+          # No new workflow or matrix job, and no model API credentials.
+          python -m pip download --only-binary=:all: --dest /tmp/approved-federation-wheels dist/*.whl 'cryptography>=41'
+          SOURCE_COMMIT="$(git rev-parse HEAD)"
+          python tools/offline_release.py prepare /tmp/approved-federation-wheels --version "$(python -c 'from caeval.version import __version__; print(__version__)')" --source-commit "$SOURCE_COMMIT"
+          RELEASE_ID="$(python -c 'import json; print(json.load(open("/tmp/approved-federation-wheels/release.json"))["release_id"])')"
+          python tools/offline_release.py install /tmp/approved-federation-wheels --approve-release "$RELEASE_ID" --destination /tmp/clean-federation-release --confirm-trusted-wheels
+          mkdir -m 700 /tmp/issue160-acceptance
+          python tools/issue160_installed_acceptance.py --bundle /tmp/approved-federation-wheels --approve-release "$RELEASE_ID" --installed /tmp/clean-federation-release --source-commit "$SOURCE_COMMIT" --stage-timeout 300 --confirm-trusted-wheels --output /tmp/issue160-acceptance/report.json
