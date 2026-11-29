@@ -163,6 +163,8 @@ def _dashboard(directory, actor):
         body += "<p><a href='/validation'>Prospective validation cohorts</a></p>"
         body += "<p><a href='/patient-review'>Patient transcript physician review</a></p>"
         body += "<p><a href='/world-review'>Patient-world validity review</a></p>"
+    if role in ("admin","operator","reviewer"):
+        body += "<p><a href='/protected-audit'>Protected physician audit research</a></p>"
     if role == "reviewer":
         body += "<h2>Assigned blinded reviews</h2>"
         for row in access.assignments(directory, actor):
@@ -284,6 +286,19 @@ class InstitutionApp:
                 else:
                     self.identity.logout(self.directory,env,token)
                 return respond("303 See Other",extra=[("Location","/login"),("Set-Cookie",COOKIE+"=; Max-Age=0; Secure; HttpOnly; SameSite=Strict; Path=/")])
+            if path in ("/protected-audit","/protected-audit-review","/protected-audit-packet","/protected-audit-submit"):
+                from . import oversight_native_audit_web as protected_audit
+                if method=="GET":
+                    kind,body=protected_audit.read(self.directory,actor,path,_query(env))
+                    if kind=="packet":
+                        return respond("200 OK",body,
+                            extra=[("Content-Disposition",'attachment; filename="protected-audit-own-packet.json"')],
+                            content_type="application/json; charset=utf-8")
+                    return respond("200 OK",body)
+                form=_form(env)
+                _csrf(actor,form)
+                location=protected_audit.submit(self.directory,actor,path,form)
+                return respond("303 See Other",extra=[("Location",location)])
             if path in ("/protected-replay","/protected-replay-coverage","/protected-replay-scope","/protected-replay-withdraw"):
                 from . import oversight_institution_routes as protected_replay
                 access.require(actor,"admin","operator")

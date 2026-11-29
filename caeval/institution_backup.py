@@ -139,6 +139,8 @@ def _sqlite_check(root):
                 from . import oversight_institution_inventory as protected_replay
                 try:
                     protected_replay.inspect_connection(conn)
+                    from . import oversight_native_audit_inventory as protected_audit
+                    protected_audit.inspect_connection(conn)
                 except ValueError as exc:
                     raise buyer.BuyerError("protected research metadata integrity failure") from exc
                 for name,column in (("conversation_jobs","status"),("monitoring_occurrences","state"),("research_collections","state")):

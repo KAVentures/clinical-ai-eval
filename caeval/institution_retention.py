@@ -121,13 +121,25 @@ def _protected_replay_inventory(conn):
         raise access.AccessDenied("protected research metadata integrity failure; refuse maintenance") from exc
 
 
+def _protected_audit_inventory(conn):
+    from . import oversight_native_audit_inventory as protected_audit
+    try:
+        return protected_audit.inspect_connection(conn)
+    except ValueError as exc:
+        raise access.AccessDenied("protected audit study integrity failure; refuse maintenance") from exc
+
+
 def view(directory,actor):
     with access.db(directory) as conn:
         _admin(conn,actor)
         _schema(conn)
         history=_policies(conn)
         inventory=_protected_replay_inventory(conn)["payload"]
+        audit_inventory=_protected_audit_inventory(conn)["payload"]
         return {"current":history[-1] if history else None,"history":history,
+            "protected_audit_metadata":{"study_count":audit_inventory["study_count"],
+                "event_count":audit_inventory["event_count"],"eligible_for_automated_deletion":0,
+                "external_source_cases_included":False},
             "protected_replay_metadata":{"association_count":inventory["association_count"],
                 "event_count":inventory["event_count"],"eligible_for_automated_deletion":0,
                 "external_source_packages_included":False},
@@ -173,6 +185,7 @@ def _preview(directory,conn,as_of):
             (as_of-max(access.WINDOW_SECONDS,policy["failure_retention_days"]*86400),))]
     refs=_protected(conn)
     replay_inventory=_protected_replay_inventory(conn)
+    audit_inventory=_protected_audit_inventory(conn)
     for row in conn.execute("SELECT * FROM synthetic_fhir_reports ORDER BY id"):
         doc=fhir._read(directory,conn,row)
         at=conn.execute("SELECT at FROM audit WHERE seq=?",(row["audit_seq"],)).fetchone()[0]
@@ -187,6 +200,8 @@ def _preview(directory,conn,as_of):
         "expired_sessions":len(sessions),"obsolete_login_failures":len(failures),
         "authentication_inventory_digest":buyer_plan._digest([sessions,failures]),
         "synthetic_rehearsals_to_delete":eligible,"protected_rehearsals":protected,
+        "protected_audit_inventory_sha256":audit_inventory["sha256"],
+        "protected_audit_studies_retained":audit_inventory["payload"]["study_count"],
         "protected_replay_inventory_sha256":replay_inventory["sha256"],
         "protected_replay_associations_retained":replay_inventory["payload"]["association_count"],
         "held_rehearsals":held,"hold_all":policy["hold_all"],"limitations":LIMITATIONS[:]}

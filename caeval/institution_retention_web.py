@@ -24,6 +24,9 @@ def render(directory,actor):
     replay=data["protected_replay_metadata"]
     body+=("<h2>Protected research replay metadata</h2><p>"+esc(replay["association_count"])+
         " associations and "+esc(replay["event_count"])+" history events retained. Not eligible for automatic deletion. External source packages are not included in this store.</p>")
+    audit=data["protected_audit_metadata"]
+    body+=("<h2>Protected physician audit research</h2><p>"+esc(audit["study_count"])+
+        " studies and "+esc(audit["event_count"])+" history events retained. Not eligible for automatic deletion. External source cases are not included in this store.</p>")
     body+="<h2>Policy history</h2>"
     for row in reversed(data["history"]):
         body+="<p>"+esc(row["id"])+" · "+esc(row["policy"]["approved_by"])+"</p>"
