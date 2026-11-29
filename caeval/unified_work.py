@@ -136,3 +136,23 @@ def _project(root,conn,actor,status):
             "limitations":["Read-only coordination. Native workflows own preparation, queueing, cancellation and execution.",
                            "Bounded scans show exact-plan work or explicitly labelled vendor/version-only imaging and grounding studies; absence is not proof of no work.",
                            "The same multi-family job can be shown in several requirements. Completed work is not automatically locked."]}
+
+
+def gaps_with_protected(directory,actor,ident):
+    """Same canonical gap projector, plus a separate restricted context.
+
+    The native programme and protected metadata use the same local DB
+    transaction. Portable version-one gap handoffs remain unchanged.
+    """
+    from pathlib import Path
+    from . import unified_evidence_gaps as report, oversight_gap_context as context
+    root=Path(directory)
+    with access.db(root) as conn:
+        u._schema(conn)
+        conn.execute("BEGIN")
+        u._actor(conn,actor,"admin","operator")
+        u._inventory(conn)
+        status=u._status(root,conn,actor,ident)
+        canonical=report.project(status,_project(root,conn,actor,status))
+        supplementary=context.capture(root,conn,actor,status,canonical)
+        return canonical,supplementary
