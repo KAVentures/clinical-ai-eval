@@ -64,7 +64,7 @@ def _active_reviewer(conn, key):
                    "frozen reviewer must have an active native reviewer account")
 
 
-def _binding(plan, expected_plan, owner, source_basis_sha256):
+def _binding(plan, expected_plan, owner, source_basis_sha256, source_mode="external_governed"):
     spec = audit.verify_plan(plan, expected_plan)
     audit._require(len(spec["frame"]) <= MAX_FRAME and
                    sum(r["sample_size"] for r in spec["strata"]) +
@@ -72,7 +72,8 @@ def _binding(plan, expected_plan, owner, source_basis_sha256):
                    "study exceeds native browser review limits")
     audit._require(owner not in set(spec["primary_reviewers"]) | {spec["adjudicator"]},
                    "custodian and reviewer identities must differ")
-    return audit._seal(BINDING_SCHEMA, {
+    audit._require(source_mode in ("external_governed","native_verified_projection"), "unsupported source delivery mode")
+    body = {
         "plan_sha256": expected_plan, "custodian_id": audit._token(owner),
         "source_delivery_basis_sha256": audit._digest(source_basis_sha256),
         "reviewer_roster": sorted(
@@ -84,7 +85,10 @@ def _binding(plan, expected_plan, owner, source_basis_sha256):
         "clinical_credentials_verified": False,
         "clinical_validation": False, "decision_grade": False,
         "deployment_authorized": False,
-    })
+    }
+    if source_mode != "external_governed":
+        body["source_delivery_mode"] = source_mode
+    return audit._seal(BINDING_SCHEMA,body)
 
 
 def _id(binding):
@@ -167,7 +171,8 @@ def _load(conn, row):
     audit._require(state.plan["sha256"] == row["plan_sha256"] and
                    state.custodian == row["owner"] and state.phase == row["phase"],
                    "native study state differs from replay")
-    rebuilt = _binding(state.plan,row["plan_sha256"],row["owner"],p["source_delivery_basis_sha256"])
+    rebuilt = _binding(state.plan,row["plan_sha256"],row["owner"],p["source_delivery_basis_sha256"],
+                       p.get("source_delivery_mode","external_governed"))
     audit._require(rebuilt == binding, "native study binding does not replay")
     roster = [{"reviewer_id":r["reviewer"],"role":r["role"]} for r in conn.execute(
         "SELECT reviewer,role FROM protected_native_audit_reviewers WHERE study=? ORDER BY reviewer",
@@ -176,6 +181,8 @@ def _load(conn, row):
     expected = [(e["payload"]["actor_id"],AUDIT_PREFIX+e["payload"]["kind"]) for e in events]
     audit._require(_audit_rows(conn,row["id"]) == expected,
                    "native protected audit history differs from access audit")
+    from . import oversight_native_source as source
+    source.roster_for(conn,row,state,binding)
     return binding, state, events
 
 
@@ -206,15 +213,25 @@ def _workspace_capacity(conn, extra):
 
 
 def create(directory, actor, plan, expected_plan, source_delivery_basis_sha256,
-           *, confirmed=False):
+           *, confirmed=False, source_roster=None, source_root=None):
     """Freeze one exact native study and active reviewer roster atomically."""
     if confirmed is not True:
         raise access.AccessDenied("explicit protected audit protocol approval required")
+    from . import oversight_native_source as source
+    from . import oversight_source_projection as projection
+    audit._require((source_roster is None) == (source_root is None),
+                   "native source roster and private root must be supplied together")
+    mode = "external_governed" if source_roster is None else source.MODE
+    if source_roster is not None:
+        with access.db(directory) as conn:
+            _actor(conn,actor,"admin","operator")
+        projection.check_all(directory,source_root,plan,expected_plan,
+                             source_roster,source_delivery_basis_sha256)
     with access.db(directory) as conn:
         _schema(conn)
         conn.execute("BEGIN IMMEDIATE")
         _actor(conn,actor,"admin","operator")
-        binding = _binding(plan,expected_plan,actor["user_id"],source_delivery_basis_sha256)
+        binding = _binding(plan,expected_plan,actor["user_id"],source_delivery_basis_sha256,mode)
         p = binding["payload"]
         for reviewer in p["reviewer_roster"]:
             _active_reviewer(conn,reviewer["reviewer_id"])
@@ -235,6 +252,8 @@ def create(directory, actor, plan, expected_plan, source_delivery_basis_sha256,
             conn.execute("INSERT INTO protected_native_audit_reviewers VALUES(?,?,?)",
                          (identifier,reviewer["reviewer_id"],reviewer["role"]))
         _insert(conn,identifier,event)
+        if source_roster is not None:
+            source.bind(conn,identifier,actor,plan,expected_plan,source_roster,source_delivery_basis_sha256)
         return _checkpoint(_row(conn,identifier),state)
 
 
@@ -434,6 +453,8 @@ def submit(directory, actor, identifier, expected_packet, rows, *, confirmed=Fal
         _assigned(conn,actor,row)
         binding,state,_ = _load(conn,row)
         normalized = _review_rows(state,actor,expected_packet,rows)
+        from . import oversight_native_source as source
+        source.require_delivered(conn,row,state,binding,actor["user_id"],normalized)
         _advance(conn,row,state,actor,"reviews",{
             "rows":normalized,"packet_sha256":expected_packet})
         # Deliberately do not return the global ledger checkpoint or

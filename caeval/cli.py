@@ -1341,7 +1341,8 @@ def cmd_institution(args):
         if args.action == "serve":
             if not args.origin:
                 raise access.AccessDenied("--origin must be the exact HTTPS origin")
-            institution_web.serve(args.path, args.origin, args.port)
+            institution_web.serve(args.path, args.origin, args.port,
+                                  protected_source_root=getattr(args,"protected_source_root",None))
             return
         if args.action in ("backup-create","backup-check","backup-restore"):
             from . import institution_backup as backup
@@ -2011,6 +2012,7 @@ def main(argv=None):
     pin.add_argument("--job-id")
     pin.add_argument("--family-id")
     pin.add_argument("--origin", help="exact HTTPS origin, TLS handled by approved proxy")
+    pin.add_argument("--protected-source-root",help="approved separate owner-only source projection directory (serve only)")
     pin.add_argument("--port", type=int, default=8767)
     pin.add_argument("--destination", help="new approved local backup or restored workspace directory")
     pin.add_argument("--confirm-services-stopped", action="store_true", help="confirm gateway and all evaluation workers are stopped before backup or restore")

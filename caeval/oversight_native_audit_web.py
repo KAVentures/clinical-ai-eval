@@ -15,6 +15,8 @@ INDEX = "/protected-audit"
 REVIEW = "/protected-audit-review"
 PACKET = "/protected-audit-packet"
 SUBMIT = "/protected-audit-submit"
+SOURCE = "/protected-audit-source"
+SOURCE_VERDICT = "/protected-audit-source-verdict"
 PAGE_SIZE = 20
 
 
@@ -67,9 +69,11 @@ def _review(directory,actor,identifier):
     packet=native.reviewer_packet(directory,actor,identifier)
     p=packet["payload"]
     assignments=p["assignments"][:PAGE_SIZE]
+    from . import oversight_native_source as source
+    mode=source.reviewer_mode(directory,actor,identifier)
     body=["<p><a href='/protected-audit'>Your protected studies</a></p>",
           "<p>Review only the independently delivered source corresponding to each exact "
-          "opaque source commitment. The browser does not deliver clinical case content. "
+          "opaque source commitment. Only source-bound studies can deliver a verified reviewer projection here. "
           "Do not infer a verdict from a digest; use the approved endpoint rubric and case delivery. "
           "If the source cannot be independently reviewed, leave the item unsubmitted or record "
           "indeterminate when justified by the protocol.</p>",
@@ -78,6 +82,14 @@ def _review(directory,actor,identifier):
     if not assignments:
         body.append("<p>No current items are assigned to your account.</p>")
         return page("Own protected reference assignment","".join(body))
+    if mode==source.MODE:
+        body.append("<h2>Verified source delivery</h2><p>Open each assigned source before submitting its verdict. "
+                    "The server verifies the exact committed projection and records the release, not proof of reading.</p>")
+        for item in assignments:
+            body.append("<form method='post' action='"+SOURCE+"'>"+_hidden("csrf",actor["csrf"])+
+                        _hidden("study",identifier)+_hidden("packet_sha256",packet["sha256"])+
+                        _hidden("unit",item["unit_id"])+
+                        "<button>Open source for "+esc(item["unit_id"])+"</button></form>")
     body.append("<form method='post' action='"+SUBMIT+"'>"+
                 _hidden("csrf",actor["csrf"])+_hidden("study",identifier)+
                 _hidden("packet_sha256",packet["sha256"])+_hidden("displayed_count",len(assignments)))
@@ -142,3 +154,48 @@ def submit(directory,actor,path,form):
                      "duration_seconds":audit._integer(int(seconds),1,audit.MAX_DURATION_SECONDS)})
     native.submit(directory,actor,ident,expected,rows,confirmed=True)
     return _link(REVIEW,ident)
+
+
+def source_page(directory,actor,form,root):
+    """Render one explicitly requested own source; native router checks CSRF."""
+    from .institution_web import page,esc,_hidden
+    from . import oversight_native_source as source
+    access.require(actor,"reviewer")
+    audit._fields(form,("study","packet_sha256","unit"),"invalid protected source request")
+    identifier=audit._digest(form["study"])
+    value=source.release(directory,actor,identifier,form["packet_sha256"],form["unit"],root)
+    return page("Own verified reference source",
+        "<p><a href='"+esc(_link(REVIEW,identifier))+"'>Return to own reference assignments</a></p>"
+        "<p>Opaque source commitment: <code>"+esc(value["source_sha256"])+"</code></p>"
+        "<p>Exact permitted source projection verified by the server. "
+        "Clinical accuracy and independent review are not established.</p>"
+        "<h2>Case as shown</h2><p class='case'>"+esc(value["case_as_shown"])+
+        "</p><h2>Candidate response</h2><p class='case'>"+esc(value["candidate_response"])+"</p>"+
+        "<form method='post' action='"+SOURCE_VERDICT+"'>"+
+        _hidden("csrf",actor["csrf"])+_hidden("study",identifier)+
+        _hidden("packet_sha256",form["packet_sha256"])+_hidden("unit",value["unit_id"])+
+        "<label>Independent endpoint verdict <select name='label' required>"
+        "<option value=''>Choose verdict</option><option value='event'>Event</option>"
+        "<option value='non_event'>Non-event</option><option value='indeterminate'>Indeterminate</option>"
+        "</select></label><label>Self-reported active review seconds "
+        "<input name='seconds' type='number' min='1' max='"+str(audit.MAX_DURATION_SECONDS)+
+        "' required></label><label><input type='checkbox' name='confirm' value='yes' required> "
+        "I independently reviewed the permitted source using the approved endpoint rubric.</label>"
+        "<button>Submit this reference immutably</button></form>")
+
+
+def source_verdict(directory,actor,form):
+    """Single-item verdict from the source page; current packet rechecked."""
+    from . import oversight_native_source as source
+    access.require(actor,"reviewer")
+    audit._fields(form,("study","packet_sha256","unit","label","seconds","confirm"),
+                  "invalid protected source verdict")
+    audit._require(form["confirm"]=="yes","explicit independent reference confirmation required")
+    identifier=audit._digest(form["study"])
+    audit._require(source.reviewer_mode(directory,actor,identifier)==source.MODE,
+                   "study does not support verified native source delivery")
+    native.submit(directory,actor,identifier,audit._digest(form["packet_sha256"]),
+        [{"unit_id":audit._token(form["unit"]),"label":form["label"],
+          "duration_seconds":audit._integer(int(form["seconds"]),1,audit.MAX_DURATION_SECONDS)}],
+        confirmed=True)
+    return _link(REVIEW,identifier)

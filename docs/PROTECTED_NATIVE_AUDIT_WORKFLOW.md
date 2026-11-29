@@ -7,16 +7,21 @@ database, audit log and authenticated browser. The canonical protected
 study ledger supplies the original frozen plan, screening, draw,
 route-blinded reviewer packet, adjudication and final analysis.
 A standalone ledger remains available for independent offline replay.
-No raw clinical case content, target model call, clinical decision
-authority or deployment approval is introduced.
+The original externally delivered study mode remains unchanged.
+The optional source-bound mode described in PROTECTED_NATIVE_SOURCE_CUSTODY.md
+now serves exact approved reviewer-facing projections from separate
+private custody. No source text is stored in the native study database;
+no target model call, clinical decision authority or deployment approval
+is introduced.
 
 ## 1. Approved source delivery and native reviewer accounts
 
 The institution approves a separate case/source delivery process,
 endpoint rubric, independent physician reference protocol, data custody,
-patient grouping, permissions and blinding. The browser does NOT
-resolve case digests, display patient records, fetch URLs or permit
-reviewers to open arbitrary server paths. Use the existing native
+patient grouping, permissions and blinding. The external-delivery mode does not display source material. The optional
+native source-bound mode resolves only a frozen opaque assignment to an
+independently committed approved projection; it never fetches URLs or
+permits reviewers to supply arbitrary server paths. Use the existing native
 dataset-integrity/holdout bridge or another separately governed source
 delivery process. Actual clinical case delivery and reviewer professional
 credentials must be independently verified by the institution.
@@ -120,7 +125,9 @@ verdicts, global study head or prior labels are exposed. A third
 reviewer necessarily knows that a referred item needs adjudication.
 
 Download the own opaque packet if needed by the approved separate
-case delivery process. The browser does not deliver raw cases.
+case delivery process. For a source-bound study, the browser can open the
+exact approved reviewer projection and requires a verified native source
+release before submission. See PROTECTED_NATIVE_SOURCE_CUSTODY.md.
 Each screen displays the first 20 currently assigned items, and
 permits leaving unreviewed items blank. Submit only reviewed items:
 event, non_event or indeterminate under the frozen endpoint rubric,
@@ -224,8 +231,9 @@ retention/backup/restore checks.
     python -m pytest -q tests_unit/test_oversight_native_audit.py tests_unit/test_oversight_study_ledger.py tests_unit/test_oversight_audit.py tests_unit/test_oversight_institution_live.py tests_unit/test_institution_access.py tests_unit/test_institution_backup.py tests_unit/test_institution_retention.py
 
 This command is a required integration test, not a claim that all
-tests have run. Native source vault delivery, reviewed endpoint
-rubrics, independent reviewer credentials, secure institutional
+tests have run. Approved source-bound custody and browser delivery are
+implemented as a separate narrow integration; actual source governance,
+reviewed endpoint rubrics, independent reviewer credentials, secure institutional
 deployment, study ethics/consent, representative actual clinical
 data and independent scientific analysis remain outstanding.
 No synthetic fixture establishes clinical safety or actual

@@ -14,6 +14,7 @@ from . import institution_access as access
 from . import oversight_audit as audit
 from . import oversight_native_audit as native
 from . import oversight_native_audit_inventory as inventory
+from . import oversight_native_source as source_inventory
 from . import oversight_institution_cli as local
 from . import oversight_replay_io as io
 
@@ -25,10 +26,10 @@ def parser():
     p.add_argument("--workspace",type=Path,required=True)
     p.add_argument("--user",required=True)
     sub=p.add_subparsers(dest="command",required=True)
-    for name in ("create","screening","draw","finalize","status","index","dossier","inventory","check-checkpoint"):
+    for name in ("create","screening","draw","finalize","status","index","dossier","inventory","check-checkpoint","source-inventory","check-source-checkpoint"):
         cmd=sub.add_parser(name)
         cmd.add_argument("--output",type=Path,required=True)
-        if name not in ("create","index","inventory","check-checkpoint"):
+        if name not in ("create","index","inventory","check-checkpoint","source-inventory","check-source-checkpoint"):
             cmd.add_argument("--study",type=local._digest_arg,required=True)
         if name in ("screening","draw","finalize","dossier"):
             cmd.add_argument("--head",type=local._digest_arg,required=True)
@@ -38,6 +39,8 @@ def parser():
             cmd.add_argument("--plan",type=Path,required=True)
             cmd.add_argument("--plan-sha256",type=local._digest_arg,required=True)
             cmd.add_argument("--source-delivery-basis-sha256",type=local._digest_arg,required=True)
+            cmd.add_argument("--source-roster",type=Path)
+            cmd.add_argument("--source-root",type=Path)
         if name=="screening":
             cmd.add_argument("--evaluator-sha256",type=local._digest_arg,required=True)
             cmd.add_argument("--rows",type=Path,required=True)
@@ -46,7 +49,7 @@ def parser():
                              help="Private JSON object containing seed_hex; never place unrevealed seed on argv")
         if name=="finalize":
             cmd.add_argument("--review-records-sha256",type=local._digest_arg,required=True)
-        if name=="check-checkpoint":
+        if name in ("check-checkpoint","check-source-checkpoint"):
             cmd.add_argument("--checkpoint",type=Path,required=True)
             cmd.add_argument("--checkpoint-sha256",type=local._digest_arg,required=True)
     return p
@@ -55,8 +58,10 @@ def parser():
 def execute(args,actor):
     directory=args.workspace
     if args.command=="create":
+        roster=(local._read(directory,args.source_roster,2*1024*1024) if args.source_roster else None)
         return native.create(directory,actor,local._read(directory,args.plan,native.MAX_EVENT_BYTES),
-                             args.plan_sha256,args.source_delivery_basis_sha256,confirmed=args.confirm)
+                             args.plan_sha256,args.source_delivery_basis_sha256,confirmed=args.confirm,
+                             source_roster=roster,source_root=args.source_root)
     if args.command=="screening":
         return native.freeze_screening(directory,actor,args.study,args.head,args.evaluator_sha256,
                                        local._read(directory,args.rows,native.MAX_EVENT_BYTES),confirmed=args.confirm)
@@ -73,14 +78,15 @@ def execute(args,actor):
         return native.manager_index(directory,actor)
     if args.command=="dossier":
         return native.dossier(directory,actor,args.study,args.head)
-    if args.command in ("inventory","check-checkpoint"):
+    if args.command in ("inventory","check-checkpoint","source-inventory","check-source-checkpoint"):
         previous=(local._read(directory,args.checkpoint,local.MAX_MAPPING_BYTES)
-                  if args.command=="check-checkpoint" else None)
+                  if args.command in ("check-checkpoint","check-source-checkpoint") else None)
+        service=source_inventory if args.command in ("source-inventory","check-source-checkpoint") else inventory
         with access.db(directory) as conn:
             conn.execute("BEGIN IMMEDIATE")
             native._actor(conn,actor,"admin")
-            result=(inventory.inspect_connection(conn) if previous is None else
-                    inventory.check_checkpoint(conn,previous,args.checkpoint_sha256))
+            result=(service.inspect_connection(conn) if previous is None else
+                    service.check_checkpoint(conn,previous,args.checkpoint_sha256))
             access._audit(conn,actor["user_id"],native.AUDIT_PREFIX+"inventory-verified",result["sha256"])
             return result
     raise audit.AuditError("unsupported native protected audit operation")

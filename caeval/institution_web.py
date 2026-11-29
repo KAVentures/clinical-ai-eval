@@ -216,10 +216,15 @@ def _review_page(doc, actor):
 
 
 class InstitutionApp:
-    def __init__(self, directory, origin, *, identity=None):
+    def __init__(self, directory, origin, *, identity=None, protected_source_root=None):
         self.identity = identity
         self.directory = Path(directory).resolve()
         buyer.load(self.directory)
+        # Trusted server configuration, never a request-controlled path.
+        if protected_source_root is not None:
+            from . import oversight_source_projection
+            protected_source_root=oversight_source_projection.private_root(self.directory,protected_source_root)
+        self.protected_source_root=protected_source_root
         parsed = urllib.parse.urlsplit(origin)
         if (parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password
                 or parsed.path not in ("", "/") or parsed.query or parsed.fragment
@@ -286,7 +291,7 @@ class InstitutionApp:
                 else:
                     self.identity.logout(self.directory,env,token)
                 return respond("303 See Other",extra=[("Location","/login"),("Set-Cookie",COOKIE+"=; Max-Age=0; Secure; HttpOnly; SameSite=Strict; Path=/")])
-            if path in ("/protected-audit","/protected-audit-review","/protected-audit-packet","/protected-audit-submit"):
+            if path in ("/protected-audit","/protected-audit-review","/protected-audit-packet","/protected-audit-submit","/protected-audit-source","/protected-audit-source-verdict"):
                 from . import oversight_native_audit_web as protected_audit
                 if method=="GET":
                     kind,body=protected_audit.read(self.directory,actor,path,_query(env))
@@ -297,7 +302,11 @@ class InstitutionApp:
                     return respond("200 OK",body)
                 form=_form(env)
                 _csrf(actor,form)
-                location=protected_audit.submit(self.directory,actor,path,form)
+                if path==protected_audit.SOURCE:
+                    return respond("200 OK",protected_audit.source_page(self.directory,actor,form,self.protected_source_root))
+                location=(protected_audit.source_verdict(self.directory,actor,form)
+                          if path==protected_audit.SOURCE_VERDICT else
+                          protected_audit.submit(self.directory,actor,path,form))
                 return respond("303 See Other",extra=[("Location",location)])
             if path in ("/protected-replay","/protected-replay-coverage","/protected-replay-scope","/protected-replay-withdraw"):
                 from . import oversight_institution_routes as protected_replay
@@ -1137,8 +1146,8 @@ class QuietHandler(WSGIRequestHandler):
         pass
 
 
-def serve(directory,origin,port=8767):
-    app=InstitutionApp(directory,origin)
+def serve(directory,origin,port=8767,*,protected_source_root=None):
+    app=InstitutionApp(directory,origin,protected_source_root=protected_source_root)
     # Reference local gateway only; TLS terminates at approved reverse proxy.
     with make_server("127.0.0.1",port,app,handler_class=QuietHandler) as server:
         server.serve_forever()

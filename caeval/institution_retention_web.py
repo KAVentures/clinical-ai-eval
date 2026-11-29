@@ -27,6 +27,9 @@ def render(directory,actor):
     audit=data["protected_audit_metadata"]
     body+=("<h2>Protected physician audit research</h2><p>"+esc(audit["study_count"])+
         " studies and "+esc(audit["event_count"])+" history events retained. Not eligible for automatic deletion. External source cases are not included in this store.</p>")
+    sources=data["protected_source_metadata"]
+    body+=("<h2>Protected source delivery metadata</h2><p>"+esc(sources["study_count"])+
+        " source-bound studies and "+esc(sources["first_delivery_count"])+" first-delivery receipts retained. External source bytes are not checked by this view.</p>")
     body+="<h2>Policy history</h2>"
     for row in reversed(data["history"]):
         body+="<p>"+esc(row["id"])+" · "+esc(row["policy"]["approved_by"])+"</p>"
