@@ -92,7 +92,9 @@ def parser():
     root.add_argument("--user", required=True, help="Native local account ID; password prompted securely")
     sub = root.add_subparsers(dest="command", required=True)
     for command in ("scope", "overview", "attach", "acknowledge", "withdraw",
-                    "reverify", "history", "recover", "inventory", "check-checkpoint"):
+                    "reverify", "history", "recover", "inventory", "check-checkpoint",
+                    "register-federation-lock", "federation-lock", "federation-lock-inventory",
+                    "check-federation-lock-checkpoint"):
         p = sub.add_parser(command)
         p.add_argument("--output",type=Path,required=True,help="Fresh private output file outside workspace")
         if command in ("scope", "overview", "attach", "withdraw", "recover"):
@@ -115,7 +117,13 @@ def parser():
             p.add_argument("--reason",choices=sorted(store.REASONS-{"scope_association_reviewed"}),required=True)
         if command == "recover":
             p.add_argument("--package-sha256",type=_digest_arg,required=True)
-        if command == "check-checkpoint":
+        if command=="register-federation-lock":
+            p.add_argument("--lock",type=Path,required=True)
+            p.add_argument("--external-preregistration-basis-sha256",type=_digest_arg,required=True)
+            p.add_argument("--confirm",action="store_true",required=True)
+        if command in ("register-federation-lock","federation-lock"):
+            p.add_argument("--lock-sha256",type=_digest_arg,required=True)
+        if command in ("check-checkpoint","check-federation-lock-checkpoint"):
             p.add_argument("--checkpoint",type=Path,required=True)
             p.add_argument("--checkpoint-sha256",type=_digest_arg,required=True)
     return root
@@ -176,6 +184,25 @@ def _execute(args, actor):
     if command == "check-checkpoint":
         previous = _read(directory,args.checkpoint,MAX_MAPPING_BYTES)
         return _inventory(directory,actor,previous,args.checkpoint_sha256)
+    if command in ("register-federation-lock","federation-lock","federation-lock-inventory",
+                   "check-federation-lock-checkpoint"):
+        from . import oversight_native_federation_lock as federation_lock
+        if command=="register-federation-lock":
+            from . import oversight_federation_replay_bridge as bridge
+            return federation_lock.register(directory,actor,_read(directory,args.lock,bridge.MAX_BYTES),
+                args.lock_sha256,args.external_preregistration_basis_sha256,confirmed=args.confirm)
+        if command=="federation-lock":
+            return federation_lock.status(directory,actor,args.lock_sha256)
+        with access.db(directory) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            store._actor(conn,actor,"admin")
+            if command=="federation-lock-inventory":
+                result=federation_lock.inspect_connection(conn)
+            else:
+                result=federation_lock.check_checkpoint(conn,_read(directory,args.checkpoint,MAX_MAPPING_BYTES),
+                                                         args.checkpoint_sha256)
+            access._audit(conn,actor["user_id"],"protected-federation-lock-inventory-verified",result["sha256"])
+            return result
     raise audit.AuditError("unsupported protected local operation")
 
 
@@ -223,7 +250,7 @@ def main(argv=None):
         # Native account role is checked here and again by every service.
         access.require(actor,"admin","operator")
         result = _execute(args,actor)
-        if args.command in MUTATIONS:
+        if args.command in MUTATIONS or args.command=="register-federation-lock":
             committed = result
         receipt = _seal_result(args.command,result)
         io.write(output,receipt)
@@ -237,10 +264,13 @@ def main(argv=None):
             print("Native metadata operation returned successfully, but the local receipt "
                   "could not be published or confirmed. Use recover or history before retrying.",
                   file=sys.stderr)
-            print("Association: "+str(committed.get("association_sha256","unavailable")),
-                  file=sys.stderr)
-            print("Event head: "+str(committed.get("event_head_sha256","unavailable")),
-                  file=sys.stderr)
+            if args.command=="register-federation-lock":
+                print("Registration: "+committed["sha256"]+"; recover via federation-lock",file=sys.stderr)
+            else:
+                print("Association: "+str(committed.get("association_sha256","unavailable")),
+                      file=sys.stderr)
+                print("Event head: "+str(committed.get("event_head_sha256","unavailable")),
+                      file=sys.stderr)
             status = 3
         else:
             print("Protected local operation rejected or failed. Check native authorization, "

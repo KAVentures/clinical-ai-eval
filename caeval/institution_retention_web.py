@@ -33,6 +33,8 @@ def render(directory,actor):
     registration=data["protected_registration_metadata"]
     body+=("<h2>Prospective protected study registrations</h2><p>"+esc(registration["registration_count"])+
         " immutable registration receipts retained. External portable lock custody is separate.</p>")
+    federations=data["protected_federation_lock_metadata"]
+    body+="<h2>Protected federation lock registrations</h2><p>"+esc(federations["registration_count"])+" registrations, "+esc(federations["consumed_count"])+" linked; no automatic deletion.</p>"
     releases=data["protected_committee_release_metadata"]
     body+="<h2>Protected committee release history</h2><p>"+esc(releases["release_count"])+" releases and "+esc(releases["retraction_count"])+" retractions retained.</p>"
     body+="<h2>Policy history</h2>"

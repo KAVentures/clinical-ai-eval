@@ -20,6 +20,9 @@ from caeval import oversight_replay_io as io
 from caeval import oversight_institution_handoff as handoff
 from caeval import oversight_institution_store as store
 from caeval import oversight_institution_inventory as inventory
+from caeval import oversight_native_federation_lock as registration
+from caeval import oversight_institution_cli as native_cli
+from tests_unit.test_oversight_institution_handoff import PASSWORD
 from caeval import oversight_institution_web as web
 from caeval import oversight_committee_release as committee
 from caeval import institution_access as access
@@ -49,9 +52,12 @@ def locked(native,signed_study):
     return native,signed_study,scope,target,lock
 
 
-@pytest.fixture
-def completed(locked,tmp_path):
+def complete(locked,tmp_path,*,register=True):
     native,signed_study,scope,target,lock=locked
+    if register:
+        root,actors,_=native
+        registration.register(root,actors["owner"],lock,lock["sha256"],
+                              d("independent-preregistration-basis"),confirmed=True)
     journal,context,receipts,pins,head=setup(signed_study,tmp_path)
     for site in ("alpha","gamma"):
         head=admit(journal,context,head,site,receipts,pins)["payload"]["head_sha256"]
@@ -61,6 +67,11 @@ def completed(locked,tmp_path):
     recovery=signed_store.backup(journal,*context,head,pins)
     args=(lock,lock["sha256"],recovery,recovery["sha256"],head,pins)
     return native,signed_study,scope,target,args,final
+
+
+@pytest.fixture
+def completed(locked,tmp_path):
+    return complete(locked,tmp_path)
 
 
 def test_registry_v1_inventory_and_batch_remain_default():
@@ -334,3 +345,166 @@ def test_cli_build_and_index_without_site_keys(completed,tmp_path):
     assert cli.main(["verify-package","--package",str(output),"--package-sha256",package["sha256"],
                      "--output",str(index)])==0
     assert io.read(index)==replay.index(package,package["sha256"])
+
+
+def test_registration_requires_independent_pin_and_same_native_scope(locked):
+    native,_,scope,target,lock=locked
+    root,actors,plan_id=native
+    for role in ("reader","observer","disabled"):
+        with pytest.raises(access.AccessDenied):
+            registration.register(root,actors[role],lock,lock["sha256"],d("basis"),confirmed=True)
+    with pytest.raises(access.AccessDenied):
+        registration.register(root,actors["owner"],lock,lock["sha256"],d("basis"))
+    with pytest.raises(audit.AuditError):
+        registration.register(root,actors["owner"],lock,d("wrong"),d("basis"),confirmed=True)
+    reg=registration.register(root,actors["owner"],lock,lock["sha256"],d("basis"),confirmed=True)
+    assert reg["payload"]["buyer_scope_sha256"]==scope["sha256"]
+    assert reg["payload"]["custodian_id"]=="owner"
+    assert reg["payload"]["external_preregistration_basis_sha256"]==d("basis")
+    assert not reg["payload"]["external_preregistration_verified"]
+    assert not reg["payload"]["trusted_timestamp_verified"]
+    assert registration.status(root,actors["owner"],lock["sha256"])==reg
+    assert registration.status(root,actors["admin"],lock["sha256"])==reg
+    with pytest.raises(access.AccessDenied):
+        registration.status(root,actors["other"],lock["sha256"])
+    with pytest.raises(audit.AuditError):
+        registration.register(root,actors["admin"],lock,lock["sha256"],d("basis"),confirmed=True)
+    p=bridge.verify_lock(lock,lock["sha256"])
+    changed=spec(scope)
+    changed["association_basis_sha256"]=d("other mapping")
+    new_lock=bridge.freeze(scope,scope["sha256"],p["federation_plan"],p["federation_plan_sha256"],
+                           p["signing_plan"],p["signing_plan_sha256"],changed)
+    with pytest.raises(audit.AuditError,match="already registered"):
+        registration.register(root,actors["owner"],new_lock,new_lock["sha256"],d("basis"),confirmed=True)
+
+
+def test_attachment_requires_registration_and_rollback_on_missing_lock(locked,tmp_path):
+    native,_,scope,target,args,_=complete(locked,tmp_path,register=False)
+    root,actors,plan_id=native
+    package=bridge.build(*args)
+    mapping=bridge.mapping(*args[:2])
+    with access.db(root) as conn:
+        old=inventory.inspect_connection(conn)
+    with pytest.raises(audit.AuditError,match="registration"):
+        store.attach(root,actors["owner"],plan_id,target,package,package["sha256"],
+                     mapping,d("custody"),confirmed=True)
+    with access.db(root) as conn:
+        assert inventory.inspect_connection(conn)==old
+    reg=registration.register(root,actors["owner"],args[0],args[1],d("basis"),confirmed=True)
+    with pytest.raises(audit.AuditError,match="custodian"):
+        store.attach(root,actors["other"],plan_id,target,package,package["sha256"],
+                     mapping,d("custody"),confirmed=True)
+    with access.db(root) as conn:
+        assert inventory.inspect_connection(conn)==old
+    linked=store.attach(root,actors["owner"],plan_id,target,package,package["sha256"],
+                        mapping,d("custody"),confirmed=True)
+    with access.db(root) as conn:
+        snapshot=registration.inspect_connection(conn)
+        row=next(r for r in snapshot["payload"]["registrations"] if r["lock_sha256"]==args[1])
+        assert row["registration_sha256"]==reg["sha256"]
+        assert row["association_sha256"]==linked["association_sha256"]
+        assert registration.check_checkpoint(conn,snapshot,snapshot["sha256"])==snapshot
+
+
+def test_consumed_lock_cannot_reappear_under_another_package_or_after_withdrawal(completed):
+    native,_,scope,target,args,_=completed
+    root,actors,plan_id=native
+    package=bridge.build(*args)
+    mappings=bridge.mapping(*args[:2])
+    first=store.attach(root,actors["owner"],plan_id,target,package,package["sha256"],
+                       mappings,d("custody"),confirmed=True)
+    plan=bridge.freeze_batch(*args[:2])
+    fields=("batch_id","programme_protocol_sha256","runtime_basis_sha256",
+            "source_custody_basis_sha256","jobs","research_only")
+    raw={k:copy.deepcopy(plan["payload"][k]) for k in fields}
+    raw["batch_id"]="another-package"
+    modified=batch.freeze(raw)
+    material=dict(zip(registry.get(bridge.METHOD).arguments,args))
+    inputs=batch.prepare_inputs(modified,modified["sha256"],[
+        {"job_id":raw["jobs"][0]["job_id"],"arguments":material,"pending_reason_sha256":None}])
+    alternative=replay.build(modified,modified["sha256"],inputs,inputs["sha256"])
+    assert alternative["sha256"]!=package["sha256"]
+    for phase in ("before","after"):
+        if phase=="after":
+            store.withdraw(root,actors["admin"],first["association_sha256"],store.ZERO,
+                           "institutional_withdrawal",d("withdraw"),confirmed=True)
+        with pytest.raises(audit.AuditError,match="already consumed"):
+            store.attach(root,actors["owner"],plan_id,target,alternative,alternative["sha256"],
+                         mappings,d("custody"),confirmed=True)
+
+
+@pytest.mark.parametrize("kind",["registration_payload","link_payload","registration_log",
+                                "link_log","link_deleted","registration_order","link_order"])
+def test_native_lock_integrity_blocks_metadata_and_maintenance(completed,kind):
+    native,_,scope,target,args,_=completed
+    root,actors,plan_id=native
+    package=bridge.build(*args)
+    mappings=bridge.mapping(*args[:2])
+    linked=store.attach(root,actors["owner"],plan_id,target,package,package["sha256"],
+                        mappings,d("custody"),confirmed=True)
+    association=linked["association_sha256"]
+    with access.db(root) as conn:
+        before=registration.inspect_connection(conn)
+        conn.execute("SAVEPOINT tamper")
+        lock_row=conn.execute("SELECT digest FROM protected_federation_buyer_locks WHERE lock_digest=?",
+                              (args[1],)).fetchone()
+        link_row=conn.execute("SELECT digest FROM protected_federation_buyer_links WHERE lock_digest=?",
+                              (args[1],)).fetchone()
+        if kind=="registration_payload":
+            conn.execute("UPDATE protected_federation_buyer_locks SET payload='{}' WHERE lock_digest=?",(args[1],))
+        elif kind=="link_payload":
+            conn.execute("UPDATE protected_federation_buyer_links SET payload='{}' WHERE lock_digest=?",(args[1],))
+        elif kind=="registration_log":
+            conn.execute("DELETE FROM audit WHERE action=? AND object_id=?",
+                         (registration.REGISTER_ACTION,lock_row["digest"]))
+        elif kind=="link_log":
+            conn.execute("DELETE FROM audit WHERE action=? AND object_id=?",
+                         (registration.LINK_ACTION,link_row["digest"]))
+        elif kind=="link_deleted":
+            conn.execute("DELETE FROM protected_federation_buyer_links WHERE lock_digest=?",(args[1],))
+        else:
+            action,digest=(registration.REGISTER_ACTION,lock_row["digest"]) if kind=="registration_order" else (
+                           registration.LINK_ACTION,link_row["digest"])
+            conn.execute("DELETE FROM audit WHERE action=? AND object_id=?",(action,digest))
+            if kind=="registration_order":
+                access._audit(conn,"owner",action,digest)
+            else:
+                conn.execute("INSERT INTO audit(seq,at,actor,action,object_id,outcome) VALUES(?,?,?,?,?,?)",
+                             (-1,0,"owner",action,digest,"ok"))
+        try:
+            with pytest.raises(audit.AuditError):
+                registration.inspect_connection(conn)
+            with pytest.raises(audit.AuditError):
+                inventory.inspect_connection(conn)
+        finally:
+            conn.execute("ROLLBACK TO tamper")
+            conn.execute("RELEASE tamper")
+        assert registration.inspect_connection(conn)==before
+        assert inventory.inspect_connection(conn)["payload"]["association_count"]>=1
+
+
+def test_authenticated_local_lock_cli_and_independent_inventory(locked,tmp_path,monkeypatch):
+    native,_,scope,target,lock=locked
+    root,actors,plan_id=native
+    folder=tmp_path/"lock-private"
+    folder.mkdir(mode=0o700)
+    lock_file=folder/"lock.json"
+    io.write(lock_file,lock)
+    monkeypatch.setattr(native_cli,"_password",lambda:PASSWORD)
+    base=["--workspace",str(root),"--user","owner"]
+    receipt=folder/"registered.json"
+    assert native_cli.main([*base,"register-federation-lock","--lock",str(lock_file),
+        "--lock-sha256",lock["sha256"],"--external-preregistration-basis-sha256",d("basis"),
+        "--confirm","--output",str(receipt)])==0
+    recovered=folder/"recovered.json"
+    assert native_cli.main([*base,"federation-lock","--lock-sha256",lock["sha256"],
+                            "--output",str(recovered)])==0
+    assert io.read(receipt)==io.read(recovered)
+    inv=folder/"inventory.json"
+    admin=["--workspace",str(root),"--user","admin"]
+    assert native_cli.main([*admin,"federation-lock-inventory","--output",str(inv)])==0
+    result=io.read(inv)
+    verified=folder/"verified.json"
+    assert native_cli.main([*admin,"check-federation-lock-checkpoint","--checkpoint",str(inv),
+        "--checkpoint-sha256",result["sha256"],"--output",str(verified)])==0
+    assert io.read(verified)==result

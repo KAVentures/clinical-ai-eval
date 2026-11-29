@@ -164,6 +164,8 @@ def _history(conn, row):
         events.append(envelope)
     audit._require(previous == row["event_head"] and len(events) == row["event_count"],
                    "stored research event head or count differs from history")
+    from . import oversight_native_federation_lock as federation_lock
+    federation_lock.verify_association(conn,receipt)
     return receipt, state, previous, events
 
 
@@ -204,6 +206,8 @@ def attach(directory, actor, plan_id, target_identity_sha256, package,
                      (receipt["sha256"], plan_id, actor["user_id"], expected_package,
                       audit._canonical(receipt).decode("ascii"), ZERO, 0))
         access._audit(conn, actor["user_id"], "protected-replay-associated", receipt["sha256"])
+        from . import oversight_native_federation_lock as federation_lock
+        federation_lock.bind(conn,receipt)
     return {"association_sha256": receipt["sha256"], "event_head_sha256": ZERO,
             "association_status": "awaiting_independent_acknowledgement",
             "decision_grade": False, "deployment_authorized": False}

@@ -88,7 +88,8 @@ def render(directory, actor, plan_id, *, actions=False):
         elif "signed_federation_replay_provenance" in p:
             body.append("<p>Signed terminal multisite shadow replay recorded. Original site signatures and "
                         "terminal coordinator history reproduced during attachment. Local source authenticity, "
-                        "clinical scope equivalence and key ownership are not established.</p>")
+                        "clinical scope equivalence and key ownership are not established. "
+                        "The native lock registration and association order were checked, not external preregistration time.</p>")
             for evidence in p["signed_federation_replay_provenance"]["payload"]["federations"]:
                 body.append("<p>"+esc(evidence["source_mode"])+" · "+esc(evidence["received_sites"])+
                             " of "+esc(evidence["planned_sites"])+" site receipts received. Site counts only.</p>")

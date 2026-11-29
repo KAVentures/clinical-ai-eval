@@ -61,6 +61,29 @@ every local site accrual start. These are consistency checks on attested
 times. Use independent preregistration and retain the lock digest
 externally; do not generate or change it after seeing outcomes.
 
+Register the independently retained lock using the exact current
+native buyer scope and the native custodian account before attachment.
+Do this before accrual under the external preregistration process.
+The native service checks the exact lock and buyer scope and stores
+an immutable metadata commitment, not the original site roster,
+keys, outcome counts or study package. Supply the digest of the
+independently governed preregistration record.
+
+    python -m caeval.oversight_institution_cli --workspace WORKSPACE --user OPERATOR register-federation-lock --lock PRIVATE/buyer-lock.json --lock-sha256 LOCK --external-preregistration-basis-sha256 PREREGISTRATION --confirm --output PRIVATE/registration.json
+
+Retain the native registration envelope independently. The same
+native account must later attach the package. The native registration
+log proves only its local recorded order relative to attachment and
+acknowledgement; it does not prove that the declared time precedes
+actual accrual or that the external preregistration is genuine.
+Registering the same lock or a conflicting lock for the same buyer
+plan, federation and signing roster fails closed.
+
+Recover the exact registration receipt if output publication was
+interrupted. Do not retry the registration as a new record:
+
+    python -m caeval.oversight_institution_cli --workspace WORKSPACE --user OPERATOR federation-lock --lock-sha256 LOCK --output PRIVATE/registration-recovered.json
+
 Prepare the exact prospective batch before data collection:
 
     python -m caeval.oversight_federation_replay_bridge_cli batch --lock PRIVATE/buyer-lock.json --lock-sha256 LOCK --output PRIVATE/batch.json
@@ -132,8 +155,14 @@ related suites or association basis.
 
     python -m caeval.oversight_institution_cli --workspace WORKSPACE --user OPERATOR attach --plan-id BUYER_PLAN --target-identity-sha256 TARGET --package PRIVATE/replay-package.json --package-sha256 PACKAGE --mappings PRIVATE/mappings.json --custody-basis-sha256 CUSTODY --confirm --output PRIVATE/attached.json
 
-The native attach service independently replays the package and
-checks the result's prospective buyer scope, target identity, job
+The native attach service independently replays the package, checks
+the prior native registration against the exact lock and custodian
+and consumes that lock in the same transaction as the native
+association. It records an immutable linkage receipt and checks the
+native audit order: registration, attachment, linkage, independent
+review. If any check fails the entire association transaction rolls
+back. A consumed lock cannot be reused under a different package
+digest, including after withdrawal. The service checks the result's prospective buyer scope, target identity, job
 mapping, programme, runtime and custody commitments. It persists only
 the narrow federation metadata index. Attempting to reassign the
 verified report to a different plan or target, change its mappings,
@@ -174,7 +203,26 @@ No certificate revocation registry, trusted timestamp, asymmetric
 institutional acknowledgement, patient linkage validation or real
 clinical deployment authorization is introduced by this adapter.
 
-## 6. Acceptance
+## 6. Native registration recovery
+
+The native backup and retention checks verify the complete registration
+and linkage inventory against the original association and access audit.
+No federation registration or linkage is eligible for automatic deletion.
+The separately retained lock and source package remain external.
+
+An administrator can retain a complete independent checkpoint before
+backup and compare it after approved restore:
+
+    python -m caeval.oversight_institution_cli --workspace WORKSPACE --user ADMIN federation-lock-inventory --output PRIVATE/registration-inventory.json
+
+    python -m caeval.oversight_institution_cli --workspace RESTORED --user ADMIN check-federation-lock-checkpoint --checkpoint PRIVATE/registration-inventory.json --checkpoint-sha256 INVENTORY --output PRIVATE/registration-restored.json
+
+The checkpoint is restricted metadata; no original site or source
+material is included. This verifies exact equality of the restored
+metadata and does not attest historical identity, trusted chronology,
+clinical study validity or availability of external custody.
+
+## 7. Acceptance
 
     python -m pytest -q tests_unit/test_oversight_federation_replay_bridge.py tests_unit/test_oversight_shadow_federation_signed_store.py tests_unit/test_oversight_replay.py tests_unit/test_oversight_institution_handoff.py tests_unit/test_oversight_committee_release.py
 
