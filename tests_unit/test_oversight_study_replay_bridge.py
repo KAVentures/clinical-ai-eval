@@ -414,3 +414,42 @@ def test_local_source_delivery_tampering_blocks_linked_attachment(completed):
         store.attach(root,actors["owner"],item["buyer_id"],item["target"],package,
                      package["sha256"],mappings,d("custody"),confirmed=True,
                      source_bridge=bundle,source_bridge_pins=pins)
+
+
+def test_all_prespecified_evaluator_presence_subsets():
+    """Every subset of up to eight prespecified evaluators preserves missingness."""
+    from types import SimpleNamespace
+    for n in range(9):
+        identities=[d("eval"+str(i)) for i in range(n)]
+        protocol={"protocol":{"payload":{"fixed_job":{"job_id":"fixed"},
+            "evaluators":[{"job_id":"job"+str(i),"evaluator_sha256":identity}
+                          for i,identity in enumerate(identities)]}}}
+        for mask in range(1<<n):
+            present={identity:{"sha256":d("pred"+identity)}
+                     for i,identity in enumerate(identities) if mask&(1<<i)}
+            original={identity:{"sha256":d("report"+identity)} for identity in present}
+            fixed={"sha256":d("fixed")}
+            state=SimpleNamespace(predictions=present,plan={"sha256":d("plan")},
+                draw={"sha256":d("draw")},reviews=[{"label":"fixture"}],
+                reports=lambda:(fixed,[{"evaluator_sha256":i,"report":r}
+                                       for i,r in original.items()]))
+            rows=bridge._arguments(protocol,state)
+            assert len(rows)==n+1 and rows[0]["arguments"]["reviews"]==state.reviews
+            assert sum(r["arguments"] is None for r in rows)==n-len(present)
+            assert rows==bridge._arguments(protocol,state)
+            reports=[{"job_id":"fixed","result":fixed,"status":"recomputed"}]+[
+                {"job_id":"job"+str(i),"result":original.get(identity),
+                 "status":"recomputed" if identity in present else "inputs_pending"}
+                for i,identity in enumerate(identities)]
+            package={"payload":{"report":{"payload":{"job_results":reports}}}}
+            bridge._check_results(protocol,package,state)
+            for index in range(len(reports)):
+                changed=copy.deepcopy(package)
+                changed["payload"]["report"]["payload"]["job_results"][index]["result"]={
+                    "sha256":d("forged")}
+                with pytest.raises(audit.AuditError):
+                    bridge._check_results(protocol,changed,state)
+            extra=SimpleNamespace(**vars(state))
+            extra.predictions=dict(present,unregistered={})
+            with pytest.raises(audit.AuditError):
+                bridge._arguments(protocol,extra)

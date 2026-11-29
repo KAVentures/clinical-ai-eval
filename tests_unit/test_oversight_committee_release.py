@@ -216,3 +216,58 @@ def test_inventory_rejects_tampering(native,kind):
             conn.execute("ROLLBACK TO tamper")
             conn.execute("RELEASE tamper")
         assert release.inspect_connection(conn)==prior
+
+
+def test_exhaustive_small_computation_rosters():
+    """Enumerate all five computation status counts in [0,3], nonempty."""
+    import itertools
+    from caeval import oversight_institution_handoff as handoff
+    statuses=sorted(handoff.STATUSES)
+    plan={"plan_id":d("plan"),"vendor_id":"fixture","plan":{"target":{"version":"1"}}}
+    for counts in itertools.product(range(4),repeat=len(statuses)):
+        if not sum(counts):
+            continue
+        totals=dict(zip(statuses,counts))
+        rows=[{"computation_status":s,"job_id":"PRIVATE","source_sha256":"SECRET"}
+              for s,n in totals.items() for _ in range(n)]
+        for linked in (False,True):
+            metadata={"buyer_plan_id":plan["plan_id"],"job_associations":rows,
+                      "job_status_counts":{k:v for k,v in totals.items() if v},
+                      "job_count":len(rows)}
+            if linked:
+                metadata["native_study_replay_provenance"]={"private":"SECRET"}
+            p=release._projection(plan,metadata)
+            assert p["computation_counts"]==totals and p["job_count"]==len(rows)
+            assert "PRIVATE" not in json.dumps(p) and "SECRET" not in json.dumps(p)
+            assert p["provenance"]==("native_physician_study_replay" if linked else "standalone_replay")
+            row={"release_sha256":d("release"),"state":"current","projection":p}
+            assert release.validate_inventory([row],{"fixture"})==[row]
+            for state in release.STATES[1:]:
+                with pytest.raises(audit.AuditError):
+                    release.validate_inventory([dict(row,state=state)],{"fixture"})
+                assert release.validate_inventory([dict(row,state=state,projection=None)],{"fixture"})
+            for field in ("clinical_validation","decision_grade","deployment_authorized",
+                          "canonical_requirement_satisfied"):
+                with pytest.raises(audit.AuditError):
+                    release.validate_projection(dict(p,**{field:True}))
+            for changes in ({"job_count":True},{"job_count":p["job_count"]+1},
+                            {"raw_source":"SECRET"}):
+                with pytest.raises(audit.AuditError):
+                    release.validate_projection(dict(p,**changes))
+
+
+def test_committee_lifecycle_inventory_has_same_released_projection_for_all_roles(native):
+    from caeval import institution_dossier
+    root,actors,plan=native
+    ident,head,_=prepare(native)
+    digest=publish(native,ident,head)
+    expected=inventory(root)
+    for role in ("admin","owner","other","observer"):
+        result=institution_dossier.collect(root,actors[role],{"fixture"})
+        assert result["protected_research_publications"]==expected
+    with pytest.raises(access.AccessDenied):
+        institution_dossier.collect(root,actors["reader"],{"fixture"})
+    release.retract(root,actors["admin"],plan,digest,d("retract"),confirmed=True)
+    after=institution_dossier.collect(root,actors["observer"],{"fixture"})
+    assert next(row for row in after["protected_research_publications"]
+                if row["release_sha256"]==digest)["projection"] is None

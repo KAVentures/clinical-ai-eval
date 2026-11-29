@@ -90,7 +90,7 @@ def _snapshot(saved):
             _fail("invalid or changed administrative disposition")
         ids.add(row["id"])
     from . import oversight_committee_release
-    if "protected_research_publications" in payload.get("lifecycle_inventory",{}):
+    if "protected_research_publications" in (payload.get("lifecycle_inventory") or {}):
         oversight_committee_release.validate_inventory(
             payload["lifecycle_inventory"]["protected_research_publications"],
             {v["vendor_id"] for v in payload["vendors"]})
