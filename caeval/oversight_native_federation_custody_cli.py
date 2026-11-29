@@ -16,6 +16,7 @@ from . import oversight_federation_custody_review as review
 from . import oversight_federation_replay_bridge as bridge
 from . import oversight_native_federation_custody as service
 from . import oversight_native_custody_registry as registry
+from . import oversight_native_custody_holds as holds
 from . import oversight_replay_io as io
 
 
@@ -25,7 +26,8 @@ def parser():
     p.add_argument("--user",required=True)
     sub=p.add_subparsers(dest="command",required=True)
     for name in ("register","registration","admit","admission","withdraw","verify-withdrawal",
-                 "recover-withdrawal","inventory","check-checkpoint"):
+                 "recover-withdrawal","inventory","check-checkpoint",
+                 "raise-hold","dismiss-hold","hold-history"):
         c=sub.add_parser(name)
         c.add_argument("--output",type=Path,required=True)
         if name in ("inventory","check-checkpoint"):
@@ -39,6 +41,17 @@ def parser():
         if name!="register":
             native._association_args(c)
         if name=="recover-withdrawal":
+            continue
+        if name in ("raise-hold","dismiss-hold","hold-history"):
+            c.add_argument("--hold-head",type=native._digest_arg,required=name!="hold-history")
+            if name!="hold-history":
+                c.add_argument("--lock-sha256",type=native._digest_arg,required=True)
+                c.add_argument("--basis-sha256",type=native._digest_arg,required=True)
+                c.add_argument("--confirm",action="store_true",required=True)
+                if name=="raise-hold":
+                    c.add_argument("--reason",choices=holds.REASONS,required=True)
+                else:
+                    c.add_argument("--hold-sha256",type=native._digest_arg,required=True)
             continue
         if name=="admission":
             c.add_argument("--lock-sha256",type=native._digest_arg,required=True)
@@ -90,6 +103,12 @@ def execute(a,actor):
         return registry.get_report(*context,a.lock_sha256)
     if a.command=="recover-withdrawal":
         return registry.recover(*context)
+    if a.command=="hold-history":
+        return holds.history(*context,a.hold_head)
+    if a.command=="raise-hold":
+        return holds.raise_hold(*context,a.hold_head,a.lock_sha256,a.reason,a.basis_sha256,confirmed=a.confirm)
+    if a.command=="dismiss-hold":
+        return holds.dismiss_hold(*context,a.hold_head,a.lock_sha256,a.hold_sha256,a.basis_sha256,confirmed=a.confirm)
     materials=(*_get(a,"lock",bridge.MAX_BYTES),*_get(a,"review",review.MAX_BYTES),
                *_get(a,"recovery",bridge.MAX_BYTES),a.terminal_head,
                native._read(a.workspace,a.site_pins,65536),
@@ -118,7 +137,7 @@ def main(argv=None):
         actor=access.session(a.workspace,token)
         access.require(actor,"admin","operator")
         result=execute(a,actor)
-        if a.command in ("register","admit","withdraw"):
+        if a.command in ("register","admit","withdraw","raise-hold","dismiss-hold"):
             committed=result
         io.write(output,result)
         print(result["sha256"])
@@ -133,6 +152,9 @@ def main(argv=None):
                 print("Event head: "+result["event_head_sha256"]+"; use recover-withdrawal",file=sys.stderr)
             elif a.command=="register":
                 print("Buyer lock: "+a.lock_sha256+"; use registration",file=sys.stderr)
+            elif a.command in ("raise-hold","dismiss-hold"):
+                print("Association: "+a.association+"; use hold-history with current association head",file=sys.stderr)
+                print("Hold head: "+committed["payload"]["hold_head_sha256"],file=sys.stderr)
             else:
                 print("Association: "+a.association+"; use admission with current association head",file=sys.stderr)
             status=3

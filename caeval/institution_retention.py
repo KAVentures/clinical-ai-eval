@@ -181,10 +181,14 @@ def view(directory,actor):
         releases=_committee_release_inventory(conn)["payload"]
         federations=_federation_lock_inventory(conn)["payload"]
         custody=_custody_review_inventory(conn)["payload"]
+        hold_counts=custody.get("hold_inventory",{}).get("payload",{})
         return {"current":history[-1] if history else None,"history":history,
             "protected_custody_review_metadata":{"registration_count":custody["registration_count"],
                 "report_count":custody["report_count"],"withdrawal_count":custody["withdrawal_count"],
                 "eligible_for_automated_deletion":0,"external_source_packages_included":False},
+            "protected_custody_hold_metadata":{"event_count":hold_counts.get("event_count",0),
+                "active_hold_count":hold_counts.get("active_hold_count",0),
+                "eligible_for_automated_deletion":0},
             "protected_federation_lock_metadata":{"registration_count":federations["registration_count"],
                 "consumed_count":federations["consumed_count"],"eligible_for_automated_deletion":0},
             "protected_committee_release_metadata":{"release_count":releases["release_count"],
@@ -266,6 +270,7 @@ def _preview(directory,conn,as_of):
         "protected_custody_review_registrations_retained":custody["payload"]["registration_count"],
         "protected_custody_review_reports_retained":custody["payload"]["report_count"],
         "protected_custody_review_withdrawals_retained":custody["payload"]["withdrawal_count"],
+        "protected_custody_hold_events_retained":custody["payload"].get("hold_inventory",{}).get("payload",{}).get("event_count",0),
         "protected_federation_lock_inventory_sha256":federations["sha256"],
         "protected_federation_locks_retained":federations["payload"]["registration_count"],
         "protected_committee_release_inventory_sha256":releases["sha256"],

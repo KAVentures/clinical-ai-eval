@@ -99,6 +99,15 @@ def render(directory, actor, plan_id, *, actions=False):
                 status=custody["state"]
                 body.append("<p>Independent custody review: "+esc(status.replace("_"," "))+
                             ". Not a clinical safety finding.</p>")
+                if custody.get("active_hold_count",0):
+                    body.append("<p><strong>Active post-review evidence hold: "+
+                        esc(custody["active_hold_count"])+" unresolved integrity concern(s). "
+                        "Supplementary sharing is suppressed; no live clinical action taken.</strong></p>")
+                    body.append("<ul>"+"".join("<li>"+esc(k.replace("_"," "))+": "+esc(v)+"</li>"
+                        for k,v in sorted(custody["active_hold_reason_counts"].items()))+"</ul>")
+                if custody.get("historical_hold_count",0):
+                    body.append("<p>Historical integrity concerns: "+esc(custody["historical_hold_count"])+
+                                ". Hold history head: <code>"+esc(custody["hold_head_sha256"])+"</code></p>")
                 if custody["summary"] is not None:
                     c=custody["summary"]["payload"]
                     body.append("<ul>"+"".join("<li>"+esc(k.replace("_"," "))+": "+esc(v)+"</li>"
@@ -139,7 +148,8 @@ def render(directory, actor, plan_id, *, actions=False):
                         "<button>Withdraw association</button></form>")
         if actions and actor["role"]=="admin":
             prior=publications.get(row["association_sha256"])
-            unresolved=any(c["state"]=="unresolved_custody_review" for c in row.get("federation_custody_reviews",[]))
+            from . import oversight_native_custody_holds as holds
+            unresolved=holds.blocks_sharing(row.get("federation_custody_reviews",[]))
             if prior is None and row["association_status"]=="acknowledged_metadata_only" and not unresolved:
                 body.append("<form method=\'post\' action=\'/protected-replay-publish\'>"+
                     _hidden("csrf",actor["csrf"])+_hidden("plan_id",plan_id)+

@@ -434,6 +434,7 @@ def record_withdrawal(conn,receipt,events,result,lock_digest,actor):
 
 def association_status(conn,receipt,events):
     """Verify native metadata and return only administrative review statuses."""
+    from . import oversight_native_custody_holds as holds
     evidence=locks._federations(receipt["payload"]["handoff"]["payload"])
     tables=_tables(conn)
     action_logs=locks._logs(conn,WITHDRAW_ACTION,receipt["sha256"])
@@ -444,9 +445,10 @@ def association_status(conn,receipt,events):
             audit._require(not locks._logs(conn,REGISTER_ACTION,r["lock_sha256"]) and
                            not locks._logs(conn,ADMIT_ACTION,r["lock_sha256"]),
                            "native custody audit exists without tables")
-        return [{"buyer_lock_sha256":r["lock_sha256"],"state":"review_not_registered",
-                 "summary":None,"review_registration_sha256":None,"report_admission_sha256":None}
-                for r in evidence]
+        return holds.overlay(conn,receipt,events,[
+            {"buyer_lock_sha256":r["lock_sha256"],"state":"review_not_registered",
+             "summary":None,"review_registration_sha256":None,"report_admission_sha256":None}
+            for r in evidence])
     audit._require(tables==set(TABLES),"partial native custody review schema")
     rows=[]
     actual_reports=conn.execute("SELECT * FROM protected_custody_review_reports WHERE association=? "
@@ -484,7 +486,7 @@ def association_status(conn,receipt,events):
     audit._require(bool(withdrawal)==bool(action_logs),"native custody withdrawal record missing or unindexed")
     if withdrawal:
         _withdrawal(conn,withdrawal,receipt,events)
-    return rows
+    return holds.overlay(conn,receipt,events,rows)
 
 
 def recover(directory,actor,association,expected_head):
@@ -574,7 +576,10 @@ def inspect_connection(conn):
             audit._require(len(associations)<=MAX_RECORDS,"native custody association inventory limit")
             for row in associations:
                 store._history(conn,row)  # includes the per-association custody check
+        from . import oversight_native_custody_holds as holds
+        hold_inventory=holds.inspect_connection(conn)
         return audit._seal(INVENTORY,{"registration_count":len(rows),"report_count":len(admitted),
+            **({"hold_inventory":hold_inventory} if hold_inventory["payload"]["event_count"] else {}),
             "withdrawal_count":len(retired),
             "registrations":[{"buyer_lock_sha256":r["lock_digest"],"registration_sha256":r["digest"]} for r in rows],
             "reports":[{"buyer_lock_sha256":r["lock_digest"],"association_sha256":r["association"],

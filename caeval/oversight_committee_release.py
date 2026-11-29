@@ -222,9 +222,9 @@ def publish(directory,actor,plan_id,association,expected_head,basis,*,confirmed=
         row=store._stored(conn,association)
         receipt,status,head,events=store._history(conn,row)
         from . import oversight_native_custody_registry as custody_registry
-        audit._require(not any(c["state"]=="unresolved_custody_review" for c in
-                       custody_registry.association_status(conn,receipt,events)),
-                       "unresolved custody review prevents new committee sharing")
+        from . import oversight_native_custody_holds as holds
+        audit._require(not holds.blocks_sharing(custody_registry.association_status(conn,receipt,events)),
+                       "unresolved custody review or active hold prevents new committee sharing")
         audit._require(row["buyer_plan_id"]==audit._digest(plan_id) and
                        status=="acknowledged_metadata_only" and head==audit._digest(expected_head),
                        "current acknowledged association and exact head required")
@@ -300,8 +300,8 @@ def committee_inventory(directory,conn,vendor_ids):
                 from . import oversight_native_custody_registry as custody_registry
                 assoc=store._stored(conn,env["payload"]["association_sha256"])
                 receipt,_,_,events=store._history(conn,assoc)
-                if any(c["state"]=="unresolved_custody_review" for c in
-                       custody_registry.association_status(conn,receipt,events)):
+                from . import oversight_native_custody_holds as holds
+                if holds.blocks_sharing(custody_registry.association_status(conn,receipt,events)):
                     result.append({"release_sha256":env["sha256"],"state":"unavailable","projection":None})
                     continue
                 plan=buyer_plan.load(directory,p["buyer_plan_id"],include_freshness=False)
