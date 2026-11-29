@@ -163,13 +163,16 @@ def _create(conn):
 
 def initialize(path,plan,expected_plan):
     """Exclusive private journal creation; no implicit adoption or overwrite."""
-    state=_State(plan,expected_plan)
+    return _initialize_state(path,_State(plan,expected_plan))
+
+
+def _initialize_state(path,state):
     p=private._path(path,create=True)
     try:
         with private._connect(p,write=True) as conn:
             _create(conn)
             conn.execute("INSERT INTO federation_meta VALUES(1,?,?,?,?,?)",
-                         (SCHEMA_VERSION,expected_plan,state.head,0,0))
+                         (SCHEMA_VERSION,state.expected,state.head,0,0))
     except BaseException:
         p.unlink(missing_ok=True)
         raise
@@ -177,13 +180,16 @@ def initialize(path,plan,expected_plan):
 
 
 def _load(conn,plan,expected_plan,expected_head):
-    state=_State(plan,expected_plan)
+    return _load_state(conn,_State(plan,expected_plan),expected_head)
+
+
+def _load_state(conn,state,expected_head):
     head=audit._digest(expected_head)
     _schema(conn)
     rows=conn.execute("SELECT * FROM federation_meta LIMIT 2").fetchall()
     audit._require(len(rows)==1,"missing federation journal metadata")
     singleton,version,pin,stored_head,count,total=rows[0]
-    audit._require(singleton==1 and version==SCHEMA_VERSION and pin==expected_plan and stored_head==head,
+    audit._require(singleton==1 and version==SCHEMA_VERSION and pin==state.expected and stored_head==head,
                    "federation journal plan or independent head mismatch")
     audit._integer(count,0,MAX_EVENTS)
     audit._integer(total,0,MAX_JOURNAL_BYTES)
@@ -327,20 +333,24 @@ def verify_backup(plan,expected_plan,expected_head,independent_pins,keys,package
 def restore_new(path,plan,expected_plan,expected_head,independent_pins,keys,package,expected_package):
     """Restore a verified terminal journal to a NEW approved private path."""
     state=verify_backup(plan,expected_plan,expected_head,independent_pins,keys,package,expected_package)
+    _restore_state(path,state,package["payload"]["events"],lambda: _State(plan,expected_plan))
+    return export(path,plan,expected_plan,expected_head,independent_pins,keys)
+
+
+def _restore_state(path,state,events,new_state):
     p=private._path(path,create=True)
     try:
         with private._connect(p,write=True) as conn:
             _create(conn)
             rows=[(i,event["sha256"],_encode(event)) for i,event in
-                  enumerate(package["payload"]["events"],1)]
+                  enumerate(events,1)]
             conn.execute("INSERT INTO federation_meta VALUES(1,?,?,?,?,?)",
-                         (SCHEMA_VERSION,expected_plan,state.head,state.count,sum(len(r[2]) for r in rows)))
+                         (SCHEMA_VERSION,state.expected,state.head,state.count,sum(len(r[2]) for r in rows)))
             conn.executemany("INSERT INTO federation_events VALUES(?,?,?)",rows)
-            _load(conn,plan,expected_plan,expected_head)
+            _load_state(conn,new_state(),state.head)
     except BaseException:
         p.unlink(missing_ok=True)
         raise
-    return export(p,plan,expected_plan,expected_head,independent_pins,keys)
 
 
 def publish_site_once(directory,plan,expected_plan,site,snapshot,expected_snapshot,

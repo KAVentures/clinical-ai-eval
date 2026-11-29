@@ -113,11 +113,10 @@ semantics. No pooled risk or clinical claim is added.
 
 The verify command accepts the same inputs and the original report with
 its independent digest; it deterministically reproduces it. Use one
-governed final release; this stateless signed path is not a transactional
-anti-differencing journal. The separately implemented shared-key
-coordinator journal does not accept signed-only receipts. A future
-integration must preserve these distinctions instead of asserting that
-both authentication mechanisms were verified.
+governed final release; this stateless command alone is not a transactional
+anti-differencing journal. Use the signed coordinator below for the
+approved durable release path. The original shared-key journal remains
+separate and cannot be substituted for the signed coordinator.
 
 The signature proves integrity under the pinned public key, not clinical
 truth, trusted chronology, data-source authenticity, independent reference
@@ -125,9 +124,58 @@ validity, patient independence, privacy or deployment authorization.
 Independent key custody, institutional approval and actual scientific
 validation remain mandatory.
 
-## 5. Software tests
+## 5. Durable signed-only coordinator
 
-    python -m pytest -q tests_unit/test_oversight_shadow_federation_signatures.py tests_unit/test_oversight_shadow_federation.py tests_unit/test_oversight_shadow.py
+For controlled publication use the signed store CLI instead of the
+stateless prepare command. It accepts all the same local input pins and
+keys, a release directory, and an exclusive output receipt. The file
+name uses the ordinary federation plan and opaque site, not the
+authentication mode, so a second signed or shared-key publication in
+the same approved directory fails.
+
+    python -m caeval.oversight_shadow_federation_signed_store_cli publish-site-once --plan PRIVATE/federation-plan.json --plan-sha256 PLAN --signing PRIVATE/signing-plan.json --signing-sha256 SIGNING --site OPAQUE_SITE --snapshot PRIVATE/snapshot.json --snapshot-sha256 SNAPSHOT --protocol PRIVATE/shadow.json --protocol-sha256 SHADOW --package PRIVATE/journal-export.json --package-sha256 EXPORT --expected-head HEAD --mac-key PRIVATE/site-key.json --signing-seed PRIVATE/seed.json --release-directory PRIVATE/released --confirm --output PRIVATE/publication.json
+
+The coordinator then initializes its own signed journal:
+
+    python -m caeval.oversight_shadow_federation_signed_store_cli initialize --plan PRIVATE/federation-plan.json --plan-sha256 PLAN --signing PRIVATE/signing-plan.json --signing-sha256 SIGNING --journal PRIVATE/coordinator.sqlite --output PRIVATE/initial.json
+
+The initial receipt contains the combined journal binding and the exact
+independent head, distinct from either plan digest. Preserve the head
+before every mutation. Admit each site only once, using independent pins
+for both the signed envelope and underlying aggregate site receipt:
+
+    python -m caeval.oversight_shadow_federation_signed_store_cli admit --plan PRIVATE/federation-plan.json --plan-sha256 PLAN --signing PRIVATE/signing-plan.json --signing-sha256 SIGNING --journal PRIVATE/coordinator.sqlite --expected-head HEAD --site OPAQUE_SITE --signed PRIVATE/signed-site.json --signed-sha256 SIGNED_RECEIPT --receipt-sha256 SITE_RECEIPT --confirm --output PRIVATE/admitted.json
+
+Every journal read replays the hash chain and reauthenticates every
+admitted Ed25519 signature from the exact prospectively pinned public
+keys. No private site key or MAC key is accepted by these coordinator
+commands. The checkpoint does not contain numeric site results.
+
+To finalize once, use the complete independent pin map from section 4.
+A received receipt cannot be removed or changed, and a missing site
+cannot be inserted after terminal finalization.
+
+    python -m caeval.oversight_shadow_federation_signed_store_cli finalize --plan PRIVATE/federation-plan.json --plan-sha256 PLAN --signing PRIVATE/signing-plan.json --signing-sha256 SIGNING --journal PRIVATE/coordinator.sqlite --expected-head HEAD --pins PRIVATE/independent-pins.json --confirm --output PRIVATE/final.json
+
+The export and backup commands use the same context and final head and
+pin file, without confirmation. Export reproduces the exact final
+signed report. Backup includes the restricted receipt/event chain and
+checkpoint, not the local clinical data or private keys. Retain the
+backup digest independently. Restore only to a new approved private
+path; independently govern the old copy to prevent divergence:
+
+    python -m caeval.oversight_shadow_federation_signed_store_cli restore-new --plan PRIVATE/federation-plan.json --plan-sha256 PLAN --signing PRIVATE/signing-plan.json --signing-sha256 SIGNING --journal PRIVATE/restored.sqlite --expected-head FINAL_HEAD --pins PRIVATE/independent-pins.json --recovery PRIVATE/recovery.json --recovery-sha256 RECOVERY --output PRIVATE/restored.json
+
+Both the shared-key and signed journal use the same private SQLite
+transaction, schema and event-chain implementation, but bind different
+protocol commitments. Cross-mode reads and writes fail closed. No
+software prevents an administrator from creating another independent
+copy or making an external release. These remain research-only
+restricted artifacts, not public reports.
+
+## 6. Software tests
+
+    python -m pytest -q tests_unit/test_oversight_shadow_federation_signed_store.py tests_unit/test_oversight_shadow_federation_signatures.py tests_unit/test_oversight_shadow_federation.py tests_unit/test_oversight_shadow.py
 
 The test suite includes the published RFC 8032 Ed25519 public-key known
 answer vector and synthetic exact local replay, key substitution, invalid
