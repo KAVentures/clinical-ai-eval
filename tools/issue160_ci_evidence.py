@@ -30,8 +30,9 @@ PLAN = "issue160-ci-evidence-plan/1"
 MANIFEST = "issue160-ci-receipt-custody/1"
 REPORT = "issue160-ci-evidence-report/1"
 WORKFLOW = ".github/workflows/ci.yml"
-MAX_ARCHIVE = 4 * 1024 * 1024
 MAX_ENTRY = 2 * 1024 * 1024
+MAX_ARCHIVE = (len(acceptance.STAGES) + 2) * (MAX_ENTRY + 1024)
+MAX_EXPANDED = (len(acceptance.STAGES) + 2) * MAX_ENTRY
 MAX_RECORDS = 100
 REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
 REQUIRED_STEPS = {
@@ -132,15 +133,44 @@ def _report_payload(report, identity):
     return payload
 
 
-def make_manifest(identity, report):
+def _receipt_inventory(payload, receipts):
+    receipts = _object(receipts)
+    passed = {row["stage"]: row["receipt_sha256"] for row in payload["stages"]
+              if row["state"] == "passed"}
+    gate.require(set(receipts) == set(passed), "exact passing native receipt roster required")
+    inventory = []
+    for stage in acceptance.STAGES:
+        if stage not in passed:
+            continue
+        actual = acceptance.receipt_digest(stage, receipts[stage])
+        _same(actual, passed[stage], "original native stage receipt digest differs")
+        inventory.append({"stage": stage, "receipt_sha256": actual})
+    return inventory
+
+
+def read_receipt_directory(directory, report, identity):
+    """Read only the exact passing-stage files, using the native bounded reader."""
+    payload = _report_payload(report, identity)
+    root = Path(directory)
+    gate.require(root.is_dir() and not root.is_symlink(), "private receipt directory required")
+    passed = {row["stage"] + ".json": row["stage"] for row in payload["stages"]
+              if row["state"] == "passed"}
+    actual = {p.name for p in root.iterdir()}
+    gate.require(actual == set(passed), "exact retained receipt directory roster required")
+    return {stage: acceptance._read(root / name) for name, stage in passed.items()}
+
+
+def make_manifest(identity, report, receipts):
     identity = _identity_fields(identity)
     payload = _report_payload(report, identity)
+    inventory = _receipt_inventory(payload, receipts)
     return gate.seal(MANIFEST, {
         "identity": identity,
         "artifact_name": artifact_name(identity),
         "report_sha256": report["sha256"],
         "release_id": payload["release_id"],
         "all_synthetic_stages_passed": payload["all_synthetic_stages_passed"],
+        "native_receipts": inventory,
         "runner_job": "wheel",
         "runner_identity_independently_attested": False,
         "clinical_validation": False,
@@ -320,9 +350,13 @@ def _read_archive(raw, expected):
     try:
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
             entries = archive.infolist()
-            gate.require(len(entries) == 2 and {x.filename for x in entries} == {"manifest.json", "report.json"},
-                         "exact receipt archive roster required")
-            docs = {}
+            names = {x.filename for x in entries}
+            required = {"manifest.json", "report.json"}
+            allowed = required | {"receipts/" + stage + ".json" for stage in acceptance.STAGES}
+            gate.require(2 <= len(entries) <= len(allowed) and len(names) == len(entries) and
+                         required <= names <= allowed, "bounded receipt archive roster required")
+            gate.require(sum(x.file_size for x in entries) <= MAX_EXPANDED, "expanded archive exceeds limit")
+            docs, receipts = {}, {}
             for entry in entries:
                 mode = entry.external_attr >> 16
                 gate.require(not entry.is_dir() and not (entry.flag_bits & 1) and
@@ -333,9 +367,13 @@ def _read_archive(raw, expected):
                     data = handle.read(MAX_ENTRY + 1)
                 gate.require(len(data) == entry.file_size and len(data) <= MAX_ENTRY,
                              "receipt archive member length differs")
-                docs[entry.filename] = json.loads(data.decode("utf-8"), object_pairs_hook=gate._unique,
-                                                  parse_constant=gate._constant)
-            return docs
+                if entry.filename in required:
+                    docs[entry.filename] = json.loads(data.decode("utf-8"), object_pairs_hook=gate._unique,
+                                                      parse_constant=gate._constant)
+                else:
+                    stage = entry.filename[len("receipts/"):-len(".json")]
+                    receipts[stage] = data
+            return docs, receipts
     except (OSError, ValueError, UnicodeError, RuntimeError, EOFError, RecursionError, zipfile.BadZipFile) as exc:
         raise gate.GateError("invalid receipt archive") from exc
 
@@ -360,15 +398,16 @@ def assess(plan, plan_pin, run, jobs, artifacts, raw=None):
     installed = None
     gate.require(raw is None or artifact is not None, "archive has no matching provider artifact")
     if artifact is not None and raw is not None:
-        docs = _read_archive(raw, artifact["archive_sha256"])
+        docs, receipts = _read_archive(raw, artifact["archive_sha256"])
         report = docs["report.json"]
-        expected = make_manifest(identity, report)
+        expected = make_manifest(identity, report, receipts)
         _same(docs["manifest.json"], expected, "installed custody manifest differs")
         payload = _report_payload(report, identity)
         installed = {"manifest_sha256": expected["sha256"], "report_sha256": report["sha256"],
                      "release_id": payload["release_id"],
                      "all_synthetic_stages_passed": payload["all_synthetic_stages_passed"],
-                     "stages": payload["stages"]}
+                     "stages": payload["stages"],
+                     "native_receipts_revalidated": expected["payload"]["native_receipts"]}
     blockers = []
     if execution != {"status": "completed", "conclusion": "success"}:
         blockers.append("workflow_success_not_observed")
@@ -403,6 +442,7 @@ def main(argv=None):
     capture = commands.add_parser("capture")
     capture.add_argument("--repository", default=".")
     capture.add_argument("--report", required=True)
+    capture.add_argument("--receipt-directory", required=True)
     capture.add_argument("--output", required=True)
     pin = commands.add_parser("pin-plan")
     pin.add_argument("--plan", required=True)
@@ -419,7 +459,9 @@ def main(argv=None):
         if args.action == "capture":
             event = gate.read_json(os.environ["GITHUB_EVENT_PATH"])
             identity = capture_identity(args.repository, os.environ, event)
-            manifest = make_manifest(identity, gate.read_json(args.report))
+            report = gate.read_json(args.report)
+            receipts = read_receipt_directory(args.receipt_directory, report, identity)
+            manifest = make_manifest(identity, report, receipts)
             gate.write_json(args.output, manifest)
             print(manifest["sha256"])
             return 0

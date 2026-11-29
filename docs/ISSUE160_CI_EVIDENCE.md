@@ -9,11 +9,15 @@ validity or deployment authorization.
 ## CI runner
 
 The existing wheel job retains its installed synthetic acceptance report and a
-separate custody manifest. It verifies the actual checked-out two-parent
+separate custody manifest and each exact validated native stage receipt. It verifies the actual checked-out two-parent
 pull-request merge commit, its tree, and the base/head parent order against the
 event. The artifact name contains the run and attempt IDs. Only a small metadata
 receipt is retained; no patient, clinician, vendor, model or private source data
-is collected. Existing test and acceptance steps are not removed. The artifact
+is collected. The original synthetic stage bytes are retained only after the
+native validator accepts them. Failed stages have no passing receipt; the
+report records their state. The offline assessor independently invokes the
+same strict native receipt validator and compares each original byte digest.
+Existing test and acceptance steps are not removed. The artifact
 is retained for 30 days by the workflow, subject to repository settings.
 
 A failed installed stage still produces an adverse receipt if the runner wrote
@@ -85,7 +89,8 @@ A successful CI metadata assertion is not independent test execution.
 The assessor rejects mixed run attempts, stale heads, ambiguous PR associations,
 missing mandatory job steps, inconsistent state/conclusion pairs, duplicate
 records, incomplete pagination, altered archive bytes, unexpected archive
-members, and inconsistent custody/report pins. It does not extract ZIP files
+members, missing/extra native stage receipts, semantically equivalent but
+byte-altered receipts, and inconsistent custody/report pins. It does not extract ZIP files
 to disk. It preserves all required jobs and required steps even when absent.
 
 Replay with the independent original assessment pin:
@@ -115,6 +120,8 @@ specific run until corresponding real evidence is obtained.
 
 Tests in tests_unit/test_issue160_ci_evidence.py exercise synthetic metadata,
 receipt and ZIP tampering, all required jobs and local two-parent Git objects.
+The existing installed-acceptance tests also exercise exclusive raw receipt
+retention with synthetic subprocesses.
 Run with:
 
     python -m pytest -q tests_unit/test_issue160_ci_evidence.py

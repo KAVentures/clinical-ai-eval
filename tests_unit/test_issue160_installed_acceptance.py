@@ -234,3 +234,43 @@ def test_preexecution_approval_source_and_signing_gates(fake_python, tmp_path, m
     with pytest.raises(gate.GateError):
         runner.run(bundle, "2" * 64, installed, source, 10, confirmed=confirm)
     assert "check_install" not in calls
+
+
+def test_retention_replays_original_validated_bytes(fake_python, tmp_path, monkeypatch):
+    bundle, installed, calls = fake_bundle(monkeypatch, tmp_path, fake_python)
+    directory = tmp_path / "retained"
+    report = runner.run(bundle, "2" * 64, installed, "1" * 40, 10, confirmed=True,
+                        receipt_directory=directory)
+    payload = runner.validate(report, report["sha256"])
+    assert sorted(p.name for p in directory.iterdir()) == sorted(s + ".json" for s in runner.STAGES)
+    for row in payload["stages"]:
+        raw = (directory / (row["stage"] + ".json")).read_bytes()
+        assert runner.receipt_digest(row["stage"], raw) == row["receipt_sha256"]
+    assert directory.stat().st_mode & 0o777 == 0o700
+    assert calls == ["verify", "check_install"]
+    with pytest.raises(gate.GateError):
+        runner.run(bundle, "2" * 64, installed, "1" * 40, 10, confirmed=True,
+                   receipt_directory=directory)
+
+
+def test_failed_stage_retains_no_receipt(tmp_path):
+    if os.name != "posix":
+        pytest.skip("POSIX subprocess runner required")
+    script = tmp_path / "fake-python"
+    script.write_text("#!/bin/sh\nexit 9\n")
+    script.chmod(0o700)
+    work, retained = tmp_path / "work", tmp_path / "retained"
+    work.mkdir()
+    retained.mkdir()
+    result = runner._execute(script, "protected-handoff", 1, work, retained)
+    assert result["state"] == "nonzero_exit"
+    assert list(retained.iterdir()) == []
+
+
+def test_receipt_write_is_exclusive(tmp_path):
+    raw = gate.canonical(native_fixture("hospital-launch"))
+    runner._retain_receipt(tmp_path, "hospital-launch", raw)
+    with pytest.raises(FileExistsError):
+        runner._retain_receipt(tmp_path, "hospital-launch", b"changed")
+    assert (tmp_path / "hospital-launch.json").read_bytes() == raw
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["hospital-launch.json"]

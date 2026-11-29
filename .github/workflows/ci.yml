@@ -156,13 +156,13 @@ jobs:
           RELEASE_ID="$(python -c 'import json; print(json.load(open("/tmp/approved-federation-wheels/release.json"))["release_id"])')"
           python tools/offline_release.py install /tmp/approved-federation-wheels --approve-release "$RELEASE_ID" --destination /tmp/clean-federation-release --confirm-trusted-wheels
           mkdir -m 700 /tmp/issue160-acceptance
-          python tools/issue160_installed_acceptance.py --bundle /tmp/approved-federation-wheels --approve-release "$RELEASE_ID" --installed /tmp/clean-federation-release --source-commit "$SOURCE_COMMIT" --stage-timeout 300 --confirm-trusted-wheels --output /tmp/issue160-acceptance/report.json
+          python tools/issue160_installed_acceptance.py --bundle /tmp/approved-federation-wheels --approve-release "$RELEASE_ID" --installed /tmp/clean-federation-release --source-commit "$SOURCE_COMMIT" --stage-timeout 300 --confirm-trusted-wheels --output /tmp/issue160-acceptance/report.json --receipt-directory /tmp/issue160-acceptance/receipts
 
       - name: Retain installed acceptance receipt
         id: retain_installed_receipt
         if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.installed_acceptance.outcome != 'skipped' }}
         run: |
-          python tools/issue160_ci_evidence.py capture --report /tmp/issue160-acceptance/report.json --output /tmp/issue160-acceptance/manifest.json
+          python tools/issue160_ci_evidence.py capture --report /tmp/issue160-acceptance/report.json --receipt-directory /tmp/issue160-acceptance/receipts --output /tmp/issue160-acceptance/manifest.json
 
       - name: Upload installed acceptance evidence
         if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.retain_installed_receipt.outcome == 'success' }}
@@ -172,5 +172,6 @@ jobs:
           path: |
             /tmp/issue160-acceptance/manifest.json
             /tmp/issue160-acceptance/report.json
+            /tmp/issue160-acceptance/receipts/*.json
           if-no-files-found: error
           retention-days: 30

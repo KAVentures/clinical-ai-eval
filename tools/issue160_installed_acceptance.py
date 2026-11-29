@@ -185,7 +185,25 @@ def _row(stage, state, *, code=None, digest=None):
     return {"stage": stage, "state": state, "exit_code": code, "receipt_sha256": digest}
 
 
-def _execute(python, stage, timeout, root):
+def _retain_receipt(directory, stage, raw):
+    """Preserve exactly the validated bytes, without replacing an earlier file."""
+    gate.require(stage in STAGES, "unknown retained receipt stage")
+    gate.require(isinstance(raw, bytes) and 0 < len(raw) <= MAX_OUTPUT, "invalid receipt size")
+    directory = Path(directory)
+    gate.require(directory.is_dir() and not directory.is_symlink(), "private receipt directory required")
+    target = directory / (stage + ".json")
+    fd, temporary = tempfile.mkstemp(prefix=".stage-", dir=str(directory))
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(raw)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.link(temporary, target)
+    finally:
+        os.unlink(temporary)
+
+
+def _execute(python, stage, timeout, root, receipt_directory=None):
     work = root / stage
     work.mkdir(mode=0o700)
     receipt = work / "receipt.json"
@@ -217,6 +235,8 @@ def _execute(python, stage, timeout, root):
         except OSError as exc:
             raise gate.GateError("stage receipt unavailable") from exc
         digest = receipt_digest(stage, raw)
+        if receipt_directory is not None:
+            _retain_receipt(receipt_directory, stage, raw)
         return _row(stage, "passed", code=0, digest=digest)
     except (gate.GateError, ValueError, TypeError, KeyError, UnicodeError, RecursionError):
         return _row(stage, "invalid_receipt", code=0)
@@ -258,7 +278,7 @@ def validate(report, expected):
     return p
 
 
-def run(bundle, release_id, installed, source_commit, timeout=600, *, confirmed=False):
+def run(bundle, release_id, installed, source_commit, timeout=600, *, confirmed=False, receipt_directory=None):
     if __package__:
         from . import offline_release
     else:
@@ -279,9 +299,20 @@ def run(bundle, release_id, installed, source_commit, timeout=600, *, confirmed=
                  "approved install identity differs")
     python = Path(installed).resolve(strict=True) / "venv" / "bin" / "python"
     gate.require(python.is_file(), "installed interpreter required")
+    if receipt_directory is not None:
+        requested = Path(receipt_directory).absolute()
+        gate.require(not requested.exists() and not requested.is_symlink(),
+                     "new receipt directory required")
+        destination = requested.resolve()
+        for path in (bundle, installed):
+            release_root = Path(path).resolve(strict=True)
+            gate.require(destination != release_root and release_root not in destination.parents,
+                         "receipt directory must be outside release directories")
+        requested.mkdir(mode=0o700)
+        receipt_directory = requested
     with tempfile.TemporaryDirectory(prefix="issue160-installed-acceptance-") as temp:
         root = Path(temp).resolve()
-        rows = [_execute(python, stage, timeout, root) for stage in STAGES]
+        rows = [_execute(python, stage, timeout, root, receipt_directory) for stage in STAGES]
     result = gate.seal(SCHEMA, {"release_id": release_id, "source_commit": source_commit,
         "version": manifest["version"], "stage_timeout_seconds": timeout, "stages": rows,
         "all_synthetic_stages_passed": all(r["state"] == "passed" for r in rows),
@@ -299,6 +330,7 @@ def main(argv=None):
     p.add_argument("--stage-timeout", type=int, default=600)
     p.add_argument("--confirm-trusted-wheels", action="store_true", required=True)
     p.add_argument("--output", type=Path, required=True)
+    p.add_argument("--receipt-directory", type=Path, help="new private directory for exact passing stage receipts")
     a = p.parse_args(argv)
     try:
         gate.require(not a.output.exists() and not a.output.is_symlink(), "new output required")
@@ -307,7 +339,7 @@ def main(argv=None):
             root = path.resolve(strict=True)
             gate.require(root != target and root not in target.parents, "output must be outside release directories")
         result = run(a.bundle, a.approve_release, a.installed, a.source_commit, a.stage_timeout,
-                     confirmed=a.confirm_trusted_wheels)
+                     confirmed=a.confirm_trusted_wheels, receipt_directory=a.receipt_directory)
         gate.write_json(a.output, result)
         for row in result["payload"]["stages"]:
             print(row["stage"] + ": " + row["state"])

@@ -10,6 +10,7 @@ import pytest
 from tools import issue160_ci_evidence as ci
 from tools import issue160_integration_gate as gate
 from tools import issue160_installed_acceptance as acceptance
+from tests_unit.test_issue160_installed_acceptance import native_fixture
 
 
 def identity():
@@ -19,7 +20,8 @@ def identity():
 
 
 def receipt(i, failed=False):
-    stages = [{"stage": s, "state": "passed", "exit_code": 0, "receipt_sha256": "a" * 64}
+    stages = [{"stage": s, "state": "passed", "exit_code": 0,
+               "receipt_sha256": hashlib.sha256(gate.canonical(native_fixture(s))).hexdigest()}
               for s in acceptance.STAGES]
     if failed:
         stages[-1].update(state="timeout", exit_code=None, receipt_sha256=None)
@@ -30,11 +32,20 @@ def receipt(i, failed=False):
     })
 
 
+def native_receipts(report):
+    return {row["stage"]: gate.canonical(native_fixture(row["stage"]))
+            for row in report["payload"]["stages"] if row["state"] == "passed"}
+
+
+def receipt_members(receipts):
+    return [("receipts/" + name + ".json", raw) for name, raw in receipts.items()]
+
+
 def archive(docs):
     data = io.BytesIO()
     with zipfile.ZipFile(data, "w", compression=zipfile.ZIP_DEFLATED) as z:
         for name, doc in docs:
-            z.writestr(name, gate.canonical(doc))
+            z.writestr(name, doc if isinstance(doc, bytes) else gate.canonical(doc))
     return data.getvalue()
 
 
@@ -54,7 +65,9 @@ def bundle(failed=False):
                                for k, s in enumerate(steps, 1)]})
     jobs = {"total_count": len(rows), "jobs": rows}
     report = receipt(i, failed)
-    raw = archive([("manifest.json", ci.make_manifest(i, report)), ("report.json", report)])
+    receipts = native_receipts(report)
+    raw = archive([("manifest.json", ci.make_manifest(i, report, receipts)), ("report.json", report)]
+                  + receipt_members(receipts))
     artifacts = {"total_count": 1, "artifacts": [
         {"id": 85, "name": ci.artifact_name(i), "expired": False,
          "digest": "sha256:" + hashlib.sha256(raw).hexdigest(),
@@ -187,7 +200,8 @@ def test_artifact_metadata_refuses_mismatch(change):
 def test_rehashed_archive_still_requires_exact_custody(change):
     args = bundle()
     report = receipt(args[0]["identity"])
-    manifest = ci.make_manifest(args[0]["identity"], report)
+    receipts = native_receipts(report)
+    manifest = ci.make_manifest(args[0]["identity"], report, receipts)
     if change == "extra_file":
         docs = [("report.json", report), ("manifest.json", manifest), ("secret.json", {})]
     elif change == "missing_file":
@@ -204,12 +218,14 @@ def test_rehashed_archive_still_requires_exact_custody(change):
         elif change == "authority":
             report = gate.seal(acceptance.SCHEMA, dict(report["payload"], clinical_validation=True))
         docs = [("report.json", report), ("manifest.json", manifest)]
-    raw = archive(docs)
+    raw = archive(docs + receipt_members(receipts))
     if change == "bad_json":
         data = io.BytesIO()
         with zipfile.ZipFile(data, "w") as z:
             z.writestr("report.json", '{"schema":1,"schema":2}')
             z.writestr("manifest.json", gate.canonical(manifest))
+            for name, native in receipt_members(receipts):
+                z.writestr(name, native)
         raw = data.getvalue()
     args[5] = raw
     args[4]["artifacts"][0]["digest"] = "sha256:" + hashlib.sha256(raw).hexdigest()
@@ -277,3 +293,93 @@ def test_cli_pending_roundtrip(tmp_path):
     assert ci.main(["verify", *common, "--report", str(report), "--report-sha256", saved["sha256"],
                     "--output", str(tmp_path / "replay.json")]) == 3
     assert ci.main(["assess", *common, "--output", str(report)]) == 2
+
+
+@pytest.mark.parametrize("stage", acceptance.STAGES)
+@pytest.mark.parametrize("mutation", ["missing", "changed_bytes", "invalid_native", "swapped", "duplicate"])
+def test_original_native_receipt_replay(stage, mutation):
+    args = bundle()
+    report = receipt(args[0]["identity"])
+    receipts = native_receipts(report)
+    manifest = ci.make_manifest(args[0]["identity"], report, receipts)
+    extra = []
+    if mutation == "missing":
+        del receipts[stage]
+    elif mutation == "changed_bytes":
+        # Identical JSON semantics but not the original bytes.
+        receipts[stage] += b"\n"
+    elif mutation == "invalid_native":
+        receipts[stage] = b"{}"
+    elif mutation == "swapped":
+        other = next(s for s in acceptance.STAGES if s != stage)
+        receipts[stage] = receipts[other]
+    else:
+        extra = [("receipts/" + stage + ".json", receipts[stage])]
+    raw = archive([("report.json", report), ("manifest.json", manifest)] + receipt_members(receipts) + extra)
+    args[5] = raw
+    args[4]["artifacts"][0]["digest"] = "sha256:" + hashlib.sha256(raw).hexdigest()
+    with pytest.raises(gate.GateError):
+        assess(args)
+
+
+def test_failed_stage_cannot_retain_passing_receipt():
+    args = bundle(failed=True)
+    report = receipt(args[0]["identity"], failed=True)
+    receipts = native_receipts(report)
+    assert len(receipts) == len(acceptance.STAGES) - 1
+    manifest = ci.make_manifest(args[0]["identity"], report, receipts)
+    receipts[acceptance.STAGES[-1]] = gate.canonical(native_fixture(acceptance.STAGES[-1]))
+    raw = archive([("report.json", report), ("manifest.json", manifest)] + receipt_members(receipts))
+    args[5] = raw
+    args[4]["artifacts"][0]["digest"] = "sha256:" + hashlib.sha256(raw).hexdigest()
+    with pytest.raises(gate.GateError):
+        assess(args)
+
+
+def test_valid_receipt_directory_and_symlink_refusal(tmp_path):
+    i = identity()
+    report = receipt(i)
+    receipts = native_receipts(report)
+    directory = tmp_path / "receipts"
+    directory.mkdir()
+    for stage, raw in receipts.items():
+        acceptance._retain_receipt(directory, stage, raw)
+    assert ci.read_receipt_directory(directory, report, i) == receipts
+    stage = acceptance.STAGES[0]
+    target = directory / (stage + ".json")
+    foreign = tmp_path / "foreign.json"
+    foreign.write_bytes(target.read_bytes())
+    target.unlink()
+    target.symlink_to(foreign)
+    with pytest.raises(OSError):
+        ci.read_receipt_directory(directory, report, i)
+
+
+def test_extra_retained_file_rejected(tmp_path):
+    i = identity()
+    report = receipt(i)
+    for stage, raw in native_receipts(report).items():
+        acceptance._retain_receipt(tmp_path, stage, raw)
+    (tmp_path / "unexpected.json").write_text("{}")
+    with pytest.raises(gate.GateError):
+        ci.read_receipt_directory(tmp_path, report, i)
+
+
+def test_zip_symlink_refused():
+    args = bundle()
+    report = receipt(args[0]["identity"])
+    receipts = native_receipts(report)
+    manifest = ci.make_manifest(args[0]["identity"], report, receipts)
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr("manifest.json", gate.canonical(manifest))
+        z.writestr("report.json", gate.canonical(report))
+        for index, (name, raw) in enumerate(receipt_members(receipts)):
+            entry = zipfile.ZipInfo(name)
+            entry.create_system = 3
+            entry.external_attr = (0o120777 if index == 0 else 0o100600) << 16
+            z.writestr(entry, raw)
+    args[5] = out.getvalue()
+    args[4]["artifacts"][0]["digest"] = "sha256:" + hashlib.sha256(args[5]).hexdigest()
+    with pytest.raises(gate.GateError):
+        assess(args)
