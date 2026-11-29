@@ -129,6 +129,12 @@ modification are separate concerns. All corresponding authority flags
 remain false. An approved .pth file is still executable startup material;
 byte equality does not prove that its behavior is safe.
 
+For additional installed RECORD ownership and generated launcher consistency,
+see [installed RECORD audit](ISSUE160_INSTALL_RECORD_AUDIT.md). That optional
+review compares installer claims against approved stable wheel members and
+checks declared launcher names, without treating rewritten hashes as an
+independent approval or verifying the installed runtime.
+
 The tool requires a stopped, privately controlled installation and trusted
 wheelhouse. Regular files, link and namespace checks, size bounds and
 before/after file metadata checks are not a complete concurrency or
