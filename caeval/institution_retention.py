@@ -161,6 +161,14 @@ def _federation_lock_inventory(conn):
         raise access.AccessDenied("native federation lock integrity failure; refuse maintenance") from exc
 
 
+def _custody_review_inventory(conn):
+    from . import oversight_native_custody_registry
+    try:
+        return oversight_native_custody_registry.inspect_connection(conn)
+    except ValueError as exc:
+        raise access.AccessDenied("native custody review integrity failure; refuse maintenance") from exc
+
+
 def view(directory,actor):
     with access.db(directory) as conn:
         _admin(conn,actor)
@@ -172,7 +180,11 @@ def view(directory,actor):
         registration=_registration_inventory(conn)["payload"]
         releases=_committee_release_inventory(conn)["payload"]
         federations=_federation_lock_inventory(conn)["payload"]
+        custody=_custody_review_inventory(conn)["payload"]
         return {"current":history[-1] if history else None,"history":history,
+            "protected_custody_review_metadata":{"registration_count":custody["registration_count"],
+                "report_count":custody["report_count"],"withdrawal_count":custody["withdrawal_count"],
+                "eligible_for_automated_deletion":0,"external_source_packages_included":False},
             "protected_federation_lock_metadata":{"registration_count":federations["registration_count"],
                 "consumed_count":federations["consumed_count"],"eligible_for_automated_deletion":0},
             "protected_committee_release_metadata":{"release_count":releases["release_count"],
@@ -235,6 +247,7 @@ def _preview(directory,conn,as_of):
     registration=_registration_inventory(conn)
     releases=_committee_release_inventory(conn)
     federations=_federation_lock_inventory(conn)
+    custody=_custody_review_inventory(conn)
     for row in conn.execute("SELECT * FROM synthetic_fhir_reports ORDER BY id"):
         doc=fhir._read(directory,conn,row)
         at=conn.execute("SELECT at FROM audit WHERE seq=?",(row["audit_seq"],)).fetchone()[0]
@@ -249,6 +262,10 @@ def _preview(directory,conn,as_of):
         "expired_sessions":len(sessions),"obsolete_login_failures":len(failures),
         "authentication_inventory_digest":buyer_plan._digest([sessions,failures]),
         "synthetic_rehearsals_to_delete":eligible,"protected_rehearsals":protected,
+        "protected_custody_review_inventory_sha256":custody["sha256"],
+        "protected_custody_review_registrations_retained":custody["payload"]["registration_count"],
+        "protected_custody_review_reports_retained":custody["payload"]["report_count"],
+        "protected_custody_review_withdrawals_retained":custody["payload"]["withdrawal_count"],
         "protected_federation_lock_inventory_sha256":federations["sha256"],
         "protected_federation_locks_retained":federations["payload"]["registration_count"],
         "protected_committee_release_inventory_sha256":releases["sha256"],

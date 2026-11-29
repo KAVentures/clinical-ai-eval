@@ -561,3 +561,34 @@ def test_registration_cli_recovery_and_inventory(completed,tmp_path,monkeypatch)
     assert native_cli.main([*command,"check-checkpoint","--checkpoint",str(inv),
         "--checkpoint-sha256",io.read(inv)["sha256"],"--output",str(check)])==0
     assert io.read(check)==io.read(inv)
+
+
+def test_retention_preview_binds_exact_custody_review_inventory(reviewed):
+    from caeval import institution_retention as retention
+    completed,ctx,_,_,statements,pins,report=reviewed
+    root,actors,plan_id,package,association=attach(completed)
+    policy={"expired_session_grace_days":0,"failure_retention_days":1,
+            "synthetic_fhir_retention_days":None,"hold_all":True,
+            "synthetic_holds":[],"rationale":"Synthetic custody metadata must remain protected"}
+    retention.approve(root,actors["admin"],policy,None,confirmed=True)
+    before=retention.preview(root,services_stopped=True)
+    assert before["protected_custody_review_registrations_retained"]==1
+    assert before["protected_custody_review_reports_retained"]==0
+    material=(*ctx,statements,pins,report,report["sha256"])
+    registry.admit(root,actors["admin"],association,store.ZERO,*material,d("basis"),confirmed=True)
+    after=retention.preview(root,services_stopped=True,as_of=before["as_of"])
+    assert after["protected_custody_review_reports_retained"]==1
+    assert before["protected_custody_review_inventory_sha256"]!=after["protected_custody_review_inventory_sha256"]
+    assert before["digest"]!=after["digest"]
+    with pytest.raises((ValueError,RuntimeError)):
+        retention.apply(root,before["as_of"],before["digest"],services_stopped=True,confirmed=True)
+    result=native_custody.withdraw(root,actors["admin2"],association,store.ZERO,*material,
+                                  d("decision"),confirmed=True)
+    final=retention.preview(root,services_stopped=True,as_of=before["as_of"])
+    assert final["protected_custody_review_withdrawals_retained"]==1
+    assert final["protected_custody_review_inventory_sha256"]!=after["protected_custody_review_inventory_sha256"]
+    view=retention.view(root,actors["admin"])["protected_custody_review_metadata"]
+    assert view=={"registration_count":1,"report_count":1,"withdrawal_count":1,
+                  "eligible_for_automated_deletion":0,"external_source_packages_included":False}
+    assert registry.recover(root,actors["owner"],association,
+        result["payload"]["native_result"]["event_head_sha256"])==result

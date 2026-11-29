@@ -33,6 +33,8 @@ def render(directory,actor):
     registration=data["protected_registration_metadata"]
     body+=("<h2>Prospective protected study registrations</h2><p>"+esc(registration["registration_count"])+
         " immutable registration receipts retained. External portable lock custody is separate.</p>")
+    custody=data["protected_custody_review_metadata"]
+    body+="<h2>Protected independent custody reviews</h2><p>"+esc(custody["registration_count"])+" registered plans, "+esc(custody["report_count"])+" admitted reports and "+esc(custody["withdrawal_count"])+" evidence-linked withdrawals retained. No automatic deletion; external source packages remain in separate custody.</p>"
     federations=data["protected_federation_lock_metadata"]
     body+="<h2>Protected federation lock registrations</h2><p>"+esc(federations["registration_count"])+" registrations, "+esc(federations["consumed_count"])+" linked; no automatic deletion.</p>"
     releases=data["protected_committee_release_metadata"]
