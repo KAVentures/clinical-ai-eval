@@ -1,0 +1,767 @@
+{
+  "schema": "issue160-capability-spec/2",
+  "issue": 160,
+  "scope_note": "Curated selected source anchors for the combined issue-160 candidate, expanded from the historical 26-row inventory. Not a complete requirement decomposition or verified execution; no clinical, release or deployment authority. Owner roles are proposed, not assigned.",
+  "requirements": [
+    {
+      "id": "integration-baseline",
+      "stage": "A",
+      "requirement": "§12 A / consolidation",
+      "capability": "native integration baseline",
+      "owner_role_proposed": "Integration owner",
+      "remaining_gate": "Combined source candidate preserves both branch histories. Run full exact combined CI, independently review the five shared-file reconciliations, verify installed release and native acceptance before merging.",
+      "gate_categories": [
+        "integration_review",
+        "runtime_acceptance"
+      ],
+      "artifacts": [
+        {"path": "caeval/evaluator_native_mcp_acceptance.py", "kind": "implementation"},
+        {"path": "caeval/hospital_launch_acceptance.py", "kind": "implementation"},
+        {"path": "caeval/unified_coverage_contract.py", "kind": "implementation"},
+        {"path": "docs/ISSUE_160_COMBINED_CANDIDATE.md", "kind": "documentation"},
+        {"path": "pyproject.toml", "kind": "configuration"},
+        {"path": "tests_unit/test_evaluator_native_mcp_acceptance.py", "kind": "test"},
+        {"path": "tests_unit/test_hospital_launch_acceptance.py", "kind": "test"},
+        {"path": "tests_unit/test_issue160_combined_lifecycle.py", "kind": "test"},
+        {"path": "tests_unit/test_issue160_integration_gate.py", "kind": "test"},
+        {"path": "tests_unit/test_unified_coverage_contract.py", "kind": "test"},
+        {"path": "tools/issue160_integration_gate.py", "kind": "tool"}
+      ]
+    },
+    {
+      "id": "federation-custody-review",
+      "stage": "B",
+      "requirement": "§2 / independently signed evidence and provenance",
+      "capability": "Federation custody registration, selective delivery and report admission",
+      "owner_role_proposed": "Native institutional owner",
+      "remaining_gate": "Execute exact terminal history and role-separated source/key review in combined CI. Obtain independent key ownership, source truth, governance, and site authorization. Signatures alone do not prove clinical validity.",
+      "gate_categories": [
+        "external_governance",
+        "independent_security_review",
+        "research_method_review",
+        "runtime_acceptance"
+      ],
+      "artifacts": [
+        {"path": "caeval/oversight_federation_custody_delivery.py", "kind": "implementation"},
+        {"path": "caeval/oversight_federation_custody_review.py", "kind": "implementation"},
+        {"path": "caeval/oversight_native_custody_registry.py", "kind": "implementation"},
+        {"path": "caeval/oversight_native_federation_custody.py", "kind": "implementation"},
+        {"path": "caeval/oversight_native_federation_custody_cli.py", "kind": "implementation"},
+        {"path": "caeval/oversight_native_federation_lock.py", "kind": "implementation"},
+        {"path": "tests_unit/test_oversight_federation_custody_delivery.py", "kind": "test"},
+        {"path": "tests_unit/test_oversight_federation_custody_review.py", "kind": "test"}
+      ]
+    },
+    {
+      "id": "native-evidence-gaps",
+      "stage": "B",
+      "requirement": "§2 / explicit missing evidence and handoff",
+      "capability": "Canonical gap projection and longitudinal administrative evidence review",
+      "owner_role_proposed": "Native assurance owner",
+      "remaining_gate": "Execute gap projection, longitudinal review, portable replay and native browser/agent acceptance; absent or supplementary evidence must not satisfy canonical clinical requirements.",
+      "gate_categories": [
+        "clinical_study",
+        "integration_review",
+        "runtime_acceptance"
+      ],
+      "artifacts": [
+        {"path": "caeval/institution_gap_handoff.py", "kind": "implementation"},
+        {"path": "caeval/institution_gap_review.py", "kind": "implementation"},
+        {"path": "caeval/institution_gap_review_web.py", "kind": "implementation"},
+        {"path": "caeval/unified_coverage_contract.py", "kind": "implementation"},
+        {"path": "caeval/unified_gap_handoff.py", "kind": "implementation"},
+        {"path": "tests_unit/test_gap_projection_acceptance.py", "kind": "test"},
+        {"path": "tests_unit/test_institution_gap_handoff.py", "kind": "test"},
+        {"path": "tests_unit/test_institution_gap_review.py", "kind": "test"},
+        {"path": "tests_unit/test_unified_coverage_contract.py", "kind": "test"}
+      ]
+    },
+    {
+      "id": "native-study-governance",
+      "stage": "B",
+      "requirement": "§2 / registered study and source provenance",
+      "capability": "Native protected study registration, reviewer and source delivery provenance",
+      "owner_role_proposed": "Native institutional owner",
+      "remaining_gate": "Verify exact independent review assignments, source projection, chronology and real reviewer/source custody. External preregistration is not proved by local audit order.",
+      "gate_categories": [
+        "external_governance",
+        "independent_security_review",
+        "research_method_review",
+        "runtime_acceptance"
+      ],
+      "artifacts": [
+        {"path": "caeval/oversight_native_audit.py", "kind": "implementation"},
+        {"path": "caeval/oversight_native_audit_inventory.py", "kind": "implementation"},
+        {"path": "caeval/oversight_native_source.py", "kind": "implementation"},
+        {"path": "caeval/oversight_native_source_dossier.py", "kind": "implementation"},
+        {"path": "caeval/oversight_native_study_lock.py", "kind": "implementation"},
+        {"path": "caeval/oversight_source_projection.py", "kind": "implementation"},
+        {"path": "tests_unit/test_oversight_native_audit.py", "kind": "test"},
+        {"path": "tests_unit/test_oversight_native_source.py", "kind": "test"},
+        {"path": "tests_unit/test_oversight_native_source_dossier.py", "kind": "test"}
+      ]
+    },
+    {
+      "id": "offline-replay",
+      "stage": "B",
+      "requirement": "§2 / offline reproduction",
+      "capability": "native and protected replay",
+      "owner_role_proposed": "Research workbench owner",
+      "remaining_gate": "Execute native-method and protected replay acceptance; verify runtime lock, signed release, source custody, independent reproducibility and role parity.",
+      "gate_categories": [
+        "integration_review",
+        "research_method_review",
+        "runtime_acceptance"
+      ],
+      "artifacts": [
+        {"path": "caeval/experimental_evidence.py", "kind": "implementation"},
+        {"path": "caeval/oversight_federation_replay_bridge.py", "kind": "implementation"},
+        {"path": "caeval/oversight_replay_batch.py", "kind": "implementation"},
+        {"path": "caeval/oversight_replay_io.py", "kind": "implementation"},
+        {"path": "caeval/oversight_replay_package.py", "kind": "implementation"},
+        {"path": "caeval/oversight_replay_registry.py", "kind": "implementation"},
+        {"path": "tests_unit/test_oversight_federation_replay_bridge.py", "kind": "test"},
+        {"path": "tests_unit/test_oversight_replay.py", "kind": "test"}
+      ]
+    },
+    {
+      "id": "research-handoff",
+      "stage": "B",
+      "requirement": "§2 / evidence and scope association",
+      "capability": "research handoff metadata",
+      "owner_role_proposed": "Native institutional owner",
+      "remaining_gate": "Native route, association custody, independent acknowledgement and committee projection exist in combined source. Execute native role, source, release, agent and retention checks; no clinical suite promotion.",
+      "gate_categories": [
+        "external_governance",
+        "integration_review",
+        "runtime_acceptance"
+      ],
+      "artifacts": [
+        {"path": "caeval/oversight_agent_metadata.py", "kind": "implementation"},
+        {"path": "caeval/oversight_committee_release.py", "kind": "implementation"},
+        {"path": "caeval/oversight_institution_handoff.py", "kind": "implementation"},
+        {"path": "caeval/oversight_institution_routes.py", "kind": "implementation"},
+        {"path": "caeval/oversight_institution_store.py", "kind": "implementation"},
+        {"path": "caeval/oversight_institution_web.py", "kind": "implementation"},
+        {"path": "caeval/research_buyer_coverage.py", "kind": "implementation"},
+        {"path": "tests_unit/test_oversight_committee_release.py", "kind": "test"},
+        {"path": "tests_unit/test_oversight_institution_acceptance.py", "kind": "test"},
+        {"path": "tests_unit/test_oversight_institution_handoff.py", "kind": "test"},
+        {"path": "tests_unit/test_research_buyer_coverage.py", "kind": "test"}
+      ]
+    },
+    {
+      "id": "scope-and-claims",
+      "stage": "B",
+      "requirement": "§2 / intended use and claim",
+      "capability": "native scope and claim authority",
+      "owner_role_proposed": "Native assurance owner",
+      "remaining_gate": "Extend canonical graph and signed role/identity provenance; verify no alternate claim authority.",
+      "gate_categories": [
+        "clinical_study",
+        "external_governance",
+        "integration_review",
+        "runtime_acceptance"
+      ],
+      "artifacts": [
+        {"path": "caeval/buyer_plan.py", "kind": "implementation"},
+        {"path": "caeval/claim.py", "kind": "implementation"},
+        {"path": "caeval/intake.py", "kind": "implementation"},
+        {"path": "caeval/manifest.py", "kind": "implementation"},
+        {"path": "caeval/selection.py", "kind": "implementation"},
+        {"path": "tests_unit/test_claim_binding.py", "kind": "test"}
+      ]
+    },
+    {
+      "id": "joint-evaluator-qualification",
+      "stage": "C",
+      "requirement": "§3 / shared evaluator errors",
+      "capability": "joint and paired evaluator qualification",
+      "owner_role_proposed": "Research methods owner",
+      "remaining_gate": "Qualify actual evaluator versions and assess blinded independent cases, provider bias, calibration and reference accuracy.",
+      "gate_categories": [
+        "clinical_study",
+        "research_method_review",
+        "runtime_acceptance"
+      ],
+      "artifacts": [
+        {"path": "caeval/oversight_paired_evaluator.py", "kind": "implementation"},
+        {"path": "caeval/oversight_panel_analysis.py", "kind": "implementation"},
+        {"path": "caeval/oversight_panel_contrasts.py", "kind": "implementation"},
+        {"path": "caeval/oversight_panel_protocol.py", "kind": "implementation"},
+        {"path": "tests_unit/test_oversight_paired_evaluator.py", "kind": "test"},
+        {"path": "tests_unit/test_oversight_panel.py", "kind": "test"}
+      ]
+    },
+    {
+      "id": "physician-qualification",
+      "stage": "C",
+      "requirement": "§3 / physician study",
+      "capability": "qualification methodology and independent study dependency",
+      "owner_role_proposed": "Clinical research lead",
+      "remaining_gate": "Existing external physician-validation programme must be separately locked, executed and reported; no completed study asserted.",
+      "gate_categories": [
+        "clinical_study",
+        "external_governance",
+        "research_method_review",
+        "runtime_acceptance"
+      ],
+      "artifacts": [
+        {"path": "caeval/oversight_evaluator_qualification.py", "kind": "implementation"},
+        {"path": "caeval/oversight_holdout_bridge.py", "kind": "implementation"},
+        {"path": "caeval/portable_calibration.py", "kind": "implementation"},
+        {"path": "caeval/review_calibration.py", "kind": "implementation"},
+        {"path": "tests_unit/test_oversight_holdout_evaluator.py", "kind": "test"},
+        {"path": "tests_unit/test_portable_calibration.py", "kind": "test"},
+        {"path": "tests_unit/test_review_calibration.py", "kind": "test"}
+      ]
+    },
+    {
+      "id": "subgroup-holdout",
+      "stage": "C",
+      "requirement": "§3 / subgroup and leakage",
+      "capability": "protected holdout and subgroup screening",
+      "owner_role_proposed": "Data and clinical research lead",
+      "remaining_gate": "Use independently governed linkage, unseen targets, actual exposure history, and representative site/subgroup cohorts.",
+      "gate_categories": [
+        "clinical_study",
+        "external_governance",
+        "research_method_review",
+        "runtime_acceptance"
+      ],
+      "artifacts": [
+        {"path": "caeval/oversight_holdout_bridge.py", "kind": "implementation"},
+        {"path": "caeval/oversight_subgroup_qualification.py", "kind": "implementation"},
+        {"path": "tests_unit/test_oversight_holdout_evaluator.py", "kind": "test"},
+        {"path": "tests_unit/test_oversight_subgroup_qualification.py", "kind": "test"}
+      ]
+    },
+    {
+      "id": "probability-audit",
+      "stage": "D",
+      "requirement": "§4 / representative risk",
+      "capability": "protected fixed-frame probability audit",
+      "owner_role_proposed": "Research methods owner",
+      "remaining_gate": "Integrate native governed reviewer queue and representative independently labelled clinical frame.",
+      "gate_categories": [
+        "clinical_study",
+        "research_method_review",
+        "runtime_acceptance"
+      ],
+      "artifacts": [
+        {"path": "caeval/oversight_audit.py", "kind": "implementation"},
+        {"path": "caeval/oversight_finite_population.py", "kind": "implementation"},
+        {"path": "caeval/oversight_study_ledger.py", "kind": "implementation"},
+        {"path": "tests_unit/test_oversight_audit.py", "kind": "test"},
+        {"path": "tests_unit/test_oversight_finite_population.py", "kind": "test"},
+        {"path": "tests_unit/test_oversight_study_ledger.py", "kind": "test"}
+      ]
+    },
+    {
+      "id": "rare-event-design",
+      "stage": "D",
+      "requirement": "§4 / rare event design",
+      "capability": "exact allocation and design power",
+      "owner_role_proposed": "Research methods owner",
+      "remaining_gate": "Independently choose clinically justified margins, feasible sample sizes and realistic event/cluster assumptions.",
+      "gate_categories": [
+        "clinical_study",
+        "research_method_review",
+        "runtime_acceptance"
+      ],
+      "artifacts": [
+        {"path": "caeval/oversight_allocation.py", "kind": "implementation"},
+        {"path": "caeval/oversight_stratified_power.py", "kind": "implementation"},
+        {"path": "tests_unit/test_oversight_research.py", "kind": "test"},
+        {"path": "tests_unit/test_oversight_stratified_power.py", "kind": "test"}
+      ]
+    },
+    {
+      "id": "sequential-inference",
+      "stage": "D",
+      "requirement": "§4 / sequential and model assisted",
+      "capability": "protected repeated looks and auxiliary prediction",
+      "owner_role_proposed": "Research methods owner",
+      "remaining_gate": "Independent statistical review, full simulation suite, prospective locks and no adaptive unregistered stopping.",
+      "gate_categories": [
+        "clinical_study",
+        "research_method_review",
+        "runtime_acceptance"
+      ],
+      "artifacts": [
+        {"path": "caeval/oversight_inference_family.py", "kind": "implementation"},
+        {"path": "caeval/oversight_model_assisted.py", "kind": "implementation"},
+        {"path": "caeval/oversight_sequential.py", "kind": "implementation"},
+        {"path": "tests_unit/test_oversight_advanced_inference.py", "kind": "test"},
+        {"path": "tests_unit/test_oversight_inference_family.py", "kind": "test"}
+      ]
+    },
+    {
+      "id": "transport-sensitivity",
+      "stage": "D",
+      "requirement": "§4 / bias and transport",
+      "capability": "reference-error and transport sensitivity",
+      "owner_role_proposed": "Research methods owner",
+      "remaining_gate": "Validate assumptions externally; compare against native clinical statistics and do not infer generalization from conjectured caps.",
+      "gate_categories": [
+        "clinical_study",
+        "research_method_review",
+        "runtime_acceptance"
+      ],
+      "artifacts": [
+        {"path": "caeval/oversight_reference_sensitivity.py", "kind": "implementation"},
+        {"path": "caeval/oversight_transport_sensitivity.py", "kind": "implementation"},
+        {"path": "tests_unit/test_oversight_advanced_inference.py", "kind": "test"}
+      ]
+    },
+    {
+      "id": "workload-trial",
+      "stage": "D",
+      "requirement": "§5 / review budget and workload",
+      "capability": "selection benchmark and measured randomized trial",
+      "owner_role_proposed": "Clinical research lead",
+      "remaining_gate": "Run independent physician workload study with real review time, overhead, utility and residual harms; integrate native queue/expertise/override.",
+      "gate_categories": [
+        "clinical_study",
+        "external_governance",
+        "research_method_review",
+        "runtime_acceptance"
+      ],
+      "artifacts": [
+        {"path": "caeval/oversight_policy_benchmark.py", "kind": "implementation"},
+        {"path": "caeval/oversight_workload_inference.py", "kind": "implementation"},
+        {"path": "caeval/oversight_workload_measurement.py", "kind": "implementation"},
+        {"path": "caeval/oversight_workload_protocol.py", "kind": "implementation"},
+        {"path": "caeval/oversight_workload_reference.py", "kind": "implementation"},
+        {"path": "tests_unit/test_oversight_research.py", "kind": "test"},
+        {"path": "tests_unit/test_oversight_workload.py", "kind": "test"},
+        {"path": "tests_unit/test_oversight_workload_reference.py", "kind": "test"}
+      ]
+    },
+    {
+      "id": "challenge-qualification",
+      "stage": "E",
+      "requirement": "§6 / challenge qualification",
+      "capability": "separate construct and paired response research",
+      "owner_role_proposed": "Clinical research lead",
+      "remaining_gate": "Connect exact native casepacks and source artifacts; independent reviewers and untouched clinical challenges remain required.",
+      "gate_categories": [
+        "clinical_study",
+        "research_method_review",
+        "runtime_acceptance"
+      ],
+      "artifacts": [
+        {"path": "caeval/oversight_challenge_analysis.py", "kind": "implementation"},
+        {"path": "caeval/oversight_challenge_construct.py", "kind": "implementation"},
+        {"path": "caeval/oversight_challenge_protocol.py", "kind": "implementation"},
+        {"path": "caeval/oversight_challenge_response.py", "kind": "implementation"},
+        {"path": "tests_unit/test_oversight_challenge.py", "kind": "test"}
+      ]
+    },
+    {
+      "id": "family-coverage",
+      "stage": "E",
+      "requirement": "§6 / family coverage",
+      "capability": "native hazard, test family and validity contracts",
+      "owner_role_proposed": "Native family owner",
+      "remaining_gate": "Audit every runnable family end to end; complete clinician-reviewed hazard ontology and approved source-specific packs.",
+      "gate_categories": [
+        "clinical_study",
+        "research_method_review",
+        "runtime_acceptance"
+      ],
+      "artifacts": [
+        {"path": "caeval/family_sdk.py", "kind": "implementation"},
+        {"path": "caeval/hazards.py", "kind": "implementation"},
+        {"path": "caeval/reference_actions.py", "kind": "implementation"},
+        {"path": "caeval/validity.py", "kind": "implementation"},
+        {"path": "tests_unit/test_hazard_statistical_assurance.py", "kind": "test"},
+        {"path": "tests_unit/test_reference_actions.py", "kind": "test"}
+      ]
+    },
+    {
+      "id": "responsibility-contracts",
+      "stage": "E",
+      "requirement": "§7 / responsibility contracts",
+      "capability": "synthetic responsibility rehearsal",
+      "owner_role_proposed": "Native governance owner",
+      "remaining_gate": "Map to canonical safety case, approved enforced workflow, human-factors evidence and externally signed committee decisions.",
+      "gate_categories": [
+        "clinical_study",
+        "external_governance",
+        "research_method_review",
+        "runtime_acceptance"
+      ],
+      "artifacts": [
+        {"path": "caeval/oversight_responsibility_contract.py", "kind": "implementation"},
+        {"path": "caeval/oversight_responsibility_rehearsal.py", "kind": "implementation"},
+        {"path": "tests_unit/test_oversight_responsibility.py", "kind": "test"}
+      ]
+    },
+    {
+      "id": "external-replication",
+      "stage": "F",
+      "requirement": "§8 / external replication",
+      "capability": "locked external cohorts",
+      "owner_role_proposed": "Clinical research lead",
+      "remaining_gate": "Actual untouched independent hospitals, versions, verified source linkage and site-specific results; no generalization yet.",
+      "gate_categories": [
+        "clinical_study",
+        "external_governance",
+        "research_method_review",
+        "runtime_acceptance"
+      ],
+      "artifacts": [
+        {"path": "caeval/oversight_panel_replication.py", "kind": "implementation"},
+        {"path": "caeval/oversight_transport_sensitivity.py", "kind": "implementation"},
+        {"path": "tests_unit/test_oversight_panel_replication.py", "kind": "test"}
+      ]
+    },
+    {
+      "id": "later-evidence-holds",
+      "stage": "F",
+      "requirement": "§8 / reassessment and invalidation",
+      "capability": "Post-review administrative holds and withdrawal",
+      "owner_role_proposed": "Native assurance owner",
+      "remaining_gate": "Run full role-separated, multi-hold, stale-head, tamper, current/historical projection and recovery acceptance. No automatic clinical control or investigation verification.",
+      "gate_categories": [
+        "external_governance",
+        "independent_security_review",
+        "integration_review",
+        "runtime_acceptance"
+      ],
+      "artifacts": [
+        {"path": "caeval/oversight_agent_metadata.py", "kind": "implementation"},
+        {"path": "caeval/oversight_committee_release.py", "kind": "implementation"},
+        {"path": "caeval/oversight_native_custody_holds.py", "kind": "implementation"},
+        {"path": "caeval/oversight_native_federation_custody_cli.py", "kind": "implementation"},
+        {"path": "tests_unit/test_issue160_combined_lifecycle.py", "kind": "test"},
+        {"path": "tests_unit/test_oversight_native_custody_holds.py", "kind": "test"}
+      ]
+    },
+    {
+      "id": "version-retest",
+      "stage": "F",
+      "requirement": "§8 / version identity and retest",
+      "capability": "native retest and protected change impact",
+      "owner_role_proposed": "Native lifecycle owner",
+      "remaining_gate": "Integrate native change triggers and dependency invalidation; execute fresh cases and compare actual savings vs full requalification.",
+      "gate_categories": [
+        "clinical_study",
+        "integration_review",
+        "research_method_review",
+        "runtime_acceptance"
+      ],
+      "artifacts": [
+        {"path": "caeval/matched_version_regression.py", "kind": "implementation"},
+        {"path": "caeval/oversight_change_identity.py", "kind": "implementation"},
+        {"path": "caeval/oversight_change_impact.py", "kind": "implementation"},
+        {"path": "caeval/oversight_paired_target.py", "kind": "implementation"},
+        {"path": "caeval/oversight_retest_progress.py", "kind": "implementation"},
+        {"path": "caeval/version_retest.py", "kind": "implementation"},
+        {"path": "tests_unit/test_matched_version_regression.py", "kind": "test"},
+        {"path": "tests_unit/test_oversight_change_impact.py", "kind": "test"},
+        {"path": "tests_unit/test_oversight_paired_target.py", "kind": "test"}
+      ]
+    },
+    {
+      "id": "assisted-study",
+      "stage": "G",
+      "requirement": "§9 / human assistance",
+      "capability": "native assisted-study path",
+      "owner_role_proposed": "Native research owner",
+      "remaining_gate": "Execute approved assisted study after integration acceptance; validate clinically meaningful endpoints, utility, independent reference and human factors.",
+      "gate_categories": [
+        "clinical_study",
+        "external_governance",
+        "research_method_review",
+        "runtime_acceptance"
+      ],
+      "artifacts": [
+        {"path": "caeval/predictive_assisted_coordinator.py", "kind": "implementation"},
+        {"path": "caeval/predictive_assisted_reader.py", "kind": "implementation"},
+        {"path": "caeval/predictive_assisted_trial.py", "kind": "implementation"},
+        {"path": "caeval/predictive_reference_handoff.py", "kind": "implementation"},
+        {"path": "caeval/predictive_reference_panel.py", "kind": "implementation"},
+        {"path": "tests_unit/test_predictive_assisted_coordinator.py", "kind": "test"},
+        {"path": "tests_unit/test_predictive_assisted_reader.py", "kind": "test"},
+        {"path": "tests_unit/test_predictive_assisted_trial.py", "kind": "test"},
+        {"path": "tests_unit/test_predictive_reference_panel.py", "kind": "test"}
+      ]
+    },
+    {
+      "id": "monitoring-pipeline",
+      "stage": "G",
+      "requirement": "§9 / monitor and incident delivery",
+      "capability": "native monitoring and operational pipeline",
+      "owner_role_proposed": "Native lifecycle owner",
+      "remaining_gate": "Run complete combined CI, durable outbox, outage/restore, grant revocation and approved clinical continuity exercises. External monitoring authorization and source truth remain separate.",
+      "gate_categories": [
+        "external_governance",
+        "independent_security_review",
+        "integration_review",
+        "runtime_acceptance"
+      ],
+      "artifacts": [
+        {"path": "caeval/institution_lifecycle.py", "kind": "implementation"},
+        {"path": "caeval/institution_lifecycle_monitor.py", "kind": "implementation"},
+        {"path": "caeval/institution_lifecycle_preflight.py", "kind": "implementation"},
+        {"path": "caeval/institution_monitor_notifications.py", "kind": "implementation"},
+        {"path": "caeval/institution_monitoring.py", "kind": "implementation"},
+        {"path": "caeval/monitor_alert_health.py", "kind": "implementation"},
+        {"path": "caeval/monitor_alert_outbox.py", "kind": "implementation"},
+        {"path": "caeval/monitor_alert_relay.py", "kind": "implementation"},
+        {"path": "caeval/monitor_alert_worker.py", "kind": "implementation"},
+        {"path": "caeval/monitor_deployment.py", "kind": "implementation"},
+        {"path": "caeval/monitor_ingestion.py", "kind": "implementation"},
+        {"path": "caeval/monitor_pipeline_health.py", "kind": "implementation"},
+        {"path": "caeval/monitor_reassessment.py", "kind": "implementation"},
+        {"path": "tests_unit/test_institution_lifecycle.py", "kind": "test"},
+        {"path": "tests_unit/test_institution_monitoring.py", "kind": "test"},
+        {"path": "tests_unit/test_issue160_combined_lifecycle.py", "kind": "test"},
+        {"path": "tests_unit/test_lifecycle_recovery.py", "kind": "test"},
+        {"path": "tests_unit/test_monitor_alert_outbox.py", "kind": "test"},
+        {"path": "tests_unit/test_monitor_alert_worker.py", "kind": "test"},
+        {"path": "tests_unit/test_monitor_ingestion.py", "kind": "test"},
+        {"path": "tests_unit/test_monitor_pipeline_acceptance.py", "kind": "test"},
+        {"path": "tests_unit/test_monitor_reassessment.py", "kind": "test"}
+      ]
+    },
+    {
+      "id": "prospective-shadow",
+      "stage": "G",
+      "requirement": "§9 / shadow study",
+      "capability": "prospective protocol, journal and delayed outcomes",
+      "owner_role_proposed": "Native surveillance and clinical lead",
+      "remaining_gate": "Connect approved real feed, native authenticated references, monitor controls and actual outcome governance; no causal claim.",
+      "gate_categories": [
+        "clinical_study",
+        "external_governance",
+        "research_method_review",
+        "runtime_acceptance"
+      ],
+      "artifacts": [
+        {"path": "caeval/oversight_shadow_ledger.py", "kind": "implementation"},
+        {"path": "caeval/oversight_shadow_performance.py", "kind": "implementation"},
+        {"path": "caeval/oversight_shadow_protocol.py", "kind": "implementation"},
+        {"path": "caeval/oversight_shadow_report.py", "kind": "implementation"},
+        {"path": "caeval/oversight_shadow_review.py", "kind": "implementation"},
+        {"path": "caeval/oversight_shadow_signal.py", "kind": "implementation"},
+        {"path": "caeval/oversight_shadow_store.py", "kind": "implementation"},
+        {"path": "caeval/prospective_research.py", "kind": "implementation"},
+        {"path": "tests_unit/test_oversight_shadow.py", "kind": "test"},
+        {"path": "tests_unit/test_prospective_research.py", "kind": "test"}
+      ]
+    },
+    {
+      "id": "signed-multisite-shadow",
+      "stage": "G",
+      "requirement": "§9 / multisite prospective observation",
+      "capability": "Independent site journals and signed restricted federation",
+      "owner_role_proposed": "Clinical research lead",
+      "remaining_gate": "Execute multisite synthetic and actual independently approved studies. No pooled risk or clinical generalization from released administrative receipts. Independent source/identity governance remains required.",
+      "gate_categories": [
+        "clinical_study",
+        "external_governance",
+        "independent_security_review",
+        "research_method_review",
+        "runtime_acceptance"
+      ],
+      "artifacts": [
+        {"path": "caeval/oversight_federation_replay_bridge.py", "kind": "implementation"},
+        {"path": "caeval/oversight_shadow_federation.py", "kind": "implementation"},
+        {"path": "caeval/oversight_shadow_federation_signatures.py", "kind": "implementation"},
+        {"path": "caeval/oversight_shadow_federation_signed_store.py", "kind": "implementation"},
+        {"path": "caeval/oversight_shadow_federation_store.py", "kind": "implementation"},
+        {"path": "tests_unit/test_oversight_federation_replay_bridge.py", "kind": "test"},
+        {"path": "tests_unit/test_oversight_shadow_federation.py", "kind": "test"},
+        {"path": "tests_unit/test_oversight_shadow_federation_signatures.py", "kind": "test"},
+        {"path": "tests_unit/test_oversight_shadow_federation_signed_store.py", "kind": "test"}
+      ]
+    },
+    {
+      "id": "structured-feed",
+      "stage": "G",
+      "requirement": "§9 / structured feeds",
+      "capability": "native FHIR readiness",
+      "owner_role_proposed": "Institution IT and clinical data lead",
+      "remaining_gate": "Actual consent, patient linkage, version, units/timestamps, provenance and approved feed integration; synthetic readiness is not production.",
+      "gate_categories": [
+        "clinical_study",
+        "external_governance",
+        "independent_security_review",
+        "runtime_acceptance"
+      ],
+      "artifacts": [
+        {"path": "caeval/fhir_readiness.py", "kind": "implementation"},
+        {"path": "caeval/institution_fhir.py", "kind": "implementation"},
+        {"path": "tests_unit/test_fhir_readiness.py", "kind": "test"}
+      ]
+    },
+    {
+      "id": "agent-interop",
+      "stage": "H",
+      "requirement": "§10 / agent interoperability",
+      "capability": "native scoped CLI/MCP and gateway",
+      "owner_role_proposed": "Native agent owner",
+      "remaining_gate": "Run combined native CLI/MCP/browser parity and approved agent scope checks; verify protected research metadata cannot authorize unscoped source execution.",
+      "gate_categories": [
+        "external_governance",
+        "independent_security_review",
+        "integration_review",
+        "runtime_acceptance"
+      ],
+      "artifacts": [
+        {"path": "caeval/agent_grants.py", "kind": "implementation"},
+        {"path": "caeval/agent_live.py", "kind": "implementation"},
+        {"path": "caeval/agent_mcp.py", "kind": "implementation"},
+        {"path": "caeval/evaluator_agent_gateway.py", "kind": "implementation"},
+        {"path": "caeval/evaluator_native_mcp_acceptance.py", "kind": "implementation"},
+        {"path": "caeval/evaluator_remote_mcp.py", "kind": "implementation"},
+        {"path": "caeval/oversight_agent_metadata.py", "kind": "implementation"},
+        {"path": "tests_unit/test_agent_live.py", "kind": "test"},
+        {"path": "tests_unit/test_agent_mcp.py", "kind": "test"},
+        {"path": "tests_unit/test_evaluator_agent_gateway.py", "kind": "test"},
+        {"path": "tests_unit/test_evaluator_native_mcp_acceptance.py", "kind": "test"},
+        {"path": "tests_unit/test_evaluator_remote_mcp.py", "kind": "test"}
+      ]
+    },
+    {
+      "id": "browser-and-identity",
+      "stage": "H",
+      "requirement": "§10 / native browser and identity",
+      "capability": "institution access and native release",
+      "owner_role_proposed": "Institution platform owner",
+      "remaining_gate": "Both protected and operational routes are in the combined source. Execute native browser and installed acceptance, independent security review, real IT pilot and localization.",
+      "gate_categories": [
+        "external_governance",
+        "independent_security_review",
+        "integration_review",
+        "runtime_acceptance"
+      ],
+      "artifacts": [
+        {"path": "caeval/hospital_launch_acceptance.py", "kind": "implementation"},
+        {"path": "caeval/institution_access.py", "kind": "implementation"},
+        {"path": "caeval/institution_retention.py", "kind": "implementation"},
+        {"path": "caeval/institution_web.py", "kind": "implementation"},
+        {"path": "caeval/oversight_native_audit_web.py", "kind": "implementation"},
+        {"path": "caeval/oversight_native_source.py", "kind": "implementation"},
+        {"path": "tests_unit/test_hospital_launch_acceptance.py", "kind": "test"},
+        {"path": "tests_unit/test_institution_acceptance.py", "kind": "test"},
+        {"path": "tests_unit/test_institution_access.py", "kind": "test"},
+        {"path": "tests_unit/test_institutional_release.py", "kind": "test"},
+        {"path": "tests_unit/test_oversight_native_audit.py", "kind": "test"},
+        {"path": "tests_unit/test_oversight_native_source.py", "kind": "test"}
+      ]
+    },
+    {
+      "id": "combined-acceptance",
+      "stage": "H",
+      "requirement": "§13 / end-to-end software acceptance",
+      "capability": "partial native and protected fixtures",
+      "owner_role_proposed": "Integration owner",
+      "remaining_gate": "Combined source contains native, protected and cross-feature synthetic acceptance. Execute complete exact candidate tests, installed wheel/agent/browser acceptance and independently governed clinical and operational drills.",
+      "gate_categories": [
+        "external_governance",
+        "independent_security_review",
+        "integration_review",
+        "runtime_acceptance"
+      ],
+      "artifacts": [
+        {"path": "caeval/evaluator_native_mcp_acceptance.py", "kind": "implementation"},
+        {"path": "caeval/hospital_launch_acceptance.py", "kind": "implementation"},
+        {"path": "caeval/oversight_advanced_rehearsal.py", "kind": "implementation"},
+        {"path": "caeval/oversight_federation_acceptance.py", "kind": "implementation"},
+        {"path": "caeval/oversight_institution_acceptance.py", "kind": "implementation"},
+        {"path": "caeval/oversight_replay_rehearsal.py", "kind": "implementation"},
+        {"path": "tests_unit/test_evaluator_native_mcp_acceptance.py", "kind": "test"},
+        {"path": "tests_unit/test_hospital_launch_acceptance.py", "kind": "test"},
+        {"path": "tests_unit/test_issue160_combined_lifecycle.py", "kind": "test"},
+        {"path": "tests_unit/test_oversight_advanced_rehearsal.py", "kind": "test"},
+        {"path": "tests_unit/test_oversight_federation_acceptance.py", "kind": "test"},
+        {"path": "tests_unit/test_oversight_institution_acceptance.py", "kind": "test"},
+        {"path": "tests_unit/test_oversight_replay.py", "kind": "test"}
+      ]
+    },
+    {
+      "id": "combined-recovery",
+      "stage": "H",
+      "requirement": "§10 / operational recovery and data retention",
+      "capability": "Protected registry and monitor grant restore boundary",
+      "owner_role_proposed": "Integration owner",
+      "remaining_gate": "Run native combined restored-workspace acceptance, preserve exact historical evidence, revoke copied live authorizations and externally verify real service continuity and approved recovery.",
+      "gate_categories": [
+        "external_governance",
+        "independent_security_review",
+        "integration_review",
+        "runtime_acceptance"
+      ],
+      "artifacts": [
+        {"path": "caeval/institution_backup.py", "kind": "implementation"},
+        {"path": "caeval/institution_lifecycle_preflight.py", "kind": "implementation"},
+        {"path": "caeval/institution_retention.py", "kind": "implementation"},
+        {"path": "caeval/monitor_ingestion.py", "kind": "implementation"},
+        {"path": "caeval/oversight_native_custody_holds.py", "kind": "implementation"},
+        {"path": "caeval/oversight_native_custody_registry.py", "kind": "implementation"},
+        {"path": "tests_unit/test_issue160_combined_lifecycle.py", "kind": "test"},
+        {"path": "tests_unit/test_lifecycle_recovery.py", "kind": "test"}
+      ]
+    },
+    {
+      "id": "research-execution",
+      "stage": "H",
+      "requirement": "§11 R0–R6 / scientific execution",
+      "capability": "research infrastructure; actual outcomes external",
+      "owner_role_proposed": "Clinical research lead",
+      "remaining_gate": "Execute separately preregistered studies with independent review and external replication; publish negative findings and actual costs.",
+      "gate_categories": [
+        "clinical_study",
+        "external_governance",
+        "research_method_review",
+        "runtime_acceptance"
+      ],
+      "artifacts": [
+        {"path": "caeval/oversight_panel_replication.py", "kind": "implementation"},
+        {"path": "caeval/oversight_replay_package.py", "kind": "implementation"},
+        {"path": "caeval/oversight_workload_inference.py", "kind": "implementation"},
+        {"path": "caeval/research_collection.py", "kind": "implementation"},
+        {"path": "caeval/research_comparison.py", "kind": "implementation"},
+        {"path": "caeval/research_program.py", "kind": "implementation"},
+        {"path": "tests_unit/test_oversight_replay.py", "kind": "test"},
+        {"path": "tests_unit/test_research_collection.py", "kind": "test"},
+        {"path": "tests_unit/test_research_comparison.py", "kind": "test"},
+        {"path": "tests_unit/test_research_program.py", "kind": "test"}
+      ]
+    },
+    {
+      "id": "storage-and-release",
+      "stage": "H",
+      "requirement": "§10 / retention and release",
+      "capability": "native storage and release acceptance",
+      "owner_role_proposed": "Institution platform and security owner",
+      "remaining_gate": "Verify exact protected registry and operational authorization preservation during backup/restore, retention and migrations. Review installed dependency closure, signing, encryption, key custody and representative load.",
+      "gate_categories": [
+        "external_governance",
+        "independent_security_review",
+        "integration_review",
+        "runtime_acceptance"
+      ],
+      "artifacts": [
+        {"path": "caeval/evaluator_package_release.py", "kind": "implementation"},
+        {"path": "caeval/hospital_launch_acceptance.py", "kind": "implementation"},
+        {"path": "caeval/institution_backup.py", "kind": "implementation"},
+        {"path": "caeval/institution_lifecycle_preflight.py", "kind": "implementation"},
+        {"path": "caeval/institution_retention.py", "kind": "implementation"},
+        {"path": "caeval/oversight_institution_inventory.py", "kind": "implementation"},
+        {"path": "caeval/oversight_native_custody_holds.py", "kind": "implementation"},
+        {"path": "caeval/oversight_native_custody_registry.py", "kind": "implementation"},
+        {"path": "tests_unit/test_evaluator_package_release.py", "kind": "test"},
+        {"path": "tests_unit/test_institution_retention.py", "kind": "test"},
+        {"path": "tests_unit/test_institutional_release.py", "kind": "test"},
+        {"path": "tests_unit/test_lifecycle_recovery.py", "kind": "test"},
+        {"path": "tests_unit/test_offline_release.py", "kind": "test"},
+        {"path": "tests_unit/test_oversight_native_custody_holds.py", "kind": "test"}
+      ]
+    }
+  ]
+}
