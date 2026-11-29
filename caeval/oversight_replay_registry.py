@@ -12,6 +12,7 @@ from importlib import import_module
 from . import oversight_audit as audit
 
 VERSION = "protected-replay-registry/1"
+VERSION_2 = "protected-replay-registry/2"
 
 
 @dataclass(frozen=True)
@@ -92,15 +93,31 @@ if len(REGISTRY) != len(_METHODS):
     raise RuntimeError("duplicate protected replay method")
 
 
+# Preserve the original method inventory and its digest byte for byte.
+# New methods require the version-2 registry. Existing batches continue
+# to replay against version 1 without silently migrating their identity.
+_EXTENSION = _method("signed_shadow_federation", "oversight_federation_replay_bridge",
+    "protected-shadow-federation-buyer-replay/1",
+    "lock expected_lock recovery expected_recovery expected_head independent_pins",
+    "prospective_shadow_signed_federation")
+REGISTRY_2 = {**REGISTRY, _EXTENSION.method_id: _EXTENSION}
+
+
 def get(method_id):
-    audit._require(isinstance(method_id, str) and method_id in REGISTRY,
+    audit._require(isinstance(method_id, str) and method_id in REGISTRY_2,
                    "unsupported protected replay method")
-    return REGISTRY[method_id]
+    return REGISTRY_2[method_id]
 
 
-def inventory():
-    return audit._seal(VERSION, {
-        "methods": [REGISTRY[key].descriptor() for key in sorted(REGISTRY)],
+def for_jobs(jobs):
+    return VERSION_2 if any(r["method_id"] not in REGISTRY for r in jobs) else VERSION
+
+
+def inventory(version=VERSION):
+    audit._require(version in (VERSION, VERSION_2), "unsupported replay registry version")
+    methods = REGISTRY if version == VERSION else REGISTRY_2
+    return audit._seal(version, {
+        "methods": [methods[key].descriptor() for key in sorted(methods)],
         "excluded_methods": [
             {"method_id": "paired_target", "reason": "requires private reviewer mapping key"},
             {"method_id": "native_institution", "reason": "requires authenticated institutional execution"},

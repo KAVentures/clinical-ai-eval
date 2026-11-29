@@ -85,6 +85,15 @@ def render(directory, actor, plan_id, *, actions=False):
                         "be independently replayed for acknowledgement and reverification. "
                         "Preregistration timing, clinical equivalence and source authenticity "
                         "are not established.</p>")
+        elif "signed_federation_replay_provenance" in p:
+            body.append("<p>Signed terminal multisite shadow replay recorded. Original site signatures and "
+                        "terminal coordinator history reproduced during attachment. Local source authenticity, "
+                        "clinical scope equivalence and key ownership are not established.</p>")
+            for evidence in p["signed_federation_replay_provenance"]["payload"]["federations"]:
+                body.append("<p>"+esc(evidence["source_mode"])+" · "+esc(evidence["received_sites"])+
+                            " of "+esc(evidence["planned_sites"])+" site receipts received. Site counts only.</p>")
+                body.append("<ul>"+"".join("<li>"+esc(k)+": "+esc(v)+"</li>" for k,v in
+                            sorted(evidence["site_state_counts"].items()))+"</ul>")
         else:
             body.append("<p>Standalone research replay; native physician study provenance not established.</p>")
         body.extend([

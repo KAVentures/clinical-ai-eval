@@ -25,7 +25,7 @@ def _get(args, *names):
 def build_parser():
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest="command", required=True)
-    for name in ("registry", "object-digest", "freeze", "prepare-inputs", "freeze-inputs", "run",
+    for name in ("registry", "registry-v2", "object-digest", "freeze", "prepare-inputs", "freeze-inputs", "run",
                  "verify-report", "package", "verify-package", "index",
                  "compare", "verify-progress", "rehearse", "verify-rehearsal"):
         cmd = sub.add_parser(name)
@@ -62,6 +62,8 @@ def run(args):
         return {"verified": rehearsal.verify(*_get(args, "report"))}
     if command == "registry":
         return registry.inventory()
+    if command == "registry-v2":
+        return registry.inventory(registry.VERSION_2)
     if command == "object-digest":
         return {"sha256": batch.object_digest(io.read(args.object))}
     if command == "freeze":

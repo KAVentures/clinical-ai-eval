@@ -23,7 +23,7 @@ RETRACT_ACTION = "protected-committee-metadata-retracted"
 LIMIT = store.MAX_ASSOCIATIONS
 STATES = ("current", "retracted", "association_withdrawn", "native_scope_stale",
           "unavailable")
-PROVENANCE = ("standalone_replay", "native_physician_study_replay")
+PROVENANCE = ("standalone_replay", "native_physician_study_replay", "signed_shadow_federation_replay")
 
 
 def _schema(conn):
@@ -60,7 +60,9 @@ def _projection(plan, metadata):
     result={"schema":PROJECTION_SCHEMA,"buyer_plan_id":plan["plan_id"],
             "vendor_id":plan["vendor_id"],"target_version":plan["plan"]["target"]["version"],
             "provenance":"native_physician_study_replay"
-            if "native_study_replay_provenance" in metadata else "standalone_replay",
+            if "native_study_replay_provenance" in metadata else
+            "signed_shadow_federation_replay" if "signed_federation_replay_provenance" in metadata
+            else "standalone_replay",
             "job_count":len(rows),
             "computation_counts":{k:counts[k] for k in sorted(handoff.STATUSES)},
             "canonical_requirement_satisfied":False,"clinical_validation":False,

@@ -136,7 +136,7 @@ def freeze(spec):
         "programme_protocol_sha256": audit._digest(spec["programme_protocol_sha256"]),
         "runtime_basis_sha256": audit._digest(spec["runtime_basis_sha256"]),
         "source_custody_basis_sha256": audit._digest(spec["source_custody_basis_sha256"]),
-        "registry_sha256": registry.inventory()["sha256"], "jobs": jobs,
+        "registry_sha256": registry.inventory(registry.for_jobs(jobs))["sha256"], "jobs": jobs,
         "execution_order": _order(jobs),
         "research_only": True, "cross_job_statistical_inference": False,
         "clinical_validation": False, "decision_grade": False,

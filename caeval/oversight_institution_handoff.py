@@ -154,6 +154,11 @@ def prepare(plan, target_identity_sha256, package, expected_package, mappings,
                        ["source_custody_basis_sha256"]==custody_basis_sha256,
                        "native study replay custody basis differs from prospective protocol")
         metadata["native_study_replay_provenance"] = verified
+    from . import oversight_federation_replay_bridge as federation
+    federation_index=federation.native_index(package,binding,rows,custody_basis_sha256)
+    if federation_index is not None:
+        audit._require(source_bridge is None,"native physician and federation bridge attachments must remain separate")
+        metadata["signed_federation_replay_provenance"]=federation_index
     out = audit._seal(HANDOFF_SCHEMA,metadata)
     audit._require(len(audit._canonical(out)) <= MAX_METADATA_BYTES,
                    "research association metadata exceeds limit")
