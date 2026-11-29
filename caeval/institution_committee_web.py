@@ -88,6 +88,12 @@ def _inventory(data):
     for row in data.get("unified_assessment_successors",[]):
         body+="<h3>Programme version reassessment</h3><p>"+esc(row["baseline_id"])+" → "+esc(row["successor_id"])+" · "+esc(row["digest"])+"</p>"
         body+="<p>No prior evidence transferred. No performance comparison authorized.</p>"
+    for row in data.get("monitor_version_handoffs",[]):
+        if row["n_reported_changes"]:
+            body+="<h3>Operational version handoffs "+esc(row["monitor_id"])+"</h3><p>"+esc(row["n_linked"])+" / "+esc(row["n_reported_changes"])+" linked · "+esc(row["n_current_successors"])+" current successors. Alerts remain active.</p>"
+    for row in data.get("lifecycle_monitors",[]):
+        body+="<h3>Lifecycle monitor "+esc(row["id"])+"</h3><p>"+esc(row["vendor_id"])+" · "+esc(row["target"]["version"])+" · "+esc(row["as_of"])+" · "+esc(row["n_missing_windows"])+" missing windows · "+esc(row["n_alerts"])+" alerts.</p>"
+        body+="<p>Attention required: "+esc(row["attention_required"])+" · version reassessment required: "+esc(row["version_reassessment_required"])+" · no clinical authorization.</p>"
     for row in data.get("hospital_referral_policies",[]):
         body+="<h3>Hospital referral policy "+esc(row["id"])+"</h3><p>"+esc(row["vendor_id"])+" · "+esc(row["target"]["version"])+" · "+esc(row["state"])+" · "+esc(row["n_reviewed"])+" / "+esc(row["n_gates"])+" reviewed.</p>"
         body+="<p>Historical disposition: "+esc(row["disposition"] or "not recorded")+" · current snapshot: "+esc(row["snapshot_current"])+" · no deployment authorization.</p>"
@@ -114,7 +120,7 @@ def _inventory(data):
             body+="<p>"+esc(projection["job_count"])+" computation jobs; not a patient count or safety verdict.</p>"
             body+="<ul>"+"".join("<li>"+esc(k)+": "+esc(v)+"</li>" for k,v in sorted(projection["computation_counts"].items()))+"</ul>"
         body+="<p>Supplementary metadata only. No clinical or deployment approval.</p>"
-    if not any(data.get(k,[]) for k in ("protected_research_publications","assessments","reviews","pilots","schedules","experimental_research_programmes","buyer_risk_protocols","synthetic_fhir_assessments","synthetic_hl7_assessments","synthetic_image_text_assessments","diagnostic_imaging_studies","diagnostic_imaging_reference_reviews","unified_assessment_programmes","synthetic_rag_rehearsals","rag_grounding_studies","matched_version_regressions","mixed_evaluation_programmes","unified_assessment_successors","hospital_referral_policies")):
+    if not any(data.get(k,[]) for k in ("protected_research_publications","lifecycle_monitors","monitor_version_handoffs","assessments","reviews","pilots","schedules","experimental_research_programmes","buyer_risk_protocols","synthetic_fhir_assessments","synthetic_hl7_assessments","synthetic_image_text_assessments","diagnostic_imaging_studies","diagnostic_imaging_reference_reviews","unified_assessment_programmes","synthetic_rag_rehearsals","rag_grounding_studies","matched_version_regressions","mixed_evaluation_programmes","unified_assessment_successors","hospital_referral_policies")):
         body+="<p>No lifecycle evidence recorded.</p>"
     return body+"</section>"
 

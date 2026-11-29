@@ -47,3 +47,9 @@ include = ["caeval*", "targets*"]
 # setup.py's build_py hook. Package-data then ensures those mirrored files are
 # retained in the wheel.
 "caeval" = ["_data/**/*"]
+
+[tool.pytest.ini_options]
+# Workbench tests reuse sibling test modules as helpers. tests_unit is a
+# package, so pytest's default package import mode does not put its directory
+# on sys.path. Make this test-only lookup explicit without skipping any tests.
+pythonpath = ["tests_unit"]
