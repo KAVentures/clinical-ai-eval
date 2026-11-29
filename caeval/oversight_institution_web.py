@@ -75,6 +75,14 @@ def render(directory, actor, plan_id, *, actions=False):
             body.append("<p>Stored metadata failed verification. No related evidence inferred.</p></section>")
             continue
         p = row["handoff"]["payload"]
+        if "native_study_replay_provenance" in p:
+            body.append("<p>Exact native physician study-to-replay provenance recorded. "
+                        "Original reports reproduced during attachment; linked provenance must "
+                        "be independently replayed for acknowledgement and reverification. "
+                        "Preregistration timing, clinical equivalence and source authenticity "
+                        "are not established.</p>")
+        else:
+            body.append("<p>Standalone research replay; native physician study provenance not established.</p>")
         body.extend([
             "<p>Package digest: <code>" + esc(p["package_sha256"]) + "</code></p>",
             "<p>Event head: <code>" + esc(row["event_head_sha256"]) + "</code></p>",

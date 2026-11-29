@@ -143,6 +143,8 @@ def _sqlite_check(root):
                     protected_audit.inspect_connection(conn)
                     from . import oversight_native_source
                     oversight_native_source.inspect_connection(conn)
+                    from . import oversight_native_study_lock
+                    oversight_native_study_lock.inspect_connection(conn)
                 except ValueError as exc:
                     raise buyer.BuyerError("protected research metadata integrity failure") from exc
                 for name,column in (("conversation_jobs","status"),("monitoring_occurrences","state"),("research_collections","state")):

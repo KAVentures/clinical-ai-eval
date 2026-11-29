@@ -15,10 +15,11 @@ from . import oversight_audit as audit
 from . import oversight_native_audit as native
 from . import oversight_native_audit_inventory as inventory
 from . import oversight_native_source as source_inventory
+from . import oversight_native_study_lock as prospective
 from . import oversight_institution_cli as local
 from . import oversight_replay_io as io
 
-MUTATIONS=frozenset(("create","screening","draw","finalize"))
+MUTATIONS=frozenset(("create","screening","draw","finalize","register-replay"))
 
 
 def parser():
@@ -26,12 +27,12 @@ def parser():
     p.add_argument("--workspace",type=Path,required=True)
     p.add_argument("--user",required=True)
     sub=p.add_subparsers(dest="command",required=True)
-    for name in ("create","screening","draw","finalize","status","index","dossier","source-dossier","inventory","check-checkpoint","source-inventory","check-source-checkpoint"):
+    for name in ("create","screening","draw","finalize","status","index","dossier","source-dossier","inventory","check-checkpoint","source-inventory","check-source-checkpoint","register-replay","replay-registration","registration-inventory","check-registration-checkpoint"):
         cmd=sub.add_parser(name)
         cmd.add_argument("--output",type=Path,required=True)
-        if name not in ("create","index","inventory","check-checkpoint","source-inventory","check-source-checkpoint"):
+        if name not in ("create","index","inventory","check-checkpoint","source-inventory","check-source-checkpoint","registration-inventory","check-registration-checkpoint"):
             cmd.add_argument("--study",type=local._digest_arg,required=True)
-        if name in ("screening","draw","finalize","dossier","source-dossier"):
+        if name in ("screening","draw","finalize","dossier","source-dossier","register-replay"):
             cmd.add_argument("--head",type=local._digest_arg,required=True)
         if name in MUTATIONS:
             cmd.add_argument("--confirm",action="store_true",required=True)
@@ -52,7 +53,11 @@ def parser():
         if name=="source-dossier":
             for field in ("binding-sha256","roster-sha256","ledger-dossier-sha256"):
                 cmd.add_argument("--"+field,type=local._digest_arg,required=True)
-        if name in ("check-checkpoint","check-source-checkpoint"):
+        if name=="register-replay":
+            cmd.add_argument("--lock",type=Path,required=True)
+            cmd.add_argument("--lock-sha256",type=local._digest_arg,required=True)
+            cmd.add_argument("--protocol-sha256",type=local._digest_arg,required=True)
+        if name in ("check-checkpoint","check-source-checkpoint","check-registration-checkpoint"):
             cmd.add_argument("--checkpoint",type=Path,required=True)
             cmd.add_argument("--checkpoint-sha256",type=local._digest_arg,required=True)
     return p
@@ -81,14 +86,23 @@ def execute(args,actor):
         return native.manager_index(directory,actor)
     if args.command=="dossier":
         return native.dossier(directory,actor,args.study,args.head)
+    if args.command=="register-replay":
+        return prospective.register(directory,actor,args.study,args.head,
+                    local._read(directory,args.lock,16*1024*1024),args.lock_sha256,
+                    args.protocol_sha256,confirmed=args.confirm)
+    if args.command=="replay-registration":
+        return prospective.status(directory,actor,args.study)
     if args.command=="source-dossier":
         from . import oversight_native_source_dossier
         return oversight_native_source_dossier.export(directory,actor,args.study,args.binding_sha256,
                          args.roster_sha256,args.ledger_dossier_sha256,args.head)
-    if args.command in ("inventory","check-checkpoint","source-inventory","check-source-checkpoint"):
+    if args.command in ("inventory","check-checkpoint","source-inventory","check-source-checkpoint",
+                        "registration-inventory","check-registration-checkpoint"):
         previous=(local._read(directory,args.checkpoint,local.MAX_MAPPING_BYTES)
-                  if args.command in ("check-checkpoint","check-source-checkpoint") else None)
-        service=source_inventory if args.command in ("source-inventory","check-source-checkpoint") else inventory
+                  if args.command in ("check-checkpoint","check-source-checkpoint",
+                                      "check-registration-checkpoint") else None)
+        service=(prospective if args.command in ("registration-inventory","check-registration-checkpoint") else
+                 source_inventory if args.command in ("source-inventory","check-source-checkpoint") else inventory)
         with access.db(directory) as conn:
             conn.execute("BEGIN IMMEDIATE")
             native._actor(conn,actor,"admin")
@@ -125,8 +139,11 @@ def main(argv=None):
             print("Native study operation returned successfully, but receipt publication failed. "
                   "Use the native study index/status before retrying.",file=sys.stderr)
             print("Study: "+committed["payload"]["native_study_id"],file=sys.stderr)
-            print("Head: "+committed["payload"]["canonical_ledger_checkpoint"]["payload"]["head_sha256"],
-                  file=sys.stderr)
+            if args.command=="register-replay":
+                print("Registration: "+committed["sha256"],file=sys.stderr)
+            else:
+                print("Head: "+committed["payload"]["canonical_ledger_checkpoint"]["payload"]["head_sha256"],
+                      file=sys.stderr)
             status=3
         else:
             print("Native protected audit operation rejected or failed; check approved local custody, "

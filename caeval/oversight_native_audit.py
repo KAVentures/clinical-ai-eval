@@ -183,6 +183,8 @@ def _load(conn, row):
                    "native protected audit history differs from access audit")
     from . import oversight_native_source as source
     source.roster_for(conn,row,state,binding)
+    from . import oversight_native_study_lock as prospective
+    prospective.read(conn,row,binding,state,events)
     return binding, state, events
 
 
@@ -284,7 +286,11 @@ def _mutate(directory, actor, identifier, expected_head, kind, make_payload):
         _manager(conn,actor,row,mutate=True)
         binding,state,_ = _load(conn,row)
         audit._require(state.head == audit._digest(expected_head),"stale native study head")
-        return _advance(conn,row,state,actor,kind,make_payload(state))
+        payload=make_payload(state)
+        if kind=="screening":
+            from . import oversight_native_study_lock as prospective
+            prospective.require_screening(conn,row,payload["predictions"]["payload"]["evaluator_sha256"])
+        return _advance(conn,row,state,actor,kind,payload)
 
 
 def freeze_screening(directory, actor, identifier, expected_head, evaluator_sha256, rows,
@@ -319,13 +325,18 @@ def manager_status(directory, actor, identifier):
         conn.execute("BEGIN IMMEDIATE")
         row = _row(conn,identifier)
         _manager(conn,actor,row)
-        binding,state,_ = _load(conn,row)
-        result = audit._seal(INDEX_SCHEMA,{
+        binding,state,events = _load(conn,row)
+        from . import oversight_native_study_lock as prospective
+        registered=prospective.read(conn,row,binding,state,events)
+        material={
             "native_study_id":identifier,"binding":binding,"status":state.status(),
             "native_checkpoint":_checkpoint(row,state),
             "restricted_manager_only":True,"clinical_validation":False,
             "decision_grade":False,"deployment_authorized":False,
-        })
+        }
+        if registered is not None:
+            material["native_study_replay_registration"]=registered
+        result = audit._seal(INDEX_SCHEMA,material)
         access._audit(conn,actor["user_id"],AUDIT_PREFIX+"manager-viewed",identifier)
         return result
 

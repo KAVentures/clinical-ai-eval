@@ -70,6 +70,10 @@ def _digest_arg(value):
 def _package_args(parser):
     parser.add_argument("--package",type=Path,required=True)
     parser.add_argument("--package-sha256",type=_digest_arg,required=True)
+    parser.add_argument("--source-bridge",type=Path,
+                        help="Exact optional native study replay bridge; required for linked associations")
+    parser.add_argument("--source-bridge-pins",type=Path,
+                        help="Independently retained private pin document for native study provenance")
 
 
 def _association_args(parser):
@@ -127,6 +131,16 @@ def _inventory(directory, actor, previous=None, expected=None):
         return result
 
 
+def _source_bridge_args(args):
+    audit._require((args.source_bridge is None)==(args.source_bridge_pins is None),
+                   "native source bridge and independent pins required together")
+    if args.source_bridge is None:
+        return {}
+    from . import oversight_study_replay_bridge as bridge
+    return {"source_bridge":_read(args.workspace,args.source_bridge,bridge.MAX_BYTES),
+            "source_bridge_pins":bridge.pins(_read(args.workspace,args.source_bridge_pins,4096))}
+
+
 def _execute(args, actor):
     """Dispatch only explicit allowed native operations."""
     directory, command = args.workspace, args.command
@@ -139,12 +153,12 @@ def _execute(args, actor):
         mappings = _read(directory,args.mappings,MAX_MAPPING_BYTES)
         return store.attach(directory,actor,args.plan_id,args.target_identity_sha256,
                             package,args.package_sha256,mappings,args.custody_basis_sha256,
-                            confirmed=args.confirm)
+                            confirmed=args.confirm,**_source_bridge_args(args))
     if command == "acknowledge":
         package = _read(directory,args.package)
         return store.acknowledge(directory,actor,args.association,args.expected_head,
                                  package,args.package_sha256,args.basis_sha256,
-                                 confirmed=args.confirm)
+                                 confirmed=args.confirm,**_source_bridge_args(args))
     if command == "withdraw":
         return store.withdraw(directory,actor,args.association,args.expected_head,
                               args.reason,args.basis_sha256,confirmed=args.confirm,
@@ -152,7 +166,7 @@ def _execute(args, actor):
     if command == "reverify":
         package = _read(directory,args.package)
         return store.reverify(directory,actor,args.association,args.expected_head,
-                              package,args.package_sha256)
+                              package,args.package_sha256,**_source_bridge_args(args))
     if command == "history":
         return store.history(directory,actor,args.association,args.expected_head)
     if command == "recover":

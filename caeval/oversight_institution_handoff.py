@@ -105,7 +105,7 @@ def _association_rows(index, mappings, scope_receipt):
 
 
 def prepare(plan, target_identity_sha256, package, expected_package, mappings,
-            custody_basis_sha256):
+            custody_basis_sha256, *, source_bridge=None, source_bridge_pins=None):
     """Recompute a restricted package and project only metadata.
 
     All jobs, including pending and failed analyses and those with no
@@ -119,7 +119,7 @@ def prepare(plan, target_identity_sha256, package, expected_package, mappings,
     idx = replay.index(package, expected_package)
     index = idx["payload"]
     rows = _association_rows(index, mappings, binding)
-    out = audit._seal(HANDOFF_SCHEMA, {
+    metadata = {
         "buyer_plan_id": binding["payload"]["buyer_plan_id"],
         "scope_binding": binding, "package_sha256": expected_package,
         "batch_plan_sha256": index["batch_plan_sha256"],
@@ -137,7 +137,24 @@ def prepare(plan, target_identity_sha256, package, expected_package, mappings,
         "source_custody_independently_verified": False,
         "restricted_custodian_only": True, "publication_safe": False,
         "clinical_validation": False, "decision_grade": False, "deployment_authorized": False,
-    })
+    }
+    audit._require((source_bridge is None)==(source_bridge_pins is None),
+                   "native study replay bridge and independent pins required together")
+    if source_bridge is not None:
+        from . import oversight_study_replay_bridge as bridge
+        verified = bridge.index(source_bridge,source_bridge_pins)
+        proof = verified["payload"]
+        audit._require(proof["buyer_scope_sha256"]==binding["sha256"] and
+                       proof["replay_package_sha256"]==expected_package and
+                       source_bridge["payload"]["replay_package"]==package,
+                       "native study replay bridge differs from exact buyer scope or package")
+        audit._require(proof["mappings"]==_mapping_from(metadata),
+                       "native study replay mappings differ from prospective protocol")
+        audit._require(source_bridge["payload"]["lock"]["payload"]["protocol"]["payload"]
+                       ["source_custody_basis_sha256"]==custody_basis_sha256,
+                       "native study replay custody basis differs from prospective protocol")
+        metadata["native_study_replay_provenance"] = verified
+    out = audit._seal(HANDOFF_SCHEMA,metadata)
     audit._require(len(audit._canonical(out)) <= MAX_METADATA_BYTES,
                    "research association metadata exceeds limit")
     return out
@@ -148,14 +165,25 @@ def _mapping_from(payload):
             for r in payload["job_associations"]]
 
 
-def reverify(plan, handoff, expected_handoff, package, expected_package):
+def reverify(plan, handoff, expected_handoff, package, expected_package, *,
+             source_bridge=None, source_bridge_pins=None):
     """Recompute the original package and exact handoff from trusted inputs."""
     p = audit._open(handoff, HANDOFF_SCHEMA, expected_handoff)
     audit._require(p["package_sha256"] == audit._digest(expected_package),
                    "package pin differs from imported association")
     target = p["scope_binding"]["payload"]["target_identity_sha256"]
+    stored = p.get("native_study_replay_provenance")
+    audit._require((stored is None)==(source_bridge is None) and
+                   (source_bridge is None)==(source_bridge_pins is None),
+                   "native study provenance must be independently replayed without downgrade")
+    if stored is not None:
+        from . import oversight_study_replay_bridge as bridge
+        proof = audit._open(stored,bridge.INDEX_SCHEMA,stored["sha256"])
+        audit._require(bridge.pins(source_bridge_pins)==proof["independent_pins"],
+                       "native study provenance pins differ from original association")
     rebuilt = prepare(plan, target, package, expected_package, _mapping_from(p),
-                      p["custody_basis_sha256"])
+                      p["custody_basis_sha256"],source_bridge=source_bridge,
+                      source_bridge_pins=source_bridge_pins)
     audit._require(audit._canonical(rebuilt) == audit._canonical(handoff),
                    "institutional handoff does not replay")
     return True

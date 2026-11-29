@@ -168,7 +168,8 @@ def _history(conn, row):
 
 
 def attach(directory, actor, plan_id, target_identity_sha256, package,
-           expected_package, mappings, custody_basis_sha256, *, confirmed=False):
+           expected_package, mappings, custody_basis_sha256, *, confirmed=False,
+           source_bridge=None, source_bridge_pins=None):
     """Explicitly attach independently pinned replay metadata to the native plan.
 
     The full package is verified outside the write transaction, then the
@@ -182,7 +183,8 @@ def attach(directory, actor, plan_id, target_identity_sha256, package,
         _actor(conn, actor, "admin", "operator")
         native = _plan(directory, plan_id)
     metadata = handoff.prepare(native, target_identity_sha256, package,
-                               expected_package, mappings, custody_basis_sha256)
+                               expected_package, mappings, custody_basis_sha256,
+                               source_bridge=source_bridge,source_bridge_pins=source_bridge_pins)
     receipt = _receipt(plan_id, actor["user_id"], metadata)
     with access.db(directory) as conn:
         _schema(conn)
@@ -190,6 +192,9 @@ def attach(directory, actor, plan_id, target_identity_sha256, package,
         _actor(conn, actor, "admin", "operator")
         audit._require(handoff.scope(_plan(directory, plan_id), target_identity_sha256) ==
                        metadata["payload"]["scope_binding"], "native buyer scope changed during import")
+        if source_bridge is not None:
+            from . import oversight_native_study_lock as prospective
+            prospective.check_local_origin(conn,source_bridge,source_bridge_pins)
         if conn.execute("SELECT count(*) FROM protected_replay_associations").fetchone()[0] >= MAX_ASSOCIATIONS:
             raise access.AccessDenied("restricted research association limit reached")
         if conn.execute("SELECT digest FROM protected_replay_associations WHERE package_sha256=?",
@@ -227,7 +232,7 @@ def _append(conn, actor, row, expected_head, kind, reason, basis):
 
 
 def acknowledge(directory, actor, association, expected_head, package, expected_package,
-                basis_sha256, *, confirmed=False):
+                basis_sha256, *, confirmed=False, source_bridge=None, source_bridge_pins=None):
     """Separate administrator replays exact package before acknowledgement.
 
     This is acknowledgement of supplementary metadata, NOT committee
@@ -247,7 +252,8 @@ def acknowledge(directory, actor, association, expected_head, package, expected_
                        "distinct administrator and current pending head required")
         p = receipt["payload"]
         native = _plan(directory, row["buyer_plan_id"])
-    handoff.reverify(native, p["handoff"], p["handoff_sha256"], package, expected_package)
+    handoff.reverify(native, p["handoff"], p["handoff_sha256"], package, expected_package,
+                     source_bridge=source_bridge,source_bridge_pins=source_bridge_pins)
     with access.db(directory) as conn:
         _schema(conn)
         conn.execute("BEGIN IMMEDIATE")
@@ -257,6 +263,9 @@ def acknowledge(directory, actor, association, expected_head, package, expected_
         target = p["handoff"]["payload"]["scope_binding"]["payload"]["target_identity_sha256"]
         audit._require(handoff.scope(_plan(directory, row["buyer_plan_id"]), target) ==
                        p["handoff"]["payload"]["scope_binding"], "native scope changed during replay")
+        if source_bridge is not None:
+            from . import oversight_native_study_lock as prospective
+            prospective.check_local_origin(conn,source_bridge,source_bridge_pins)
         return _append(conn, actor, row, expected_head, "acknowledge",
                        "scope_association_reviewed", basis_sha256)
 
@@ -377,7 +386,8 @@ def history(directory, actor, association, expected_head):
         return result
 
 
-def reverify(directory, actor, association, expected_head, package, expected_package):
+def reverify(directory, actor, association, expected_head, package, expected_package, *,
+             source_bridge=None, source_bridge_pins=None):
     """Recompute exact current association without adding a review event.
 
     Rechecks active role, native scope, association and history after the
@@ -394,7 +404,8 @@ def reverify(directory, actor, association, expected_head, package, expected_pac
                        "current nonwithdrawn association head required")
         p = receipt["payload"]
         native = _plan(directory, row["buyer_plan_id"])
-    handoff.reverify(native, p["handoff"], p["handoff_sha256"], package, expected_package)
+    handoff.reverify(native, p["handoff"], p["handoff_sha256"], package, expected_package,
+                     source_bridge=source_bridge,source_bridge_pins=source_bridge_pins)
     with access.db(directory) as conn:
         _schema(conn)
         conn.execute("BEGIN IMMEDIATE")
@@ -407,6 +418,9 @@ def reverify(directory, actor, association, expected_head, package, expected_pac
         target = bound["payload"]["target_identity_sha256"]
         audit._require(handoff.scope(_plan(directory, row["buyer_plan_id"]), target) == bound,
                        "native scope changed during reverification")
+        if source_bridge is not None:
+            from . import oversight_native_study_lock as prospective
+            prospective.check_local_origin(conn,source_bridge,source_bridge_pins)
         result = audit._seal(REVERIFY_SCHEMA, {
             "association_sha256": association, "event_head_sha256": head,
             "package_sha256": expected_package, "buyer_plan_id": row["buyer_plan_id"],

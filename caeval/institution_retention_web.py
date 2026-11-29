@@ -30,6 +30,9 @@ def render(directory,actor):
     sources=data["protected_source_metadata"]
     body+=("<h2>Protected source delivery metadata</h2><p>"+esc(sources["study_count"])+
         " source-bound studies and "+esc(sources["first_delivery_count"])+" first-delivery receipts retained. External source bytes are not checked by this view.</p>")
+    registration=data["protected_registration_metadata"]
+    body+=("<h2>Prospective protected study registrations</h2><p>"+esc(registration["registration_count"])+
+        " immutable registration receipts retained. External portable lock custody is separate.</p>")
     body+="<h2>Policy history</h2>"
     for row in reversed(data["history"]):
         body+="<p>"+esc(row["id"])+" · "+esc(row["policy"]["approved_by"])+"</p>"
