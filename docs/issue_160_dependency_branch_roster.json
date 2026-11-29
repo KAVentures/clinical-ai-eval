@@ -1,0 +1,276 @@
+{
+  "schema": "issue160-dependency-branch-roster/1",
+  "repository": "KAVentures/clinical-ai-eval",
+  "issue": 160,
+  "candidate_pr": 162,
+  "object_format": "sha1",
+  "main_commit": "88e7f2de627aad739d1855ec012e1fdc2d76861c",
+  "candidate_commit": "79e25ef5a869cd18a292df08f95bc84e4c5a0f97",
+  "scope_note": "Frozen GitHub open PR roster observed during issue 160 consolidation review. All 33 other returned open PRs are included, including stacked dependencies. This is a developer-proposed review snapshot, not a finding of semantic equivalence, a complete historical PR inventory, or authorization to close any PR.",
+  "branches": [
+    {
+      "number": 128,
+      "title": "Unify three local workbenches into a coordinated hospital assessment CLI and reproducible evidence export",
+      "draft": false,
+      "base_ref": "main",
+      "base_commit": "9ddaef3c906476f24fc6566ac503dc76214207a8",
+      "head_commit": "9ed8cead94d47ebfd52d9bbf563f1bdb0936cd26"
+    },
+    {
+      "number": 129,
+      "title": "Add local browser assessment review and replay-verified evidence export",
+      "draft": false,
+      "base_ref": "integration/coordinated-hospital-assessment-workbench",
+      "base_commit": "ce629c610a490f39d124c2250669e807e8342e0a",
+      "head_commit": "c980cf2fac3975b97ae1851310c1376390f5bf7f"
+    },
+    {
+      "number": 130,
+      "title": "Add staged browser provisioning, vendor evidence ingestion and prospective collection sealing",
+      "draft": false,
+      "base_ref": "feature/local-assessment-browser",
+      "base_commit": "5fe26f83a45f165e56fdebce567a315b47ad14ba",
+      "head_commit": "cdb4de3446235bb355ffe3fb49885e18a058c255"
+    },
+    {
+      "number": 131,
+      "title": "Add checkpoint-pinned assessment workspace resume and recovery browser",
+      "draft": false,
+      "base_ref": "feature/local-assessment-setup-browser",
+      "base_commit": "8439209d168165a116465969601b88ed023d98b7",
+      "head_commit": "3e81f12c385723a894cafef400e3fb3d68ff1671"
+    },
+    {
+      "number": 132,
+      "title": "Add browser workspace selector with checkpoint-pinned resume and isolation",
+      "draft": false,
+      "base_ref": "feature/local-assessment-resume-browser",
+      "base_commit": "f069ff738c7dc3e3f8436ba77ae3183314927c93",
+      "head_commit": "fa2a9e79d8160cea8b41b86ae6706ee28f587b76"
+    },
+    {
+      "number": 133,
+      "title": "Add native browser forms for buyer evidence requirements and prospective research protocols",
+      "draft": false,
+      "base_ref": "feature/local-assessment-workspace-selector",
+      "base_commit": "64c023ebb42a4fe591ace0e038d126822891a3fe",
+      "head_commit": "6b1a20108fe780047832cf2292847580a56c7dde"
+    },
+    {
+      "number": 134,
+      "title": "Add validated browser-guided CSV ingestion for assessment cohorts and outcomes",
+      "draft": false,
+      "base_ref": "feature/local-assessment-protocol-forms",
+      "base_commit": "d9734f2ff1fc09d4a62e6d132092982a74501c0f",
+      "head_commit": "3209e0390d9b86e777b7fe08a40135bd2ca720c9"
+    },
+    {
+      "number": 135,
+      "title": "Add approved local predictive model execution and native prediction bundle sealing",
+      "draft": false,
+      "base_ref": "feature/local-assessment-csv-import",
+      "base_commit": "131ddbfaa1cca90abb162d5c1af8d80491b8900b",
+      "head_commit": "ff6a345a6d013920d0f56be40cad26ab38e7fb53"
+    },
+    {
+      "number": 136,
+      "title": "Add durable predictive execution jobs with progress, checkpoint recovery and native bundle export",
+      "draft": false,
+      "base_ref": "feature/local-predictive-model-execution",
+      "base_commit": "04e8418599d6041eb6e1e745d8880a6626f5dd8c",
+      "head_commit": "5a6e719af9a3cc9bd27e5c458f5c010b0a4136b7"
+    },
+    {
+      "number": 137,
+      "title": "Add browser predictive job control, bounded batches and verified collection handoff",
+      "draft": false,
+      "base_ref": "feature/local-predictive-execution-jobs",
+      "base_commit": "799e887fc482985df2a2229e2e2e0f59d51e1b8a",
+      "head_commit": "6b9842d4d02100cec324848c8b66ec4a68c9d300"
+    },
+    {
+      "number": 138,
+      "title": "Add bounded background predictive worker with nonblocking browser progress and pause",
+      "draft": false,
+      "base_ref": "feature/local-predictive-job-browser",
+      "base_commit": "d44e74fbefdbed71c7a7035276b11d9b7a72c56d",
+      "head_commit": "da90ed60075f44d8cde25c973bb06ccdb474decf"
+    },
+    {
+      "number": 139,
+      "title": "Add durable time-windowed predictive scheduling and explicit recovery reconciliation",
+      "draft": false,
+      "base_ref": "feature/local-predictive-background-worker",
+      "base_commit": "67d8cb0ebaa98e822b0ffe2ca756c9b2d29a5456",
+      "head_commit": "8262c90b3d95b5ef803d38d1efd88905d6fd382c"
+    },
+    {
+      "number": 140,
+      "title": "Add prospective independent physician reference panel for predictive evaluation",
+      "draft": false,
+      "base_ref": "feature/local-predictive-durable-schedule",
+      "base_commit": "533378baa628c8626d9ec7d0d46c0fbea6424d7e",
+      "head_commit": "c06095b6f8e157b50647daff5743282e7bb08005"
+    },
+    {
+      "number": 141,
+      "title": "Add private source-bound physician reference review browser",
+      "draft": false,
+      "base_ref": "feature/predictive-independent-reference-panel",
+      "base_commit": "3670188aa9161bc304c2885f88f6d4d7d2061a70",
+      "head_commit": "e4cc57ca7aada9006d96a929d615dfc02859da2c"
+    },
+    {
+      "number": 142,
+      "title": "Connect source-bound physician review to verified predictive collection",
+      "draft": false,
+      "base_ref": "feature/predictive-reference-review-browser",
+      "base_commit": "c755d8883c738096d63940c10d372cfa7aadd558",
+      "head_commit": "63c436e3768f82eea57d0e9f12e56cfa55b10258"
+    },
+    {
+      "number": 143,
+      "title": "Add matched clinician-versus-model predictive evaluation with exact missing-data bounds",
+      "draft": false,
+      "base_ref": "feature/predictive-reference-coordinator-handoff",
+      "base_commit": "27659e89fd48ca4df6de134a0e7abd7c675ac97f",
+      "head_commit": "6ab3bf1944459927574775b938d290ef74ab8f47"
+    },
+    {
+      "number": 144,
+      "title": "Add fixed-reader clustered predictive analysis and conditional margin bounds",
+      "draft": false,
+      "base_ref": "feature/predictive-human-comparison",
+      "base_commit": "e46f736d250442ffe7426fc261cb6282019be910",
+      "head_commit": "75d548435e5811b507e72491ee637e981206649a"
+    },
+    {
+      "number": 145,
+      "title": "Add randomized clinician-plus-AI versus clinician-alone research design and analysis",
+      "draft": false,
+      "base_ref": "feature/predictive-reader-cluster-analysis",
+      "base_commit": "dc9af672de14fd22fc6eceb655c4eae5a4131db1",
+      "head_commit": "adbeba372160e69766cf7e5dda7876201657bbf9"
+    },
+    {
+      "number": 146,
+      "title": "Add source-bound assisted-trial clinician decision browser",
+      "draft": false,
+      "base_ref": "feature/predictive-assisted-cluster-trial",
+      "base_commit": "e8883bc9c196bf3b3cca097bf3ef25cb36a690c2",
+      "head_commit": "508be52ff0c97fceb30b38bed153198a2768a96c"
+    },
+    {
+      "number": 147,
+      "title": "Add durable assisted trial coordination and replayable research package",
+      "draft": false,
+      "base_ref": "feature/predictive-assisted-reader-browser",
+      "base_commit": "1bf02674b6d12b7f0bf730dd03b3c15481091a2c",
+      "head_commit": "791811aaadcd40c8c6ba137043c5ca0c62a4472a"
+    },
+    {
+      "number": 148,
+      "title": "Add aggregate clinical research dossier with replay and coverage requirements",
+      "draft": false,
+      "base_ref": "feature/predictive-assisted-coordinator",
+      "base_commit": "b801dba270a3cb0d6eb78cdc50db651e7c1eb6d7",
+      "head_commit": "33be5ff6fde45e4936840f38fe0e9891e987ecbb"
+    },
+    {
+      "number": 149,
+      "title": "Add browser workflow for aggregate procurement research dossiers",
+      "draft": false,
+      "base_ref": "feature/assessment-research-dossier",
+      "base_commit": "23130437c453344abefbe7dc1d5cf86a06e9bfe8",
+      "head_commit": "4e48f18c48b90758463ea59171555be686f3e5b7"
+    },
+    {
+      "number": 150,
+      "title": "Add matched multi-product procurement evidence comparison",
+      "draft": false,
+      "base_ref": "feature/assessment-research-dossier-browser",
+      "base_commit": "6d72617f7d0ca24ffd4b975d5a336b933cab823d",
+      "head_commit": "c9aa2b565d2547d8debd2940200a83630d5a9a55"
+    },
+    {
+      "number": 151,
+      "title": "Add browser workflow for matched multi-product procurement comparisons",
+      "draft": false,
+      "base_ref": "feature/assessment-multivendor-comparison",
+      "base_commit": "7b0f8ea78a4041f0cadfc83ecc85166822efb45b",
+      "head_commit": "19e11257ff6545d7776641b4ca8b73ec8f57c589"
+    },
+    {
+      "number": 152,
+      "title": "Integration candidate: institutional clinical AI lifecycle and local predictive procurement workbench",
+      "draft": false,
+      "base_ref": "main",
+      "base_commit": "9ddaef3c906476f24fc6566ac503dc76214207a8",
+      "head_commit": "085673375717b15dd9be0faf79f8c5fb34c6fffc"
+    },
+    {
+      "number": 153,
+      "title": "Add provenance-preserving shared clinical reference and baseline exports",
+      "draft": true,
+      "base_ref": "feature/assessment-multivendor-comparison",
+      "base_commit": "7b0f8ea78a4041f0cadfc83ecc85166822efb45b",
+      "head_commit": "8e7c207a3d387a8366dad540b7c2df9acf3e01c8"
+    },
+    {
+      "number": 154,
+      "title": "Add unified hospital application launcher with separated trust profiles",
+      "draft": true,
+      "base_ref": "integration/hospital-assessment-combined-stack",
+      "base_commit": "46ecae71a6dac8a4aff252fb2700f79e350711d6",
+      "head_commit": "3c26c2e51911b9761fdbf5face9a798322c4ca7f"
+    },
+    {
+      "number": 155,
+      "title": "Add authenticated first-run browser setup and local launch handoff",
+      "draft": true,
+      "base_ref": "feature/hospital-application-launcher",
+      "base_commit": "e0da9a6c503ca5d490ce1870597a6dff7b055aaf",
+      "head_commit": "22b6eb93d642ce8948e5157135ba44fa7c9b5542"
+    },
+    {
+      "number": 156,
+      "title": "Add installed-release hospital browser launch acceptance rehearsal",
+      "draft": true,
+      "base_ref": "feature/hospital-first-run-browser",
+      "base_commit": "ad4708566466378ef805defe1cec121bb4fba45b",
+      "head_commit": "fdd90262e4772b0082c5aa4814fb544e8fe1c5e3"
+    },
+    {
+      "number": 157,
+      "title": "Add zero-client-install scoped HTTP agent gateway",
+      "draft": true,
+      "base_ref": "feature/hospital-installed-launch-acceptance",
+      "base_commit": "1583636e3d7ce835133edb11b0b5f672362f472c",
+      "head_commit": "3f268e15a1566f16620286224c71b3eb9d8668f5"
+    },
+    {
+      "number": 158,
+      "title": "Add restricted remote MCP evaluator transport for agent-first access",
+      "draft": true,
+      "base_ref": "feature/evaluator-agent-http-gateway",
+      "base_commit": "1ab0cda2a56d63ed569167b75fc60c27c25bdcc0",
+      "head_commit": "6dd61559a28cb5fb052683847c40d5cf77814978"
+    },
+    {
+      "number": 159,
+      "title": "Add native remote MCP synthetic evaluation acceptance rehearsal",
+      "draft": true,
+      "base_ref": "feature/evaluator-remote-mcp",
+      "base_commit": "304136cedb19f1db1f7676a9b277ca1d38f1e5fe",
+      "head_commit": "f4e805a50348815fa90f8e1427c5c8656ece6c18"
+    },
+    {
+      "number": 161,
+      "title": "Issue #160 Stage A: consolidate hospital assurance, shared evidence and native agent acceptance",
+      "draft": true,
+      "base_ref": "main",
+      "base_commit": "88e7f2de627aad739d1855ec012e1fdc2d76861c",
+      "head_commit": "9df77a78eb39ca6b7f3704793588161a52df579b"
+    }
+  ]
+}

@@ -150,3 +150,10 @@ It was excluded from the local targeted run because the full repository
 checkout was unavailable. The actual documents and source anchors were
 separately inspected through GitHub. Full native integration CI and
 independent semantic review remain outstanding. No new CI job is added.
+
+## Dependency branch preservation
+
+Before consolidating or superseding existing PRs, inspect the independently
+pinned branch changes with the [dependency branch audit](ISSUE160_DEPENDENCY_BRANCH_AUDIT.md).
+Selected-source equality and ancestry are separate observations; neither
+establishes semantic equivalence or authorizes PR closure.
