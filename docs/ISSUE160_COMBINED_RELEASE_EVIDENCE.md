@@ -91,6 +91,11 @@ files were independently observed. For independent local byte replay, use
 the original application/dependency tools described in
 [release payload verification](ISSUE160_RELEASE_PAYLOAD.md).
 
+To re-run both local core and signing payload comparisons against this exact
+historical evidence, use the [independent local replay guide](ISSUE160_INDEPENDENT_REPLAY.md).
+The independent tool requires the original approved wheel bytes and separate
+stopped installations; it does not infer them from the CI metadata artifacts.
+
 ## Combined release evidence
 
 First prepare the independently pinned original CI plan as described in the
