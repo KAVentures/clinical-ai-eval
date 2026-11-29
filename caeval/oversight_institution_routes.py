@@ -76,4 +76,17 @@ def write(directory, actor, path, form):
                        audit._digest(form["expected_head"]),form["reason"],
                        audit._digest(form["basis_sha256"]),confirmed=True,expected_plan=plan)
         return "redirect", COVERAGE+"?"+urlencode({"plan_id":plan})
+    if path in ("/protected-replay-publish","/protected-replay-retract"):
+        from . import oversight_committee_release as release
+        access.require(actor,"admin")
+        fields=("plan_id","basis_sha256","confirm")
+        audit._fields(form,fields+(("association","expected_head") if path.endswith("publish") else ("release",)),
+                      "unexpected committee sharing fields")
+        audit._require(form["confirm"]=="yes","explicit committee sharing confirmation required")
+        plan=audit._digest(form["plan_id"])
+        if path.endswith("publish"):
+            release.publish(directory,actor,plan,form["association"],form["expected_head"],form["basis_sha256"],confirmed=True)
+        else:
+            release.retract(directory,actor,plan,form["release"],form["basis_sha256"],confirmed=True)
+        return "redirect", COVERAGE+"?"+urlencode({"plan_id":plan})
     raise access.AccessDenied("unsupported protected replay mutation")

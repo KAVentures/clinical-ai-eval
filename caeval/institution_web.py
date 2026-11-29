@@ -308,7 +308,7 @@ class InstitutionApp:
                           if path==protected_audit.SOURCE_VERDICT else
                           protected_audit.submit(self.directory,actor,path,form))
                 return respond("303 See Other",extra=[("Location",location)])
-            if path in ("/protected-replay","/protected-replay-coverage","/protected-replay-scope","/protected-replay-withdraw"):
+            if path in ("/protected-replay","/protected-replay-coverage","/protected-replay-scope","/protected-replay-withdraw","/protected-replay-publish","/protected-replay-retract"):
                 from . import oversight_institution_routes as protected_replay
                 access.require(actor,"admin","operator")
                 if method=="GET":

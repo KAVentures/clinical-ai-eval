@@ -31,6 +31,10 @@ def render(directory, actor, plan_id, *, actions=False):
     from .institution_web import page, esc, _hidden
 
     view = store.overview(directory, actor, plan_id)["payload"]
+    publications={}
+    if actions and actor["role"]=="admin":
+        from . import oversight_committee_release
+        publications=oversight_committee_release.admin_status(directory,actor,plan_id)
     body = [
         "<p><a href='/'>Workspace</a></p>",
         "<p>Supplementary research metadata only. No clinical approval, "
@@ -112,6 +116,21 @@ def render(directory, actor, plan_id, *, actions=False):
                         "Record terminal supplementary metadata withdrawal. "
                         "This does not change patient care or deployment state.</label>"
                         "<button>Withdraw association</button></form>")
+        if actions and actor["role"]=="admin":
+            prior=publications.get(row["association_sha256"])
+            if prior is None and row["association_status"]=="acknowledged_metadata_only":
+                body.append("<form method=\'post\' action=\'/protected-replay-publish\'>"+
+                    _hidden("csrf",actor["csrf"])+_hidden("plan_id",plan_id)+
+                    _hidden("association",row["association_sha256"])+_hidden("expected_head",row["event_head_sha256"])+
+                    "<label>Sharing basis SHA-256 <input name=\'basis_sha256\' required pattern=\'[0-9a-f]{64}\'></label>"+
+                    "<label><input type=\'checkbox\' name=\'confirm\' value=\'yes\' required> Release redacted computation counts to committee members; frozen snapshots may retain them.</label>"+
+                    "<button>Release committee metadata</button></form>")
+            elif prior is not None and not prior["retracted"]:
+                body.append("<form method=\'post\' action=\'/protected-replay-retract\'>"+
+                    _hidden("csrf",actor["csrf"])+_hidden("plan_id",plan_id)+_hidden("release",prior["release_sha256"])+
+                    "<label>Retraction basis SHA-256 <input name=\'basis_sha256\' required pattern=\'[0-9a-f]{64}\'></label>"+
+                    "<label><input type=\'checkbox\' name=\'confirm\' value=\'yes\' required> Retract future sharing; historical snapshots remain.</label>"+
+                    "<button>Retract committee metadata</button></form>")
         body.append("</section>")
     return page("Protected research replay coverage", "".join(body))
 

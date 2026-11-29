@@ -145,6 +145,14 @@ def _registration_inventory(conn):
         raise access.AccessDenied("native prospective registration integrity failure; refuse maintenance") from exc
 
 
+def _committee_release_inventory(conn):
+    from . import oversight_committee_release
+    try:
+        return oversight_committee_release.inspect_connection(conn)
+    except ValueError as exc:
+        raise access.AccessDenied("committee release integrity failure; refuse maintenance") from exc
+
+
 def view(directory,actor):
     with access.db(directory) as conn:
         _admin(conn,actor)
@@ -154,7 +162,10 @@ def view(directory,actor):
         audit_inventory=_protected_audit_inventory(conn)["payload"]
         source_inventory=_protected_source_inventory(conn)["payload"]
         registration=_registration_inventory(conn)["payload"]
+        releases=_committee_release_inventory(conn)["payload"]
         return {"current":history[-1] if history else None,"history":history,
+            "protected_committee_release_metadata":{"release_count":releases["release_count"],
+                "retraction_count":releases["retraction_count"],"eligible_for_automated_deletion":0},
             "protected_registration_metadata":{"registration_count":registration["registration_count"],
                 "eligible_for_automated_deletion":0,"portable_locks_included":False},
             "protected_source_metadata":{"study_count":source_inventory["study_count"],
@@ -211,6 +222,7 @@ def _preview(directory,conn,as_of):
     audit_inventory=_protected_audit_inventory(conn)
     source_inventory=_protected_source_inventory(conn)
     registration=_registration_inventory(conn)
+    releases=_committee_release_inventory(conn)
     for row in conn.execute("SELECT * FROM synthetic_fhir_reports ORDER BY id"):
         doc=fhir._read(directory,conn,row)
         at=conn.execute("SELECT at FROM audit WHERE seq=?",(row["audit_seq"],)).fetchone()[0]
@@ -225,6 +237,8 @@ def _preview(directory,conn,as_of):
         "expired_sessions":len(sessions),"obsolete_login_failures":len(failures),
         "authentication_inventory_digest":buyer_plan._digest([sessions,failures]),
         "synthetic_rehearsals_to_delete":eligible,"protected_rehearsals":protected,
+        "protected_committee_release_inventory_sha256":releases["sha256"],
+        "protected_committee_releases_retained":releases["payload"]["release_count"],
         "protected_registration_inventory_sha256":registration["sha256"],
         "protected_registrations_retained":registration["payload"]["registration_count"],
         "protected_source_inventory_sha256":source_inventory["sha256"],
