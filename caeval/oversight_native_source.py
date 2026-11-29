@@ -176,6 +176,151 @@ def release(directory,actor,identifier,expected_packet,unit,root):
     return result
 
 
+def verify_timeline(study, expected_head, indexed, reviewers, events, mutations, deliveries):
+    """Replay the original ledger and exact ordered source-release receipts.
+
+    This is the single chronology checker used by native inventory and
+    portable evidence replay. Mutation and release audit sequences are
+    supplied by the native access database or independently pinned
+    portable package. They are integrity commitments, not trusted
+    timestamps or historical signatures. No source bytes are opened.
+    """
+    from . import oversight_native_audit as native
+    study=audit._digest(study)
+    expected_head=audit._digest(expected_head)
+    audit._require(isinstance(indexed,dict) and 1<=len(indexed)<=projection.MAX_FRAME,
+                   "invalid protected source timeline roster")
+    audit._require(isinstance(reviewers,set) and len(reviewers)==3,
+                   "three distinct native reference reviewers required")
+    for reviewer in reviewers:
+        audit._token(reviewer)
+    events=audit._array(events,ledger.MAX_EVENTS,1)
+    mutations=audit._array(mutations,len(events),len(events))
+    deliveries=audit._array(deliveries,3*len(indexed))
+    used_sequences=set()
+    last=0
+    mutation_seqs=[]
+    for event,item in zip(events,mutations):
+        audit._fields(item,("audit_seq","event_sha256","actor_id","action"),
+                      "invalid native mutation timeline row")
+        seq=audit._integer(item["audit_seq"],1,2**63-1)
+        audit._require(seq>last and seq not in used_sequences,
+                       "native mutation audit sequence must increase")
+        last=seq
+        used_sequences.add(seq)
+        body=event["payload"]
+        audit._require(item["event_sha256"]==event["sha256"]
+                       and item["actor_id"]==body["actor_id"]
+                       and item["action"]==native.AUDIT_PREFIX+body["kind"],
+                       "native mutation timeline differs from canonical ledger")
+        mutation_seqs.append(seq)
+    pending=[]
+    all_keys=set()
+    all_digests=set()
+    last=0
+    for item in deliveries:
+        audit._fields(item,("audit_seq","receipt"),"invalid source timeline delivery row")
+        seq=audit._integer(item["audit_seq"],1,2**63-1)
+        audit._require(seq>last and seq not in used_sequences,
+                       "source delivery audit sequence must be unique and increasing")
+        last=seq
+        used_sequences.add(seq)
+        receipt=item["receipt"]
+        p=audit._open(receipt,SCHEMA,receipt["sha256"])
+        reviewer=audit._token(p["reviewer_id"])
+        unit=audit._token(p["unit_id"])
+        key=(reviewer,unit)
+        audit._require(reviewer in reviewers and unit in indexed
+                       and key not in all_keys and receipt["sha256"] not in all_digests,
+                       "source delivery outside roster or duplicate first release")
+        row=indexed[unit]
+        expected=_receipt(study,reviewer,unit,row["source_sha256"],
+                          row["projection_sha256"],p["packet_sha256"])
+        audit._require(expected==receipt,"source timeline receipt differs from frozen roster")
+        all_keys.add(key)
+        all_digests.add(receipt["sha256"])
+        pending.append((seq,key,p["packet_sha256"]))
+    replay=ledger._State()
+    delivered=set()
+    submitted=set()
+    cursor=0
+
+    def before(sequence):
+        nonlocal cursor
+        packets={}
+        while cursor<len(pending) and (sequence is None or pending[cursor][0]<sequence):
+            _,key,digest=pending[cursor]
+            reviewer,unit=key
+            audit._require(replay.phase=="review","source receipt outside the historical assigned review interval")
+            if reviewer not in packets:
+                packet=replay.packet(reviewer)
+                packets[reviewer]=(packet["sha256"],
+                                   {u["unit_id"] for u in packet["payload"]["assignments"]})
+            current,assigned=packets[reviewer]
+            audit._require(unit in assigned and digest==current,
+                           "source receipt does not bind the historical own packet at release")
+            delivered.add(key)
+            cursor+=1
+
+    for event,seq in zip(events,mutation_seqs):
+        before(seq)
+        body=event["payload"]
+        if body["kind"]=="reviews":
+            for verdict in body["payload"]["rows"]:
+                key=(verdict["reviewer_id"],verdict["unit_id"])
+                audit._require(key in delivered,"native source receipt missing before historical reference")
+                audit._require(key not in submitted,"duplicate native historical reference")
+                submitted.add(key)
+        replay.apply(event)
+    before(None)
+    audit._require(replay.head==expected_head and delivered==all_keys and cursor==len(pending),
+                   "native source timeline differs from pinned ledger or delivery roster")
+    audit._require(set(replay.spec["primary_reviewers"])|{replay.spec["adjudicator"]}==reviewers,
+                   "native source timeline reviewer roster mismatch")
+    frame={row["unit_id"]:row["source_sha256"] for row in replay.spec["frame"]}
+    audit._require(frame=={key:row["source_sha256"] for key,row in indexed.items()},
+                   "native source timeline frame mismatch")
+    return {"first_delivery_count":len(delivered),
+            "submitted_reference_count":len(submitted),
+            "released_not_submitted_count":len(delivered-submitted),
+            "delivery_inventory_sha256":audit._hash("protected-native-source-delivery-index/1",
+                                                    sorted(all_digests)),
+            "ledger_head_sha256":replay.head,
+            "historical_account_authenticity_verified":False,
+            "trusted_timestamp_verified":False,"clinical_validation":False,
+            "decision_grade":False,"deployment_authorized":False}
+
+
+def _timeline_rows(conn,row,indexed,events,delivery_sequences=None):
+    """Build the exact native mutation and first-release evidence rows."""
+    from . import oversight_native_audit as native
+    actions=tuple(native.AUDIT_PREFIX+k for k in native.KINDS)
+    marks=",".join("?" for _ in actions)
+    native_events=conn.execute(
+        "SELECT seq,actor,action FROM audit WHERE object_id=? AND outcome='ok' AND action IN ("+
+        marks+") ORDER BY seq LIMIT ?",(row["id"],*actions,ledger.MAX_EVENTS+1)).fetchall()
+    audit._require(len(native_events)==len(events),"native study mutation sequence mismatch")
+    mutations=[{"audit_seq":item["seq"],"event_sha256":event["sha256"],
+                "actor_id":item["actor"],"action":item["action"]}
+               for item,event in zip(native_events,events)]
+    items=conn.execute("SELECT * FROM protected_native_source_deliveries WHERE study=? "
+                       "ORDER BY reviewer,unit LIMIT ?",(row["id"],3*len(indexed)+1)).fetchall()
+    audit._require(len(items)<=3*len(indexed),"source delivery study limit")
+    deliveries=[]
+    for item in items:
+        receipt=_check_delivery(conn,item,row,indexed)
+        if delivery_sequences is None:
+            rows=conn.execute("SELECT seq FROM audit WHERE action=? AND object_id=? AND outcome='ok' "
+                              "ORDER BY seq LIMIT 2",(DELIVERY_ACTION,item["digest"])).fetchall()
+            audit._require(len(rows)==1,"source delivery audit sequence unavailable")
+            seq=rows[0]["seq"]
+        else:
+            audit._require(item["digest"] in delivery_sequences,"delivery access audit missing")
+            seq=delivery_sequences[item["digest"]]
+        deliveries.append({"audit_seq":seq,"receipt":receipt})
+    return mutations,sorted(deliveries,key=lambda x:x["audit_seq"])
+
+
 def inspect_connection(conn):
     """Read-only roster, receipt and historical submission reconciliation.
 
@@ -210,65 +355,16 @@ def inspect_connection(conn):
             if indexed is None:
                 continue
             roster_ids.add(row["id"])
-            items=conn.execute("SELECT * FROM protected_native_source_deliveries WHERE study=? "
-                               "ORDER BY reviewer,unit LIMIT ?",(3*len(indexed)+1,row["id"])).fetchall()
-            audit._require(len(items)<=3*len(indexed),"source delivery study limit")
-            roster={r["reviewer_id"] for r in binding["payload"]["reviewer_roster"]}
-            delivered=set()
-            for item in items:
-                audit._require(item["reviewer"] in roster,"delivery to nonassigned reviewer")
-                receipt=_check_delivery(conn,item,row,indexed)
-                key=(item["reviewer"],item["unit"])
-                audit._require(key not in delivered and item["digest"] not in receipts,
-                               "duplicate native source delivery")
-                delivered.add(key)
-                receipts.add(item["digest"])
-            # Match the first delivery to the actual interval between
-            # canonical native mutation audit records. A receipt added
-            # after a verdict cannot retroactively establish delivery,
-            # even if its packet digest happens to be historical.
-            actions=tuple(native.AUDIT_PREFIX+k for k in native.KINDS)
-            marks=",".join("?" for _ in actions)
-            event_sequences=[r[0] for r in conn.execute(
-                "SELECT seq FROM audit WHERE object_id=? AND outcome='ok' AND action IN ("+
-                marks+") ORDER BY seq",(row["id"],*actions))]
-            audit._require(len(event_sequences)==len(events),"native study mutation sequence mismatch")
-            matched=set()
-            pending={}
-            for item in items:
-                key=(item["reviewer"],item["unit"])
-                audit._require(item["digest"] in delivery_sequences,"delivery access audit missing")
-                pending[key]=(ledger._load(item["payload"])["payload"]["packet_sha256"],
-                              delivery_sequences[item["digest"]])
-            def match_interval(state, lower, upper):
-                if state.phase!="review":
-                    return
-                active={}
-                for key,(digest,seq) in pending.items():
-                    if lower < seq and (upper is None or seq < upper):
-                        active.setdefault(key[0],[]).append((key,digest))
-                for reviewer,claims in active.items():
-                    packet=state.packet(reviewer)
-                    assigned={u["unit_id"] for u in packet["payload"]["assignments"]}
-                    for key,digest in claims:
-                        audit._require(key[1] in assigned and digest==packet["sha256"],
-                                       "source receipt does not bind the historical own packet at release")
-                        matched.add(key)
-            replay=ledger._State()
-            for i,event in enumerate(events):
-                if i:
-                    match_interval(replay,event_sequences[i-1],event_sequences[i])
-                if event["payload"]["kind"]=="reviews":
-                    for verdict in event["payload"]["payload"]["rows"]:
-                        key=(verdict["reviewer_id"],verdict["unit_id"])
-                        audit._require(key in matched,"native source receipt missing before historical reference")
-                replay.apply(event)
-            match_interval(replay,event_sequences[-1],None)
-            audit._require(matched==delivered,"source receipt outside the historical assigned review interval")
+            reviewers={r["reviewer_id"] for r in binding["payload"]["reviewer_roster"]}
+            mutations,deliveries=_timeline_rows(conn,row,indexed,events,delivery_sequences)
+            report=verify_timeline(row["id"],state.head,indexed,reviewers,events,mutations,deliveries)
+            for item in deliveries:
+                digest=item["receipt"]["sha256"]
+                audit._require(digest not in receipts,"duplicate native source delivery")
+                receipts.add(digest)
             heads.append({"study_sha256":row["id"],"roster_sha256":binding["payload"]["source_delivery_basis_sha256"],
-                          "first_delivery_count":len(items),
-                          "delivery_inventory_sha256":audit._hash("protected-native-source-delivery-index/1",
-                                                               sorted(i["digest"] for i in items))})
+                          "first_delivery_count":report["first_delivery_count"],
+                          "delivery_inventory_sha256":report["delivery_inventory_sha256"]})
         audit._require(roster_ids=={r[0] for r in logs} and len(roster_ids)==len(logs)
                        and receipts==set(delivery_sequences) and len(receipts)==len(delivery_logs),
                        "native source roster or receipt inventory differs from audit")

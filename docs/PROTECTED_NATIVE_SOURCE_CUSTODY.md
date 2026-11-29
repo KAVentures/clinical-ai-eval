@@ -242,17 +242,77 @@ historical native actors. The native source inventory supplements
 that original dossier; it is not itself an external signature,
 timestamp or clinical certification.
 
-## 7. Software acceptance and remaining gates
+## 7. Portable independently replayable source-delivery evidence
+
+The final original protected ledger dossier is still the canonical
+scientific research artifact. Export it at the exact final ledger head
+and retain its digest independently:
+
+    python -m caeval.oversight_native_audit_cli --workspace WORKSPACE --user CUSTODIAN dossier --study STUDY --head FINAL_HEAD --output PRIVATE/original-ledger.json
+
+The native source evidence supplement now provides a restricted
+portable envelope that contains the unchanged original canonical
+dossier, exact native source-study binding, complete source roster,
+ordered native mutation audit index and ordered first-release
+receipt index. It does not contain raw reviewer-facing source
+text, private native record/patient/lineage identifiers or HMAC keys.
+
+Obtain the native binding digest from the original native study
+creation or manager status, and use the separately retained roster,
+original ledger-dossier and final head pins. Export only through
+the authenticated owner/administrator boundary:
+
+    python -m caeval.oversight_native_audit_cli --workspace WORKSPACE --user CUSTODIAN source-dossier --study STUDY --head FINAL_HEAD --binding-sha256 BINDING --roster-sha256 ROSTER --ledger-dossier-sha256 ORIGINAL_DOSSIER --output PRIVATE/source-dossier.json
+
+The exporter verifies the native source inventory and canonical
+ledger history in one native transaction and reconstructs the
+original dossier. It refuses an unfinalized study, externally
+governed (non-source-bound) study, different binding, changed
+roster, stale final head or changed original dossier digest.
+A nonowner operator or reviewer cannot export the package.
+
+The offline custodian can independently replay the portable package
+without a live institution database or native session. Keep all
+pins separately from the package, including the final portable
+source evidence digest:
+
+    python -m caeval.oversight_native_source_dossier_cli --package PRIVATE/source-dossier.json --package-sha256 SOURCE_DOSSIER --study STUDY --binding-sha256 BINDING --roster-sha256 ROSTER --ledger-dossier-sha256 ORIGINAL_DOSSIER --head FINAL_HEAD --output PRIVATE/source-verification.json
+
+The verifier recomputes the original canonical scientific dossier
+and uses the SAME source timeline checker as native retention and
+backup. It checks every canonical mutation's actor, kind, event
+digest and strictly increasing native audit sequence; every
+first-release receipt's exact study, reviewer, source, projection
+and own packet commitments; absence of duplicate release or sequence
+collisions; and the historical assignment state immediately before
+every release. Every submitted reference must have a matching
+previous release. It separately counts first releases, submitted
+references, and released-but-unsubmitted items, preserving missing
+references and the original statistical analysis. It refuses later
+receipts retroactively placed after a review.
+
+The evidence is restricted, not publication-safe. The original
+dossier still contains sensitive research labels and opaque
+commitments. Neither the portable package nor its digest
+authenticates historical actors, native database administrators,
+source origin, external clocks or signatures. A separately
+retained package pin is necessary to distinguish a changed package
+from the original export. Offline replay does not read or
+authenticate the external source bytes. Independently replay the
+private native holdout and run the approved source-custody check
+when external source availability and origin are relevant.
+
+## 8. Software acceptance and remaining gates
 
 The committed synthetic suite exercises native holdout binding,
 permission/link/byte tamper rejection, complete frame verification,
 native account assignment, exact browser host/origin/CSRF, escaped
 source rendering, stale packets, separate reviewer releases,
 release-before-verdict, third adjudication, fixed-end dossier,
-source metadata chronology, backup/restore and deployment
-configuration.
+source metadata chronology, backup/restore, deployment
+configuration and independent portable source evidence replay.
 
-    python -m pytest -q tests_unit/test_oversight_native_source.py tests_unit/test_oversight_native_audit.py tests_unit/test_oversight_holdout_evaluator.py tests_unit/test_oversight_study_ledger.py tests_unit/test_institution_access.py tests_unit/test_institution_backup.py tests_unit/test_institution_retention.py
+    python -m pytest -q tests_unit/test_oversight_native_source.py tests_unit/test_oversight_native_source_dossier.py tests_unit/test_oversight_native_audit.py tests_unit/test_oversight_holdout_evaluator.py tests_unit/test_oversight_study_ledger.py tests_unit/test_institution_access.py tests_unit/test_institution_backup.py tests_unit/test_institution_retention.py
 
 This is a required acceptance command, not a claim that the full
 native suite passed. The source schema and exact file checks do

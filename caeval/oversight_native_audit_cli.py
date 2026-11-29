@@ -26,12 +26,12 @@ def parser():
     p.add_argument("--workspace",type=Path,required=True)
     p.add_argument("--user",required=True)
     sub=p.add_subparsers(dest="command",required=True)
-    for name in ("create","screening","draw","finalize","status","index","dossier","inventory","check-checkpoint","source-inventory","check-source-checkpoint"):
+    for name in ("create","screening","draw","finalize","status","index","dossier","source-dossier","inventory","check-checkpoint","source-inventory","check-source-checkpoint"):
         cmd=sub.add_parser(name)
         cmd.add_argument("--output",type=Path,required=True)
         if name not in ("create","index","inventory","check-checkpoint","source-inventory","check-source-checkpoint"):
             cmd.add_argument("--study",type=local._digest_arg,required=True)
-        if name in ("screening","draw","finalize","dossier"):
+        if name in ("screening","draw","finalize","dossier","source-dossier"):
             cmd.add_argument("--head",type=local._digest_arg,required=True)
         if name in MUTATIONS:
             cmd.add_argument("--confirm",action="store_true",required=True)
@@ -49,6 +49,9 @@ def parser():
                              help="Private JSON object containing seed_hex; never place unrevealed seed on argv")
         if name=="finalize":
             cmd.add_argument("--review-records-sha256",type=local._digest_arg,required=True)
+        if name=="source-dossier":
+            for field in ("binding-sha256","roster-sha256","ledger-dossier-sha256"):
+                cmd.add_argument("--"+field,type=local._digest_arg,required=True)
         if name in ("check-checkpoint","check-source-checkpoint"):
             cmd.add_argument("--checkpoint",type=Path,required=True)
             cmd.add_argument("--checkpoint-sha256",type=local._digest_arg,required=True)
@@ -78,6 +81,10 @@ def execute(args,actor):
         return native.manager_index(directory,actor)
     if args.command=="dossier":
         return native.dossier(directory,actor,args.study,args.head)
+    if args.command=="source-dossier":
+        from . import oversight_native_source_dossier
+        return oversight_native_source_dossier.export(directory,actor,args.study,args.binding_sha256,
+                         args.roster_sha256,args.ledger_dossier_sha256,args.head)
     if args.command in ("inventory","check-checkpoint","source-inventory","check-source-checkpoint"):
         previous=(local._read(directory,args.checkpoint,local.MAX_MAPPING_BYTES)
                   if args.command in ("check-checkpoint","check-source-checkpoint") else None)
