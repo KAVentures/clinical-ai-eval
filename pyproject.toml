@@ -21,7 +21,9 @@ dependencies = [
 # Test deps are NOT runtime deps, but CI must install them or the suite that
 # enforces every claim in this repo cannot run. A red branch on an evidence-
 # integrity project is a release blocker.
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "cryptography>=41"]
+# Optional offline Ed25519 federation evidence; the core does not import it.
+federation-signing = ["cryptography>=41"]
 # Real judges/subjects call HTTP APIs via stdlib urllib; no SDK is required.
 # Install these only if you prefer the vendor SDKs elsewhere in your workflow.
 llm = ["openai", "anthropic", "google-genai"]

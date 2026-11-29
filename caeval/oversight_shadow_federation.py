@@ -342,7 +342,8 @@ def aggregate(plan,expected_plan,receipts,independent_pins,keys):
     return _project_verified(p,expected_plan,verified,independent_pins)
 
 
-def _project_verified(p,expected_plan,verified,independent_pins):
+def _project_verified(p,expected_plan,verified,independent_pins,*,authentication="shared_key"):
+    audit._require(authentication in ("shared_key","signature"),"unknown federation authentication mode")
     """Internal deterministic projection; caller must authenticate receipts separately."""
     sites=_sites(p)
     results=[]
@@ -367,8 +368,8 @@ def _project_verified(p,expected_plan,verified,independent_pins):
         "site_state_counts":{k:counts[k] for k in ("not_received",*RELEASE_STATES)},
         "site_results":results,"all_sites_received":len(verified)==len(sites),
         "all_sites_released_counts":counts[RELEASE_STATES[0]]==len(sites),
-        "received_receipt_macs_verified":True,
-        "asymmetric_site_signatures_verified":False,
+        "received_receipt_macs_verified":authentication=="shared_key",
+        "asymmetric_site_signatures_verified":authentication=="signature",
         "local_replays_independently_verified_by_coordinator":False,
         "actual_clinical_comparability_verified":False,
         "cross_site_patient_independence_verified":False,
