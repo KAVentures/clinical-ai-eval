@@ -223,7 +223,8 @@ def capture_identity(repository, environ, event):
     _same(base.get("ref"), "main", "PR must target main")
     _same(event.get("number"), identity["pr_number"], "PR event number differs")
     tree, parents = _git_headers(repository, identity["checkout_sha"])
-    _same(parents, [identity["base_sha"], identity["head_sha"]], "PR merge parents differ")
+    _same(parents[0], identity["base_sha"], "PR merge base parent differs from event base; refresh the PR against main")
+    _same(parents[1], identity["head_sha"], "PR merge head parent differs from event head")
     identity["checkout_tree_sha"] = tree
     return _identity_fields(identity)
 
@@ -485,6 +486,24 @@ def main(argv=None):
         gate.write_json(args.output, result)
         print(result["sha256"])
         return 0 if result["payload"]["required_success_evidence_observed"] else 3
+    except gate.GateError as exc:
+        # Only fixed validation diagnostics, never the event or receipt contents.
+        if args.action == "capture":
+            known = (
+                "PR merge base parent differs from event base; refresh the PR against main",
+                "PR merge head parent differs from event head",
+                "PR wheel runner required", "runner identifiers missing",
+                "runner repository ID differs", "runner repository name differs",
+                "PR base repository differs", "PR must target main", "PR event number differs",
+                "runner checkout differs from GITHUB_SHA", "two-parent PR merge commit required",
+                "pinned Git object unavailable", "installed acceptance source differs from checkout",
+                "unexpected retained receipt directory member", "exact retained receipt directory roster required",
+                "original native stage receipt digest differs", "new output file required",
+            )
+            reason = str(exc) if str(exc) in known else "validation rejected input"
+            print("CI evidence capture failed: " + reason, file=sys.stderr)
+        print("CI evidence unavailable or inconsistent; no release conclusion.", file=sys.stderr)
+        return 2
     except (OSError, ValueError, RuntimeError, TypeError, KeyError, subprocess.SubprocessError):
         print("CI evidence unavailable or inconsistent; no release conclusion.", file=sys.stderr)
         return 2
