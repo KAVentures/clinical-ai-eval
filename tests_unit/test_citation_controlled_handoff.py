@@ -191,3 +191,44 @@ def test_full_handoff_cli_roundtrip(study, tmp_path, capsys):
     captured = capsys.readouterr()
     assert "Fictional" not in captured.out+captured.err
     assert str(tmp_path) not in captured.out+captured.err
+
+
+def test_partial_batch_inventory_blocks_complete_handoff(study):
+    from tests_unit.test_citation_controlled_screening import make_batch_attempts
+    args=list(fixture(study))
+    package,_,bd,bp,_,_,inventory,ip,evidence=args[:9]
+    screen_proof=args[-1]
+    sd=screen_proof["design"]
+    native=package["plan"]
+    screen_args=(native,native["plan_hash"],bd,bp,sd,sd["sha256"],
+                 package["responses"],args[11]["payload"]["native_tracepack_hash"],inventory,ip)
+    qid=screen_proof["attempt_sets"][0]["query_id"]
+    screen_proof["attempt_sets"][0]["evaluators"][0]=make_batch_attempts(screen_args,qid,omit=(0,))
+    receipt=screening.report(*screen_args,evidence,screen_proof["attempt_sets"])
+    screen_proof.update(receipt=receipt,receipt_sha256=receipt["sha256"])
+    p=run(args)
+    assert p["required_components_not_fully_replayed"]==["screening_attempts"]
+    assert p["components"]["screening_attempts"]["completed_response_evaluator_inventories_missing"]==1
+    assert p["components"]["screening_attempts"]["missing_attempt_task_count"]==1
+    assert not p["required_artifact_rosters_complete_for_completed_responses"]
+
+
+def test_complete_batch_inventory_can_satisfy_handoff_roster(study):
+    from tests_unit.test_citation_controlled_screening import make_batch_attempts
+    args=list(fixture(study))
+    package,_,bd,bp,_,_,inventory,ip,evidence=args[:9]
+    screen_proof=args[-1]
+    sd=screen_proof["design"]
+    native=package["plan"]
+    screen_args=(native,native["plan_hash"],bd,bp,sd,sd["sha256"],
+                 package["responses"],args[11]["payload"]["native_tracepack_hash"],inventory,ip)
+    for row in screen_proof["attempt_sets"]:
+        row["evaluators"]=[make_batch_attempts(screen_args,row["query_id"],ident)
+                           for ident in ("one","two")]
+    receipt=screening.report(*screen_args,evidence,screen_proof["attempt_sets"])
+    screen_proof.update(receipt=receipt,receipt_sha256=receipt["sha256"])
+    p=run(args)
+    assert p["required_artifact_rosters_complete_for_completed_responses"]
+    assert p["components"]["screening_attempts"]["retained_invalid_task_count"]==0
+    assert not p["clinical_validation"]
+    assert not p["deployment_authorized"]
