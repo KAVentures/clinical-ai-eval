@@ -9,6 +9,7 @@ from . import citation_applicability as qual
 from . import citation_applicability_cli as io
 from . import citation_evaluator_cohort_retained as retained
 from . import citation_protected_retained_cohort as protected
+from . import citation_retained_group_routing as grouped
 
 
 def _required(parser, names):
@@ -20,7 +21,8 @@ def parser():
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest="action", required=True)
     for prefix in ("", "protected-"):
-        for action in ("freeze", "child-design", "lock", "verify-lock", "report", "verify"):
+        for action in ("freeze", "child-design", "lock", "verify-lock", "report", "verify",
+                       "group-report", "group-verify"):
             cmd = sub.add_parser(prefix+action)
             _required(cmd, ("cohort-design", "cohort-pin", "evaluator-design", "evaluator-pin", "out"))
             if prefix:
@@ -35,14 +37,16 @@ def parser():
                 _required(cmd, ("unit", "arm", "plan"))
                 continue
             _required(cmd, ("plans", "attempt-sets"))
-            if action in ("verify-lock", "report", "verify"):
+            if action in ("verify-lock", "report", "verify", "group-report", "group-verify"):
                 _required(cmd, ("lock-receipt", "lock-pin"))
-            if action in ("report", "verify"):
+            if action in ("report", "verify", "group-report", "group-verify"):
                 _required(cmd, ("evidence",))
                 if prefix:
                     _required(cmd, ("access", "attestations", "as-of",
                                     "separation-receipt", "separation-pin"))
-            if action == "verify":
+            if action in ("group-report", "group-verify"):
+                _required(cmd, ("base-report", "base-report-pin"))
+            if action in ("verify", "group-verify"):
                 _required(cmd, ("receipt", "receipt-pin"))
     for action in ("compare-locks", "verify-change"):
         cmd = sub.add_parser(action)
@@ -91,6 +95,12 @@ def _execute(a):
     if scoped:
         args = (*args, io.read(a.access), io.read(a.attestations), a.as_of,
                 io.read(a.separation_receipt), a.separation_pin)
+    if action in ("group-report", "group-verify"):
+        args = (*args, io.read(a.base_report), a.base_report_pin)
+        if action == "group-report":
+            return (grouped.protected_report if scoped else grouped.report)(*args)
+        return (grouped.verify_protected if scoped else grouped.verify)(
+            *args, io.read(a.receipt), a.receipt_pin)
     if action == "report":
         return module.report(*args)
     if action == "verify":
