@@ -128,7 +128,9 @@ def _screening(spec, common, evidence, proof, reference_pin):
     qual.require(p["supplemental_reference_report_sha256"] == reference_pin,
                  "screening reference differs from verified supplemental reference")
     inventory = p["overall"]["retained_attempt_inventory_by_evaluator"]
-    missing_inventories = sum(row["completed_responses_without_attempt_inventory"] for row in inventory)
+    missing_inventories = sum(row["completed_responses_without_attempt_inventory"] +
+                              row.get("completed_responses_with_incomplete_batched_inventory", 0)
+                              for row in inventory)
     missing_tasks = sum(row["tasks_without_attempt_inventory"] for row in inventory)
     parse = Counter()
     for row in inventory:
