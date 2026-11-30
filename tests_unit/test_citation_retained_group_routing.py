@@ -206,3 +206,67 @@ def test_protected_group_report_preserves_original_partition_audit(collision):
     assert not q["qualification_and_external_pooled"]
     assert not q["clinical_validation"]
     assert not q["deployment_authorized"]
+
+
+def test_distinct_arm_unknown_labels_do_not_cancel_as_shared_labels():
+    first,second=grouped._group(),grouped._group()
+    for g in (first,second):
+        g.update(planned_cells=1,known_cells=1)
+        g["single"]["source","policy","adverse_no_review"]=grouped._advance(
+            grouped.INITIAL,"unknown","no_review","no_review","adverse_no_review")
+    mask=grouped._matched_arm_mask(first,second,"source","policy","adverse_no_review",False)
+    assert set(grouped._states(mask))=={0,1,2,3}
+    assert grouped._contrast_bounds(mask)==(-1,1)
+
+
+def test_matched_arm_keeps_missing_group_and_distinct_arm_references():
+    q=run(setup_report(references=False))
+    result=q["matched_target_arm_diagnostics"]
+    assert len(result)==1
+    pair=result[0]
+    assert (pair["first_arm"],pair["second_arm"])==("a","b")
+    assert pair["planned_matched_group_count"]==2
+    assert not pair["causal_comparison_established"]
+    row=next(x for x in pair["domains"]["source"] if x["policy_id"]=="all")
+    endpoint=event(row,"nonadverse_review")
+    assert endpoint["matched_groups_with_complete_both_arm_task_rosters"]==1
+    assert endpoint["matched_groups_with_no_known_task_roster_in_either_arm"]==0
+    assert endpoint["known_task_roster_second_minus_first"]["lower_count"]==-2
+    assert endpoint["known_task_roster_second_minus_first"]["upper_count"]==1
+    assert endpoint["all_planned_group_second_minus_first_outer_range"]["upper_count"]==2
+    assert not endpoint["shared_reference_labels_assumed_across_arms"]
+
+
+def test_matched_arm_rosters_must_be_exact():
+    a,b=grouped._group(),grouped._group()
+    a["planned_cells"]=1
+    with pytest.raises(ValueError,match="group rosters differ"):
+        grouped._matched_arm_event({"g":a},{"other":b},"source","all","adverse_defer")
+    with pytest.raises(ValueError,match="response rosters differ"):
+        grouped._matched_arm_event({"g":a},{"g":b},"source","all","adverse_defer")
+
+
+def test_protected_group_cli_roundtrip(tmp_path):
+    from caeval import citation_evaluator_cohort_retained_cli as cli
+    from tests_unit.test_citation_retained_cohort_cli import PrivateFiles
+    fs=PrivateFiles(tmp_path)
+    common,plans,attempts,evidence,audit=protected_setup()
+    cd,cp,inv,ip,split,sp,ed,ep,pd,pp,rd,rp,design,dp=common
+    access,attestations,as_of,separation,sep_pin=audit
+    locked=protected.lock(*common,plans,attempts)
+    original=protected.report(*common,plans,attempts,locked,locked["sha256"],evidence,*audit)
+    args=[*fs.pin("cohort-design",cd,"cohort-pin"),*fs.pin("inventory",inv),
+          *fs.pin("split",split),*fs.pin("evaluator-design",ed,"evaluator-pin"),
+          *fs.pin("policy-design",pd,"policy-pin"),*fs.pin("retained-design",rd,"retained-pin"),
+          *fs.pin("design",design),"--plans",fs.put("plans",plans),
+          "--attempt-sets",fs.put("attempts",attempts),
+          *fs.pin("lock-receipt",locked,"lock-pin"),"--evidence",fs.put("evidence",evidence),
+          "--access",fs.put("access",access),"--attestations",fs.put("attestations",attestations),
+          "--as-of",as_of,*fs.pin("separation-receipt",separation,"separation-pin"),
+          *fs.pin("base-report",original)]
+    path,result=fs.run("protected-group-report",args)
+    assert result==grouped.protected_report(*common,plans,attempts,locked,locked["sha256"],
+                                            evidence,*audit,original,original["sha256"])
+    _,verified=fs.run("protected-group-verify",[*args,"--receipt",path,"--receipt-pin",result["sha256"]])
+    assert verified==result
+    assert cli.main(["protected-group-report",*args,"--out",path])==2
