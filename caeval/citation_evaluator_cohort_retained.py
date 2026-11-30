@@ -31,6 +31,21 @@ REFERENCE_STATES = ("task_roster_unknown", "reference_not_supplied",
                     "reference_partial", "reference_full_roster")
 
 
+STAGE_LIMITATIONS = (
+    "The original cohort inventory fixes the planned response roster.",
+    "Only supplied response plans establish known screening task denominators.",
+    "Retain the stage digest independently before reference access; replay cannot prove chronology.",
+    "A missing inventory, missing batch or malformed attempt is not a clear prediction.",
+)
+
+REPORT_LIMITATIONS = (
+    "Reference-free lock and native response/reference cohort are independently replayed.",
+    "Known response plans without reference reports have unknown reference labels, not unknown task rosters.",
+    "Missing responses or missing plans have unknown task denominators.",
+    "Retained digest equality does not prove prospective registration or reviewer blinding.",
+    "Task-level counts are descriptive, not independent patients or clinical risk estimates.",
+)
+
 def freeze(cohort_design, cohort_pin, evaluator_design, evaluator_pin, spec):
     """Lock the original evaluator design, presentation and routing policy.
 
@@ -192,12 +207,7 @@ def _stage(cohort_design, cohort_pin, inventory, inventory_pin, evaluator_design
         "output_frozen_before_reference_access_verified": False,
         "actual_provider_execution_verified": False, "clinical_validation": False,
         "decision_grade": False, "deployment_authorized": False,
-        "limitations": [
-            "The original cohort inventory fixes the planned response roster.",
-            "Only supplied response plans establish known screening task denominators.",
-            "Retain the stage digest independently before reference access; replay cannot prove chronology.",
-            "A missing inventory, missing batch or malformed attempt is not a clear prediction.",
-        ],
+        "limitations": list(STAGE_LIMITATIONS),
     })
     return receipt, data, models, routing._spec(spec["policy_spec"], models), arms, units
 
@@ -352,13 +362,7 @@ def report(cohort_design, cohort_pin, inventory, inventory_pin, evaluator_design
         "policy_selected": False, "actual_review_effectiveness_measured": False,
         "population_inference": False, "clinical_validation": False,
         "decision_grade": False, "deployment_authorized": False,
-        "limitations": [
-            "Reference-free lock and native response/reference cohort are independently replayed.",
-            "Known response plans without reference reports have unknown reference labels, not unknown task rosters.",
-            "Missing responses or missing plans have unknown task denominators.",
-            "Retained digest equality does not prove prospective registration or reviewer blinding.",
-            "Task-level counts are descriptive, not independent patients or clinical risk estimates.",
-        ],
+        "limitations": list(REPORT_LIMITATIONS),
     })
 
 

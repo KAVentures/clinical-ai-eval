@@ -15,6 +15,7 @@ from . import citation_evaluator_comparison as ev
 from . import citation_screening_policy as routing
 from . import citation_retained_group_routing as native
 from . import citation_retained_detached_aggregates as aggregates
+from . import citation_retained_detached_group_capacity as group_capacity
 
 
 def _equal(left, right, message):
@@ -365,6 +366,7 @@ def _arm(view, base, cells):
                 qual.require(record["direction_is_not_policy_ranking"] is True, "detached routing claims policy ranking")
                 _paired(record, n, bounds[domain,a,event], bounds[domain,b,event], missing=missing)
     _arm_domain_union(view, n, missing)
+    group_capacity.check_arm(view, cells, tables)
     return groups, bounds, set(tables)
 
 

@@ -14,6 +14,8 @@ from . import citation_retained_study_bundle as bundle
 from . import citation_retained_detached_aggregates as aggregates
 from . import citation_retained_detached_supplements as supplements
 from . import citation_retained_detached_lock as lock_metadata
+from . import citation_retained_detached_reference_bounds as reference_bounds
+from . import citation_retained_detached_schema as schema
 
 INDEX = "citation-retained-study-detached-index/1"
 FILE_DIGEST = "citation-retained-study-detached-receipt/1"
@@ -81,7 +83,6 @@ def _project(manifest, prepared, attachment, result):
 
 
 def _index(manifest, prepared, attachment, result, files):
-    p = result["payload"]
     entries = []
     total = 0
     for role, value in sorted(files.items()):
@@ -89,6 +90,12 @@ def _index(manifest, prepared, attachment, result, files):
         total += row["canonical_bytes"]
         qual.require(total <= MAX_EXPORT_BYTES, "aggregate detached evidence budget exceeded")
         entries.append(row)
+    return _assemble_index(manifest, prepared, attachment, result, files, entries, total)
+
+
+def _assemble_index(manifest, prepared, attachment, result, files, entries, total):
+    """Canonical assembly from already verified native entry commitments."""
+    p = result["payload"]
     summary = files["handoff"]["payload"]
     missing = summary["missing_required_components"]
     qual.require(summary["all_required_components_replayed"] == p["all_required_components_replayed"],
@@ -337,6 +344,42 @@ MEMBER_ORDER = ("input_manifest", "pre_reference_lock", "handoff_design", "sourc
                 "reference_attachment", "original_report", "group_integrity", "group_routing", "handoff")
 
 
+def _supplement_links(scope, role, data, pins, lock, base=None):
+    """Check all disclosed supplement design and snapshot dependencies."""
+    _same_pin(data["cohort_design_sha256"], pins["cohort_design"], "detached component cohort pin differs")
+    _same_pin(data["cohort_inventory_sha256"], pins["inventory"], "detached component inventory pin differs")
+    _same_pin(data["pre_reference_artifact_lock_sha256"], lock["sha256"],
+              "detached component lock pin differs")
+    if scope == "matched":
+        _same_pin(data["retained_design_sha256"], pins["design"], "detached component retained design pin differs")
+    else:
+        _same_pin(data["split_design_sha256"], pins["split"], "detached component split design pin differs")
+        _same_pin(data["protected_retained_design_sha256"], pins["design"],
+                  "detached component protected design pin differs")
+        qual.require(qual.canonical(data["nonprotected_cells_excluded"]) ==
+                     qual.canonical(lock["payload"]["nonprotected_cells_excluded"]),
+                     "detached component excluded roster differs")
+    if role == "source_lineage":
+        qual.require(data["reference_labels_consumed"] is False, "detached lineage claims reference access")
+        if scope == "protected":
+            qual.require(qual.integer(data["protected_planned_response_count"], 0, bundle.retained.MAX_CELLS) ==
+                         lock["payload"]["protected_planned_cell_count"],
+                         "detached lineage protected response denominator differs")
+        return
+    qual.require(base is not None, "detached reference-dependent component lacks base report")
+    field = "retained_report_sha256" if scope == "matched" else "protected_report_sha256"
+    _same_pin(data[field], base["sha256"], "detached component base report pin differs")
+    if scope == "protected":
+        _same_pin(data["separation_report_sha256"], base["payload"]["separation_report_sha256"],
+                  "detached component separation report association differs")
+        for key in ("declared_split_metadata_checks_clear", "diagnostic_only_due_to_detected_or_unknown_split_metadata"):
+            qual.require(data[key] is base["payload"][key], "detached component separation diagnostic differs")
+    elif role == "group_routing":
+        expected = len({row["group_id"] for row in lock["payload"]["cells"]})
+        qual.require(qual.integer(data["declared_group_count"], 0, bundle.cohort.MAX_UNITS) == expected,
+                     "detached routing declared group denominator differs")
+
+
 def _member_associations(index, role, value, seen):
     """Check links whose complete dependencies have already been loaded.
 
@@ -347,6 +390,7 @@ def _member_associations(index, role, value, seen):
     header = index["payload"]
     scope = header["scope"]
     p = value["payload"]
+    schema.check(scope, role, value)
     if role == "input_manifest":
         _manifest_pins(value, scope)
         selected = set(p["spec"]["selected_components"])
@@ -393,15 +437,7 @@ def _member_associations(index, role, value, seen):
         _same_pin(prepared["sha256"], header["prepared_sha256"], "detached reconstructed prepared pin differs")
         return
     if role in SUPPLEMENT_ROLES:
-        _same_pin(p["cohort_design_sha256"], pins["cohort_design"], "detached component cohort pin differs")
-        _same_pin(p["cohort_inventory_sha256"], pins["inventory"], "detached component inventory pin differs")
-        _same_pin(p["pre_reference_artifact_lock_sha256"], seen["pre_reference_lock"]["sha256"],
-                  "detached component lock pin differs")
-        if role != "source_lineage":
-            field = "retained_report_sha256" if scope == "matched" else "protected_report_sha256"
-            _same_pin(p[field], seen["original_report"]["sha256"], "detached component base report pin differs")
-        else:
-            qual.require(p["reference_labels_consumed"] is False, "detached lineage claims reference access")
+        _supplement_links(scope, role, p, pins, seen["pre_reference_lock"], seen.get("original_report"))
         return
     qual.require(role == "handoff", "unknown detached member")
     qual.require(p["scope"] == scope, "detached handoff scope differs")
@@ -480,14 +516,8 @@ def _associations(index, files):
         if name in selected:
             qual.require(row["status"] == "replayed", "detached supplied component status differs")
             _same_pin(row["receipt_sha256"], files[name]["sha256"], "detached component pin differs")
-            data = files[name]["payload"]
-            _same_pin(data["cohort_design_sha256"], pins["cohort_design"], "detached component cohort pin differs")
-            _same_pin(data["cohort_inventory_sha256"], pins["inventory"], "detached component inventory pin differs")
-            _same_pin(data["pre_reference_artifact_lock_sha256"], files["pre_reference_lock"]["sha256"],
-                      "detached component lock pin differs")
-            if name != "source_lineage":
-                field = "retained_report_sha256" if scope == "matched" else "protected_report_sha256"
-                _same_pin(data[field], files["original_report"]["sha256"], "detached component base report pin differs")
+            _supplement_links(scope, name, files[name]["payload"], pins,
+                              files["pre_reference_lock"], files["original_report"])
         else:
             qual.require(row["status"] == "not_supplied" and row["receipt_sha256"] is None,
                          "detached omitted component status differs")
@@ -499,8 +529,11 @@ def _associations(index, files):
     _lock_report_denominators(scope, lock, base)
     lock_metadata.check_report(scope, lock, base)
     aggregates.check(scope, lock, base)
+    reference_bounds.check(scope, lock, base)
     supplements.check(scope, lock, base, files)
     _handoff_projection(files, scope)
+    for role, value in files.items():
+        schema.check(scope, role, value)
     return True
 
 
@@ -629,7 +662,11 @@ def inspect(index, index_pin, files):
                  summary["all_required_components_replayed"] == p["all_required_components_replayed"],
                  "detached handoff status differs")
     _associations(index, files)
-    _reconstruct_wrappers(index, files)
+    prepared, result = _reconstruct_wrappers(index, files)
+    rebuilt_index = _assemble_index(files["input_manifest"], prepared, files["reference_attachment"],
+                                    result, files, list(entries.values()), total)
+    qual.require(qual.canonical(rebuilt_index) == qual.canonical(index),
+                 "detached index does not match canonical native projection")
     return {
         "index_sha256": index_pin, "exact_detached_receipt_count": len(files),
         "native_cross_receipt_associations_checked": True,

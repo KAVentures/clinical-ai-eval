@@ -92,6 +92,13 @@ def _reference_counts(p, plan, status):
                      "unknown": coverage["indeterminate"] + coverage["unassessed"] + coverage["contested"]},
     }
     _equal(p["binary_reference_counts"], expected, "detached integrity binary reference margins differ")
+    # Each domain requires two distinct role reviewers before canonical
+    # agreement, including contested or indeterminate coverage, is possible.
+    # Deterministic citation defects remain separate from semantic labels.
+    coverage_reviewed = sum(coverage.values()) > coverage["unassessed"]
+    source_reviewed = sum(source.values()) > source["unresolved"]
+    qual.require(2*int(coverage_reviewed) + 2*int(source_reviewed) <= 4-missing,
+                 "detached reviewed label counts exceed supplied reviewer capacity")
 
 
 def _integrity_cell(row, original, lock):

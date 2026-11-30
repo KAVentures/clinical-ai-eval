@@ -20,6 +20,14 @@ STAGE = "citation-protected-pre-reference-artifact-lock/1"
 REPORT = "citation-protected-retained-evaluator-report/1"
 
 
+REPORT_LIMITATIONS = (
+    "The original declared separation audit is replayed; it does not prove actual independence.",
+    "Only protected response plans, evaluator attempts and reference evidence are consumed.",
+    "Qualification and external partitions remain separate, including unknown task rosters.",
+    "The artifact lock cannot prove prospective chronology or actual dispatch.",
+    "No policy or model is selected, clinically qualified or authorized.",
+)
+
 def freeze(cohort_design, cohort_pin, split, split_pin, evaluator_design, evaluator_pin,
            policy_design, policy_pin, retained_design, retained_pin):
     """Bind the existing split, policy and retained designs to one protocol."""
@@ -198,13 +206,7 @@ def report(cohort_design, cohort_pin, inventory, inventory_pin, split, split_pin
         "reviewer_blinding_verified": False, "policy_selected": False,
         "actual_review_effectiveness_measured": False, "population_inference": False,
         "clinical_validation": False, "decision_grade": False, "deployment_authorized": False,
-        "limitations": [
-            "The original declared separation audit is replayed; it does not prove actual independence.",
-            "Only protected response plans, evaluator attempts and reference evidence are consumed.",
-            "Qualification and external partitions remain separate, including unknown task rosters.",
-            "The artifact lock cannot prove prospective chronology or actual dispatch.",
-            "No policy or model is selected, clinically qualified or authorized.",
-        ],
+        "limitations": list(REPORT_LIMITATIONS),
     })
 
 

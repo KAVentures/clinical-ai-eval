@@ -627,3 +627,93 @@ Regression coverage includes real filesystem mutations, bad member
 commitments and rehashed associations, missing batch indexes, malformed
 native lock rosters and post-sync file substitution. Full integration
 CI remains necessary before release.
+
+
+## Detached reference capacity and native structural profiles
+
+The detached transport verifier now reconciles the known reference
+margins with the native child roster. A known task in a cell with no
+supplied physician reference must have an unknown reference label.
+The total of known adverse and nonadverse labels cannot exceed the
+number of tasks in cells with supplied reference reports. This rule
+does not impose a minimum number of known labels on reviewed cells:
+a complete review roster may still contain disagreement, insufficient
+information, or indeterminate labels.
+
+In matched studies the original lock also discloses each evaluator's
+decoded attempt count per cell. For each of the coverage and source
+domains, a cell with N tasks and D decoded attempts has an available
+prediction count between max(0, D minus the number of tasks in the
+other domain) and min(N, D). The two domain counts must sum to D.
+These intervals add across cells. An absent-reference cell may place
+decoded predictions only in the unknown-reference available margin;
+its unavailable tasks must fit the unknown-reference unavailable
+margin. The supplied-reference cells retain their own decoded-capacity
+constraints. The resulting two-domain interval system checks whether
+the disclosed count margins are jointly feasible.
+
+This calculation treats decoded abstentions as available outputs, and
+missing or malformed attempts as unavailable outputs. It does not
+reconstruct which tasks received flag, clear or abstain predictions.
+Protected locks omit the detailed per-cell evaluator attempt inventory.
+The protected verifier therefore checks the reference-label capacity
+only and never invents matched-study decoded-attempt metadata. Both
+qualification and external partitions, and each target arm within them,
+are checked separately.
+
+The group-integrity supplement additionally checks the canonical
+reviewer capacity. Two coverage-role reviewers are required for an
+assessed coverage status, including contested or indeterminate
+agreement; two source-role reviewers are required for a resolved
+current-source status. When both domains show such statuses, all four
+reviewers must be present. Deterministic citation defects remain
+visible even with no supplied reference and are not converted into
+semantic adverse-reference labels.
+
+The group-routing verifier now uses the known task capacities of each
+declared group. Sorted prefix sums give the minimum number of groups
+needed to contain a given count of tasks. The number of occupied groups
+cannot exceed either the task count or the number of nonempty groups.
+Every nonempty known group must contain at least one route category,
+and the sum of occupied route/group categories cannot exceed the
+number of available task/category slots. Established reference events
+must fit groups with supplied-reference tasks; possible events must
+fit all known tasks. Event groups cannot exceed the corresponding route
+group count, and route groups outside a possible-event set need enough
+opposite-label tasks to account for them.
+
+These are necessary occupancy checks on the disclosed margins. They
+are not a complete reconstruction of group assignments or a clinical
+outcome or population-risk estimator. The earlier logical range and
+paired-mask checks remain mandatory.
+
+The original native /1 receipt formats are unchanged. Detached
+inspection checks the fixed top-level field rosters, native partition
+views, child response fields and summary identities. Child report
+commitments must be unique across cells and roles. Native routing
+policy and event rows retain their fixed field rosters. Scope-specific
+research authority flags and fixed limitation metadata must match
+the original producer definitions. These structural checks do not
+authenticate user-provided identifiers or guarantee anonymization.
+
+The complete supplement design links are checked against the manifest
+and pre-reference lock, including the protected split and excluded-cell
+counts. Reference-dependent supplements must match the original
+protected separation report and its declared diagnostic status.
+Reference-free lineage does not require the later reference report.
+
+After the native prepared and result wrappers have been reconstructed,
+the inspector reconstructs the exact index using the already verified
+role-bound entry commitments. This prevents a different rehashed
+index limitation statement from being treated as an original native
+projection. The original exporter and detached verifier share one
+canonical index assembly function. This does not independently
+authenticate the retained index pin or establish original replay.
+
+The regression suite exercises small exhaustive allocation oracles,
+multi-cell capacity, reviewer subsets, malformed native fields,
+rehashed supplement links, and canonical index reconstruction.
+Isolated arithmetic enumeration is not full integration testing.
+Original approved data access, independent retained commitments,
+governance and completed repository CI remain necessary before
+promoting this work.
