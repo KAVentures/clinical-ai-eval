@@ -230,8 +230,14 @@ def test_batched_custody_issue_register_finalize_and_replay(tmp_path,monkeypatch
         issued=custody.issue_batches(db,p,pin,current,"owner",reviewer,AT,4,28000)
         current=head(issued)
         m=issued["manifest"]
-        review=assembly(p,m,issue_all(p,m))["submission"]
-        current=head(custody.register(db,p,pin,current,reviewer,AT,review))
+        items=issue_all(p,m)
+        registered=custody.register_batches(db,p,pin,current,reviewer,AT,m,m["sha256"],items)
+        review=registered["submission"]
+        current=head(registered)
+        events=custody.export(db,p,pin,current)["events"]
+        verified=custody.verify_batch_registration(p,pin,events,current,m,m["sha256"],items)
+        assert verified["payload"]["historical_registration_replayed"]
+        assert verified["payload"]["submission_sha256"]==review["sha256"]
         reviews.append(review)
     final=custody.finalize(db,p,pin,current,"owner",AT,reviews)
     current=head(final)
@@ -254,3 +260,83 @@ def test_resealed_assembly_cannot_add_clinical_authority():
     with pytest.raises(ValueError,match="receipt does not replay"):
         batch.verify(p,p["sha256"],m,m["sha256"],items,receipt,receipt["sha256"],
                      submission,submission["sha256"])
+
+
+def test_custody_pins_exact_manifest_not_merely_canonical_packet(tmp_path):
+    tmp_path.chmod(0o700)
+    p=plan()
+    pin=p["sha256"]
+    db=tmp_path/"custody.sqlite3"
+    custody.create(db,p,pin)
+    issued=custody.issue_batches(db,p,pin,custody.ZERO,"owner","s-one",AT,1,4096)
+    current=head(issued)
+    m=issued["manifest"]
+    alternative=batch.freeze(p,pin,"s-one",2,4096)
+    assert alternative["payload"]["canonical_packet_sha256"]==m["payload"]["canonical_packet_sha256"]
+    assert alternative["sha256"]!=m["sha256"]
+    with pytest.raises(ValueError,match="differs from issued manifest"):
+        custody.register_batches(db,p,pin,current,"s-one",AT,alternative,
+                                 alternative["sha256"],issue_all(p,alternative))
+    with pytest.raises(ValueError,match="batched registration"):
+        custody.register(db,p,pin,current,"s-one",AT,submit(p,"s-one"))
+    items=issue_all(p,m)
+    registered=custody.register_batches(db,p,pin,current,"s-one",AT,m,m["sha256"],items)
+    current=head(registered)
+    events=custody.export(db,p,pin,current)["events"]
+    assert events[0]["payload"]["kind"]=="issue_batch"
+    assert events[0]["payload"]["data"]["manifest_sha256"]==m["sha256"]
+    assert events[1]["payload"]["kind"]=="register_batch"
+    assert events[1]["payload"]["data"]["assembly_receipt_sha256"]==registered["assembly_receipt"]["sha256"]
+    with pytest.raises(ValueError,match="differs from historical"):
+        custody.verify_batch_registration(p,pin,events,current,alternative,
+                                          alternative["sha256"],issue_all(p,alternative))
+
+
+def test_direct_issue_cannot_be_registered_as_batch(tmp_path):
+    tmp_path.chmod(0o700)
+    p=plan()
+    pin=p["sha256"]
+    db=tmp_path/"custody.sqlite3"
+    custody.create(db,p,pin)
+    issued=custody.issue(db,p,pin,custody.ZERO,"owner","s-one",AT)
+    current=head(issued)
+    m=batch.freeze(p,pin,"s-one",1,4096)
+    with pytest.raises(ValueError,match="differs from issued manifest"):
+        custody.register_batches(db,p,pin,current,"s-one",AT,m,m["sha256"],issue_all(p,m))
+    assert len(custody.export(db,p,pin,current)["events"])==1
+    assert head(custody.register(db,p,pin,current,"s-one",AT,submit(p,"s-one")))!=current
+
+
+def test_resealed_batch_issue_event_cannot_change_manifest(tmp_path):
+    tmp_path.chmod(0o700)
+    p=plan()
+    pin=p["sha256"]
+    db=tmp_path/"custody.sqlite3"
+    custody.create(db,p,pin)
+    issued=custody.issue_batches(db,p,pin,custody.ZERO,"owner","s-one",AT,1,4096)
+    events=custody.export(db,p,pin,head(issued))["events"]
+    payload=copy.deepcopy(events[0]["payload"])
+    payload["data"]["manifest_sha256"]=d("other manifest")
+    forged=qual.seal(custody.EVENT,payload)
+    with pytest.raises(ValueError,match="manifest does not replay"):
+        custody.replay(p,pin,[forged],forged["sha256"])
+
+
+def test_historical_batch_registration_survives_withdrawal(tmp_path):
+    tmp_path.chmod(0o700)
+    p=plan()
+    pin=p["sha256"]
+    db=tmp_path/"custody.sqlite3"
+    custody.create(db,p,pin)
+    issued=custody.issue_batches(db,p,pin,custody.ZERO,"owner","s-one",AT,1,4096)
+    m=issued["manifest"]
+    items=issue_all(p,m)
+    registered=custody.register_batches(db,p,pin,head(issued),"s-one",AT,m,m["sha256"],items)
+    withdrawn=custody.withdraw(db,p,pin,head(registered),"s-one","s-one",AT,
+                               "reviewer_withdrawal",d("withdraw"))
+    current=head(withdrawn)
+    events=custody.export(db,p,pin,current)["events"]
+    verification=custody.verify_batch_registration(p,pin,events,current,m,m["sha256"],items)
+    assert verification["payload"]["historical_registration_replayed"]
+    assert verification["payload"]["registration_withdrawn"]
+    assert not verification["payload"]["deployment_authorized"]
