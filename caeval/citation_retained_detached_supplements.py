@@ -16,6 +16,7 @@ from . import citation_retained_group_integrity as integrity
 from . import citation_retained_source_lineage as lineage
 from . import citation_retained_detached_aggregates as aggregates
 from . import citation_retained_detached_routing as routing
+from . import citation_retained_detached_lineage_diagnostics as lineage_diagnostics
 
 PLAN_FIELDS = ("mapped_claim_count", "uncited_mapped_claim_count", "segment_count",
                "citation_pair_count", "source_count", "citation_source_state_counts",
@@ -309,7 +310,7 @@ def check(scope, lock, base, files):
     from . import citation_retained_cohort_handoff as handoff
     original = {None: base} if scope == "matched" else handoff._partitions(base)
     supplied = {}
-    for role in ("group_integrity", "source_lineage"):
+    for role in ("group_integrity", "source_lineage", "group_routing"):
         if role in files:
             payload = files[role]["payload"]
             supplied[role] = {None: payload} if scope == "matched" else handoff._partitions(payload)
@@ -320,7 +321,11 @@ def check(scope, lock, base, files):
             check_integrity(supplied["group_integrity"][partition], view, rows)
         if "source_lineage" in supplied:
             check_lineage(supplied["source_lineage"][partition], view, rows, partition)
+            lineage_diagnostics.check_view(supplied["source_lineage"][partition], [row["arm_id"] for row in view["by_arm"]])
         if "group_routing" in supplied:
             routing.check(supplied["group_routing"][partition], view)
         if {"group_integrity", "source_lineage"} <= set(supplied):
             _cross_check(supplied["group_integrity"][partition], supplied["source_lineage"][partition])
+
+    if scope == "protected" and "source_lineage" in supplied:
+        lineage_diagnostics.check_protected(files["source_lineage"]["payload"], supplied["source_lineage"])
