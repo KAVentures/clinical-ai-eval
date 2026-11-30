@@ -305,11 +305,15 @@ def _enumerate(left, right, box, coordinates, budget):
     # Fix the last row/column whenever possible by using residual bounds.
     cells = tuple(CELLS)
 
-    def visit(i):
-        nonlocal nodes, feasible
+    def spend():
+        nonlocal nodes
         nodes += 1
         if nodes > budget:
             raise _EnumerationBudget()
+
+    def visit(i):
+        nonlocal feasible
+        spend()
         if i == len(cells):
             if any(rows.values()) or any(columns.values()):
                 return
@@ -331,6 +335,8 @@ def _enumerate(left, right, box, coordinates, budget):
         hi = min(upper, rows[a] - sum(box[c][0] for c in row_other),
                  columns[b] - sum(box[c][0] for c in col_other))
         for value in range(lo, hi + 1):
+            # Count rejected candidates as well as recursive visits.
+            spend()
             table[a, b] = value
             rows[a] -= value
             columns[b] -= value
