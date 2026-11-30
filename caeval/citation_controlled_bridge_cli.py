@@ -45,6 +45,7 @@ def parser():
         _args(cmd, ("native-plan", "native-pin", "design", "design-pin", "out"))
         if name == "screening-freeze":
             _args(cmd, ("evaluator-spec", "policy-spec"))
+            cmd.add_argument("--presentation")
             continue
         _args(cmd, ("screening-design", "screening-pin", "tracepack", "trace-pin",
                     "inventory", "inventory-pin"))
@@ -101,7 +102,10 @@ def _execute(a):
     if action.startswith("screening-"):
         common = (plan, pin, io.read(a.design), a.design_pin)
         if action == "screening-freeze":
-            return screening.freeze(*common, io.read(a.evaluator_spec), io.read(a.policy_spec))
+            presentation = None if a.presentation is None else io.read(a.presentation)
+            if a.presentation is not None:
+                qual.require(presentation is not None, "presentation file must contain locked roster")
+            return screening.freeze(*common, io.read(a.evaluator_spec), io.read(a.policy_spec), presentation)
         args = (*common, io.read(a.screening_design), a.screening_pin, io.read(a.tracepack),
                 a.trace_pin, io.read(a.inventory), a.inventory_pin)
         if action == "screening-child":
@@ -140,6 +144,8 @@ def main(argv=None):
         return 2
     if a.action == "screening-child":
         metadata = {name+"_sha256": result[name]["sha256"] for name in ("plan", "comparison", "policy")}
+        if "presentation" in result:
+            metadata["presentation_sha256"] = result["presentation"]["sha256"]
     else:
         metadata = {"schema": result["schema"], "sha256": result["sha256"]}
     print(json.dumps(dict(metadata, research_only=True), sort_keys=True))
