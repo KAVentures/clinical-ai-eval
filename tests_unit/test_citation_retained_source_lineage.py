@@ -341,16 +341,38 @@ def protected_two_partitions():
     cd,cp,inv,ip,ed,ep,rd,rp=common
     split_cohort,split_spec,access=split_fixture()
     assert split_cohort==cd
+    # Retain a genuinely distinct nonprotected group in the frozen roster.
+    # Both of its responses are unavailable: no development artifacts are read.
+    from caeval import citation_evaluator_cohort as evaluator_cohort
+    cohort_spec=copy.deepcopy(cd["payload"])
+    development=copy.deepcopy(cohort_spec["units"][0])
+    development.update(unit_id="four",group_id="development-group",input_sha256=d("input four"))
+    cohort_spec["units"].append(development)
+    cd=cohort.freeze_design(cohort_spec)
+    cp=cd["sha256"]
+    ed=evaluator_cohort.freeze(cd,cp,ed["payload"]["evaluator_spec"])
+    ep=ed["sha256"]
+    rd=retained.freeze(cd,cp,ed,ep,rd["payload"]["spec"])
+    rp=rd["sha256"]
     for row in split_spec["units"]:
         if row["unit_id"] in ("one","two"):
             row["partition"]="external"
-    # Remove the old development access entry rather than pretending
-    # that it was an authorized protected execution.
-    access=[r for r in access if r["purpose"]!="prompt_development"]
+    split_spec["units"].append({
+        "unit_id":"four","partition":"development","partition_basis_sha256":d("partition four"),
+        "lineage":{dimension:{"status":"declared_complete","commitments":[d(dimension+"four")],
+                              "basis_sha256":d("lineage "+dimension+"four")}
+                   for dimension in separation.LINEAGES},
+    })
+    for row in access:
+        if row["purpose"]=="prompt_development":
+            row["unit_id"]="four"
     split=separation.freeze(cd,cp,split_spec)
     attestations=attest(split_spec,access)
     audit=separation.report(cd,cp,split,split["sha256"],access,attestations,CUTOFF)
     cells=copy.deepcopy(inv["payload"]["cells"])
+    cells.extend({"unit_id":"four","arm_id":a["arm_id"],"status":"unavailable",
+                  "reason":"response_not_returned","basis_sha256":d("four "+a["arm_id"]),
+                  "plan_sha256":None} for a in cd["payload"]["arms"])
     for row in plans:
         if row["unit_id"] in ("one","two"):
             raw=copy.deepcopy(row["plan"]["payload"])
