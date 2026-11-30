@@ -36,6 +36,8 @@ MAX_SEGMENTS = 1000
 MAX_CLAIMS = 1000
 MAX_PAIRS = 3000
 MAX_JSON = 32 * 1024 * 1024
+# Logical reviewer packet hashing is streaming; physical JSON artifacts remain bounded.
+MAX_LOGICAL_PACKET_BYTES = 128 * 1024 * 1024
 
 
 class QualificationError(ValueError):
@@ -299,8 +301,8 @@ def _pairs(p):
             yield claim, sid, source, meta, _source_state(source, meta, as_of)
 
 
-def packet(plan, expected, reviewer):
-    """Prepare role-specific packets without any other reviewer answers."""
+def _packet_payload(plan, expected, reviewer):
+    """Build role-specific task references without materializing JSON bytes."""
     p = _plan(plan, expected)
     reviewer = token(reviewer)
     if reviewer in p["roles"]["coverage"]:
@@ -322,10 +324,38 @@ def packet(plan, expected, reviewer):
             for claim, sid, source, meta, state in _pairs(p)
             if state == "current_declared"
         ]
-    return seal(PACKET, {"plan_sha256": expected, "reviewer": reviewer, "role": role,
-                         "scope": p["scope"], "tasks": tasks,
-                         "response_context": p["response"] if role == "coverage" else None,
-                         "research_only": True})
+    return {"plan_sha256": expected, "reviewer": reviewer, "role": role,
+            "scope": p["scope"], "tasks": tasks,
+            "response_context": p["response"] if role == "coverage" else None,
+            "research_only": True}
+
+
+def _packet_pin(payload):
+    """Hash the unchanged canonical packet schema without an oversized buffer.
+
+    The logical packet has its own hard byte budget. It is not a publishable
+    artifact when it exceeds MAX_JSON; bounded batch packets can be issued
+    instead. Existing packet digests are byte-for-byte unchanged.
+    """
+    encoder = json.JSONEncoder(ensure_ascii=True, sort_keys=True,
+                               separators=(",", ":"), allow_nan=False)
+    hasher = hashlib.sha256(PACKET.encode("ascii") + b"\x00")
+    total = 0
+    try:
+        for chunk in encoder.iterencode(payload):
+            total += len(chunk)
+            require(total <= MAX_LOGICAL_PACKET_BYTES, "logical reviewer packet exceeds limit")
+            hasher.update(chunk.encode("ascii"))
+    except QualificationError:
+        raise
+    except (ValueError, TypeError, RecursionError, UnicodeError) as exc:
+        raise QualificationError("invalid logical reviewer packet") from exc
+    return hasher.hexdigest()
+
+
+def packet(plan, expected, reviewer):
+    """Prepare a bounded role-specific packet; use batches for large rosters."""
+    return seal(PACKET, _packet_payload(plan, expected, reviewer))
 
 
 def _coverage_row(row, task):
@@ -367,9 +397,8 @@ def submit(plan, expected, reviewer, packet_sha256, rows):
 
     The caller must enforce genuine independence and identity verification.
     """
-    issued = packet(plan, expected, reviewer)
-    require(hmac.compare_digest(issued["sha256"], digest(packet_sha256)), "stale reviewer packet")
-    p = issued["payload"]
+    p = _packet_payload(plan, expected, reviewer)
+    require(hmac.compare_digest(_packet_pin(p), digest(packet_sha256)), "stale reviewer packet")
     role = p["role"]
     if role == "coverage":
         key = lambda x: (x["segment_id"],)
