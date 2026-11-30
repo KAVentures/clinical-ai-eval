@@ -159,3 +159,37 @@ def test_resealed_handoff_report_cannot_add_authority(tmp_path):
     forged=qual.seal(handoff.REPORT,p)
     with pytest.raises(ValueError):
         handoff.verify(design,design["sha256"],pack,pack["sha256"],forged,forged["sha256"],**args)
+
+
+def test_offline_handoff_cli(tmp_path,capsys):
+    from caeval import citation_applicability_cli as io
+    from caeval import citation_research_handoff_cli as cli
+    design,pack,args=fixture(tmp_path)
+    def put(name,value):
+        path=tmp_path/name
+        io.write(path,value)
+        return str(path)
+    plan_path=put("plan.json",pack["payload"]["plan"])
+    spec=put("spec.json",design["payload"]["spec"])
+    design_path=str(tmp_path/"design.json")
+    assert cli.main(["freeze","--plan",plan_path,"--plan-pin",args["plan_pin"],
+                     "--spec",spec,"--out",design_path])==0
+    assert io.read(design_path)==design
+    package=put("dossier.json",pack)
+    supplemental=put("supplements.json",args["supplements"])
+    common=["--design",design_path,"--design-pin",design["sha256"],
+            "--dossier",package,"--dossier-pin",pack["sha256"],
+            "--plan-pin",args["plan_pin"],"--reference-pin",args["reference_pin"],
+            "--head",args["head"],"--supplements",supplemental]
+    dest=str(tmp_path/"report.json")
+    assert cli.main(["report",*common,"--out",dest])==0
+    receipt=io.read(dest)
+    verified=str(tmp_path/"verified.json")
+    assert cli.main(["verify",*common,"--receipt",dest,"--receipt-pin",receipt["sha256"],
+                     "--out",verified])==0
+    assert io.read(verified)==receipt
+    assert cli.main(["report",*common,"--out",dest])==2
+    assert io.read(dest)==receipt
+    captured=capsys.readouterr()
+    assert "Synthetic" not in captured.out+captured.err
+    assert str(tmp_path) not in captured.out+captured.err
