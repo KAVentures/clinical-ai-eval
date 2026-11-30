@@ -189,3 +189,94 @@ def test_resealed_report_cannot_authorize_policy():
     forged=qual.seal(routing.REPORT,payload)
     with pytest.raises(ValueError):
         routing.verify(*args,forged,forged["sha256"])
+
+
+def test_exhaustive_policy_routes_through_six_evaluators():
+    checked=0
+    for n in range(1,7):
+        rules=([("single_evaluator",None)] if n==1 else
+               [("any_flag",None),("disagreement",None),
+                *[("quorum_flag",i) for i in range(1,n+1)]])
+        for predictions in product(ev.PREDICTIONS,repeat=n):
+            for rule,q in rules:
+                for missing in ("review","defer"):
+                    policy={"rule":rule,"evaluators":list(range(n)),
+                            "flag_quorum":q,"missing_route":missing}
+                    actual=routing._route(policy,list(predictions))
+                    flags=sum(p=="flag" for p in predictions)
+                    missing_count=sum(p not in ("clear","flag") for p in predictions)
+                    if rule=="any_flag" and flags:
+                        expected="review"
+                    elif missing_count:
+                        expected=missing
+                    elif rule=="single_evaluator":
+                        expected="review" if flags==1 else "no_review"
+                    elif rule=="any_flag":
+                        expected="review" if flags else "no_review"
+                    elif rule=="disagreement":
+                        expected="review" if 0<flags<n else "no_review"
+                    else:
+                        expected="review" if flags>=q else "no_review"
+                    assert actual==expected
+                    checked+=1
+    assert checked==83720
+
+
+def _completion_truth(refs):
+    return product(*[(r,) if r!="unknown" else ("adverse","nonadverse") for r in refs])
+
+
+def _assert_fraction_range(receipt,values):
+    def f(v):
+        return None if v is None else Fraction(v["numerator"],v["denominator"])
+    defined=[v for v in values if v is not None]
+    assert f(receipt["lower"])==(min(defined) if defined else None)
+    assert f(receipt["upper"])==(max(defined) if defined else None)
+    assert receipt["undefined_completion_possible"]==(None in values)
+
+
+def test_exhaustive_route_metrics_through_four_tasks():
+    checked=0
+    states=list(product(ev.REFERENCES,routing.ROUTES))
+    for n in range(5):
+        for roster in product(states,repeat=n):
+            refs=[r for r,_ in roster]
+            routes=[p for _,p in roster]
+            view=routing._metric(range(n),dict(enumerate(refs)),dict(enumerate(routes)))
+            counts=[]
+            ratios=[]
+            bypass=[]
+            for truth in _completion_truth(refs):
+                a=sum(r=="adverse" for r in truth)
+                review=sum(r=="adverse" and p=="review" for r,p in zip(truth,routes))
+                unreviewed=sum(r=="adverse" and p=="no_review" for r,p in zip(truth,routes))
+                counts.append(unreviewed)
+                ratios.append(Fraction(review,a) if a else None)
+                d=routes.count("no_review")
+                bypass.append(Fraction(unreviewed,d) if d else None)
+            assert view["adverse_no_review_count_logical_range"]=={
+                "lower":min(counts),"upper":max(counts)}
+            _assert_fraction_range(view["adverse_routed_review_fraction_logical_range"],ratios)
+            _assert_fraction_range(view["adverse_fraction_among_no_review_logical_range"],bypass)
+            checked+=1
+    assert checked==7381
+
+
+def test_exhaustive_paired_routing_contrasts_through_three_tasks():
+    checked=0
+    states=list(product(ev.REFERENCES,routing.ROUTES,routing.ROUTES))
+    for n in range(4):
+        for roster in product(states,repeat=n):
+            refs=[r for r,_,_ in roster]
+            first=[p for _,p,_ in roster]
+            second=[p for _,_,p in roster]
+            view=routing._comparison(range(n),dict(enumerate(refs)),
+                                     dict(enumerate(first)),dict(enumerate(second)))
+            for ref,route in (("adverse","no_review"),("adverse","defer"),("nonadverse","review")):
+                values=[sum(int(b==route)-int(a==route)
+                            for r,a,b in zip(truth,first,second) if r==ref)
+                        for truth in _completion_truth(refs)]
+                result=view["second_minus_first_"+ref+"_"+route]
+                assert (result["lower_count"],result["upper_count"])==(min(values),max(values))
+            checked+=1
+    assert checked==20440
