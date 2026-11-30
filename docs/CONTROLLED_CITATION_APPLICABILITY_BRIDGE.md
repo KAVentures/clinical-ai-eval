@@ -143,3 +143,109 @@ suites. GitHub checkout was attempted and failed to resolve github.com.
 Full integration CI remains required. These are supplemental research
 artifacts, never canonical family maturity, procurement, safety or
 deployment authorization.
+
+
+## Controlled evaluator screening and policy study
+
+The same CLI exposes `screening-freeze`, `screening-child`,
+`screening-report` and `screening-verify`. These reuse the existing
+canonical evaluator comparison, retained evaluator artifact decoder,
+paired evaluator diagnostics and screening-policy metric definitions.
+
+Freeze takes the native plan and pin, supplemental bridge design and pin,
+plus `--evaluator-spec` and `--policy-spec`. These freeze the same
+declared evaluator roster, identities, policy/configuration commitments,
+and review-routing candidates for every native query. This is a declared
+design lock, not independently verified prospective registration.
+
+Child takes that common design and `--screening-design`, `--screening-pin`,
+native tracepack and pin, collection inventory and pin, and one `--query`.
+It regenerates the exact child plan, evaluator comparison design and policy
+design. The existing evaluator-packet and raw-artifact interfaces can be
+used with the returned child comparison. Authored probe expectations and
+physician reference labels are not injected into evaluator packets.
+
+Report takes the original native/design/trace/inventory inputs, the
+screening design and independent pin, original supplemental reference
+`--evidence` and `--attempt-sets`. Each attempt-set entry contains a
+native query_id and evaluators array. Each evaluator entry contains
+evaluator_id, packet_sha256 and the exact full retained attempt roster
+expected by citation_evaluator_artifacts. Available raw responses use
+the original strict decoder; timeout, malformed output, missing output
+and abstention remain explicit. No synthetic clear result is generated.
+
+The report distinguishes three denominator situations:
+
+| Native response/reference state | Task roster and reference |
+| --- | --- |
+| Candidate response unavailable | Unknown task denominator |
+| Completed response, reference report not supplied | Known task roster; unknown semantic/coverage reference labels |
+| Completed response, reference report replayed | Known task roster; canonical assessed or unknown labels |
+
+Missing evaluator inventories contribute unavailable predictions across
+the known roster. Supplied malformed or unavailable raw attempts are
+counted separately from missing inventories. Deterministic citation
+existence/currency defects remain separate from semantic evaluator tasks.
+
+Overall and per-probe evaluator metrics and fixed routing-policy metrics
+reuse the original count-based metric definitions and exact logical
+missing-reference ranges. Every candidate remains visible; no winner is
+selected. A review route is not clinical repair, a no-review route is
+not permission to act, and task counts do not measure physician minutes.
+The study caps pooled tasks at 4,000 per domain and retained raw text at
+24 MiB. The existing evaluator packet publication size limit still applies;
+this extension does not introduce evaluator-packet batching. Verify takes
+the same original inputs and an independently retained report and pin.
+
+## Native controlled research handoff
+
+The same CLI supports `handoff-freeze`, `handoff-report` and
+`handoff-verify`. Freeze binds the native plan and bridge design with
+a study-specific protocol, required component roster, and expected
+source-policy, catalog and screening-design commitments as applicable.
+
+Report takes the exact original native portable package, bridge design,
+handoff design and native collection inventory with independent pins;
+the original supplemental review evidence and bridge receipt; the original
+native comparison and pin; `--provenance-proof` and `--screening-proof`.
+A null proof is explicit missing evidence. The provenance proof contains
+policy, source_proof, execution_proofs, receipt and receipt_sha256; the
+screening proof contains design, attempt_sets, receipt and receipt_sha256.
+
+All supplied components independently replay against the same original
+native package. Required components are supplemental_reference,
+source_catalog, retained_execution and screening_attempts. Reference
+roster completeness requires all declared reviewers on each completed
+response, not merely a report envelope or favorable labels. An evaluator
+with a complete retained attempt inventory may return malformed or
+unavailable results; those artifacts can be fully replayed without being
+valid predictions. Completed-response artifact coverage and coverage of
+all originally planned responses are separate. Missing components and
+failed original responses are never removed from the planned denominator.
+
+The existing server-side institution adapter exposes handoff_study and
+verify_handoff_projection. The live path reuses the native administrator
+check, audited restricted export, native study association recheck and
+existing audit table. Successful replay is recorded as
+research-citation-applicability-handoff. The returned receipt contains
+fixed metadata and component gaps, not raw clinical material. Offline
+verification reproduces content but cannot authenticate the original
+audit event or current authorization. No additional HTTP route or
+independent account database is introduced.
+
+### Additional verification
+
+Synthetic integration tests cover the native screening and handoff CLI,
+missing and malformed attempt inventories, known versus unknown task
+denominators, adverse references, full and partial reviewer rosters,
+failed native queries, exact component pin substitution and the native
+institution's administrator/audit boundary.
+
+Executed local isolated checks copied the committed screening summary
+and handoff reference-count functions with minimal validation and
+unrelated aggregation shims. All 5,461 reference-roster cases, 4,913
+screening-denominator rosters and 9,826 deliberately inconsistent
+denominator cases passed (the last group was correctly rejected).
+These checks exercise count bookkeeping, not the native modules, metric
+engines or committed pytest suites. Full local checkout remains blocked
+by DNS resolution of github.com; integration CI is still required.
