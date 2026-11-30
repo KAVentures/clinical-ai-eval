@@ -10,6 +10,7 @@ from . import citation_applicability_cli as io
 from . import citation_controlled_bridge as bridge
 from . import citation_controlled_provenance as provenance
 from . import citation_controlled_screening as screening
+from . import citation_controlled_handoff as handoff
 
 
 def _args(p, names):
@@ -53,6 +54,16 @@ def parser():
             _args(cmd, ("evidence", "attempt-sets"))
         if name == "screening-verify":
             _args(cmd, ("receipt", "receipt-pin"))
+    cmd = subs.add_parser("handoff-freeze")
+    _args(cmd, ("native-plan", "native-pin", "design", "design-pin", "spec", "out"))
+    for name in ("handoff-report", "handoff-verify"):
+        cmd = subs.add_parser(name)
+        _args(cmd, ("native-package", "package-pin", "design", "design-pin",
+                    "handoff-design", "handoff-pin", "inventory", "inventory-pin", "evidence",
+                    "bridge-receipt", "bridge-receipt-pin", "native-comparison",
+                    "native-comparison-pin", "provenance-proof", "screening-proof", "out"))
+        if name == "handoff-verify":
+            _args(cmd, ("receipt", "receipt-pin"))
     for name in ("compare-native", "verify-native-comparison"):
         cmd = subs.add_parser(name)
         _args(cmd, ("native-package", "package-pin", "design", "design-pin",
@@ -65,6 +76,15 @@ def parser():
 
 def _execute(a):
     action = a.action
+    if action in ("handoff-report", "handoff-verify"):
+        args = (io.read(a.native_package), a.package_pin, io.read(a.design), a.design_pin,
+                io.read(a.handoff_design), a.handoff_pin, io.read(a.inventory), a.inventory_pin,
+                io.read(a.evidence), io.read(a.bridge_receipt), a.bridge_receipt_pin,
+                io.read(a.native_comparison), a.native_comparison_pin,
+                io.read(a.provenance_proof), io.read(a.screening_proof))
+        if action == "handoff-report":
+            return handoff.report(*args)
+        return handoff.verify(*args, io.read(a.receipt), a.receipt_pin)
     if action in ("compare-native", "verify-native-comparison"):
         args = (io.read(a.native_package), a.package_pin, io.read(a.design), a.design_pin,
                 io.read(a.inventory), a.inventory_pin, io.read(a.evidence),
@@ -76,6 +96,8 @@ def _execute(a):
     pin = a.native_pin
     if action == "freeze":
         return bridge.freeze(plan, pin, io.read(a.spec))
+    if action == "handoff-freeze":
+        return handoff.freeze(plan, pin, io.read(a.design), a.design_pin, io.read(a.spec))
     if action.startswith("screening-"):
         common = (plan, pin, io.read(a.design), a.design_pin)
         if action == "screening-freeze":
