@@ -19,6 +19,7 @@ from . import citation_applicability_cli as io
 from . import citation_retained_study_bundle as bundle
 from . import citation_retained_study_export as detached
 from . import citation_retained_detached_pair as detached_pair
+from . import citation_retained_reference_revision_preflight as revision_preflight
 from . import citation_private_directory as private_dir
 
 MAX_DIRECTORY_BYTES = bundle.MAX_INPUT_BYTES
@@ -446,6 +447,11 @@ def _change_header(a, scope, previous, current, prepared):
     qual.require(native["previous_reference_superseded"] is False and
                  native["current_reference_selected_as_truth"] is False,
                  "native revision claims reference replacement")
+    qual.fields(p, ("scope", "input_manifest_sha256", "prepared_sha256", "previous_result_sha256",
+                    "current_result_sha256", "revision_report", "previous_reference_superseded",
+                    "current_reference_selected_as_truth", "clinical_validation", "decision_grade",
+                    "deployment_authorized"))
+    revision_preflight.check(scope, previous, current, p["revision_report"])
     return value
 
 
@@ -521,6 +527,7 @@ def _execute(a):
         previous = _snapshot_header(a, "previous_", scope, prepared, manifest)
         current = _snapshot_header(a, "current_", scope, prepared, manifest)
         _comparison_header(scope, previous, current)
+        revision_preflight.check_pair(scope, manifest, prepared, previous, current)
         prior = None
         if action == "verify-change":
             prior = _change_header(a, scope, previous, current, prepared)

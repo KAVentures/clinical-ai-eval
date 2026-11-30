@@ -784,3 +784,45 @@ inspection packet mismatch, historical observation substitution and
 retroactive insertion, incorrect history anchors and refusal before
 original-input access. These tests are software checks, not clinical
 validation, and the original full integration gate remains required.
+
+
+## Historical reference revision preflight
+
+The historical comparison CLI now checks the same immutable native
+receipt and aggregate outcome invariants as the detached pair inspector,
+without creating a detached transport or claiming a new export replay.
+Both snapshots must retain the exact prepared study and source lineage;
+selected integrity and routing supplements must preserve their
+reference-independent count projections.
+
+When verifying an existing revision receipt, the preflight checks
+every disclosed response cell against the two pinned original reports.
+It parses each exact nine-cell reference transition matrix, recomputes
+the native transition summary, and checks reference-report presence,
+retained child commitments and disclosed reviewer submission counts.
+Missing response plans remain unknown task rosters. An absent reference
+cannot contribute determinate labels, and an unchanged reference report
+cannot contribute off-diagonal label transitions.
+
+The revision's arm-level evaluator-prediction and policy-route
+conditioned tables must each reproduce the disclosed cell transition
+margins. Both ends are reconciled to the original native metric tables
+using the existing revision implementation. Arm tables must add exactly
+to the overall view; native group event counts and conservative outer
+ranges are reconstructed from the disclosed cell tables. Protected
+qualification and external partitions remain separate, including empty
+views. Fixed policy and prediction margins do not identify individual
+assignments or prove that the declared revision actually occurred.
+
+Submission counts and whether an opaque submission roster changed can
+be checked only to the extent disclosed. When exact reference report
+commitments differ, equal submission counts do not prove equal
+submissions. No reference is selected as truth, no chronology is
+authenticated, and no deployment authority is established. Full
+original-input replay follows all successful preflight checks.
+
+Regression tests exercise every transition class, malformed count
+tables, conditioned outcome conservation, absent and withdrawn
+references, partial reviewer rosters, unchanged references, protected
+partitions and refusal before original input access. These tests are
+software verification, not physician validation.
