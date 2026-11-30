@@ -463,3 +463,56 @@ aggregate projections and native mask distributions. An isolated
 exhaustive check of the outer-closure allocation rule against explicit
 enumeration covered 1,893,251 cases with up to three groups; this is
 not a completed integration test of the branch.
+
+
+## Detached source-lineage and combined routing consistency
+
+Detached inspection now dispatches every supplied group-routing supplement
+to the existing arithmetic verifier. An omitted supplement remains omitted;
+it is not treated as an empty favorable diagnostic.
+
+Source-lineage diagnostics disclose version-level occurrence summaries,
+conflict rows and overlap cardinalities, not the original occurrence
+inventory. The verifier checks the exact declared issue taxonomy and
+reconciles version text, provenance, validity and currency conflict counts
+against the native version summaries. It checks declared identity-to-version
+membership and the consistency of disclosed multi-identity and multi-version
+text conflict groups. Distinct response or group counts are set-union
+counts, not additive occurrence counts.
+
+For each declared target-arm pair, the catalog and cited-catalog overlap
+rows must conserve their cardinalities, respect scope capacities and agree
+with the same scope's margins in other pair comparisons. The full catalog
+union is checked against necessary set-cardinality bounds; for two arms
+the union size is exact. A shared identity need not indicate a shared
+version, and a shared text digest need not establish either.
+
+Shared-version difference rows must bind a disclosed version, have the
+correct value-set relation, and retain consistent per-scope occurrence
+and citation counts across fields. Exact full conflict value sets, when
+disclosed, constrain the comparison. Omitted occurrence membership cannot
+be reconstructed from these checks.
+
+Protected reports keep qualification and external views separate.
+Their disclosed version and identity sets permit exact cross-partition
+catalog and cited-catalog overlap counts for those two key types.
+Disclosed per-version currency sets permit exact checking of the
+cross-partition currency-difference roster. Equal distinct-value
+cardinalities alone do not prove equal text, provenance or validity sets.
+
+Combined-domain routing uses the original native OR operation. Group
+route counts and event bounds must respect unions of coverage and source
+group subsets. All groups with missing response task rosters are included
+in both outer upper event sets. For paired-policy and matched-arm mask
+distributions, combined counts must respect the necessary mask capacity
+bounds and three compatible bipartite marginal allocations. Those
+pairwise flow tests do not solve the hidden three-way coupling and
+do not establish the actual group assignments.
+
+This work is transport consistency checking only. It does not establish
+retrieval provenance, contamination, causal attribution, physician
+reference correctness, actual provider execution, clinical qualification
+or deployment authorization. Full native replay from approved original
+inputs remains necessary for scientific verification. Synthetic native
+projections and isolated arithmetic oracles exercise the new checks;
+completed repository integration CI is required before promotion.

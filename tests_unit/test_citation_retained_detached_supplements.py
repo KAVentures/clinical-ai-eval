@@ -205,3 +205,51 @@ def test_omitted_supplements_do_not_create_empty_favorable_diagnostics(actual):
     supplement.check(scope,locked,original,{})
     supplement.check(scope,locked,original,{"group_integrity":files["group_integrity"]})
     supplement.check(scope,locked,original,{"source_lineage":files["source_lineage"]})
+
+
+def test_native_export_reaches_lineage_details_for_every_view(actual, monkeypatch):
+    scope, files, index = actual
+    visited = []
+    protected = []
+    original = supplement.lineage_details.check_view
+    cross = supplement.lineage_details.check_protected
+
+    def track(view, arms):
+        visited.append(view.get("partition"))
+        return original(view, arms)
+
+    def track_cross(payload):
+        protected.append(1)
+        return cross(payload)
+
+    monkeypatch.setattr(supplement.lineage_details, "check_view", track)
+    monkeypatch.setattr(supplement.lineage_details, "check_protected", track_cross)
+    result = export.inspect(index, index["sha256"], files)
+    assert result["detached_integrity_verified"]
+    if scope == "matched":
+        assert visited == [None]
+        assert not protected
+    else:
+        assert set(visited) == {row["partition"] for row in files["source_lineage"]["payload"]["by_partition"]}
+        assert protected == [1]
+
+
+def test_lineage_issue_count_drift_reaches_supplement_dispatch(actual):
+    scope, files, _ = actual
+    changed = copy.deepcopy(files["source_lineage"])
+    payload = changed["payload"]
+    view = payload if scope == "matched" else payload["by_partition"][0]
+    view["lineage_issues"][0]["affected_key_count"] += 1
+    with pytest.raises(ValueError, match="issue count differs"):
+        supplement.check(scope, files["pre_reference_lock"]["payload"],
+                         files["original_report"]["payload"], {"source_lineage": changed})
+
+
+def test_lineage_omission_never_triggers_detail_checks(actual, monkeypatch):
+    scope, files, _ = actual
+    monkeypatch.setattr(supplement.lineage_details, "check_view",
+                        lambda *a: pytest.fail("omitted lineage component inspected"))
+    monkeypatch.setattr(supplement.lineage_details, "check_protected",
+                        lambda *a: pytest.fail("omitted lineage component inspected"))
+    supplement.check(scope, files["pre_reference_lock"]["payload"],
+                     files["original_report"]["payload"], {"group_integrity": files["group_integrity"]})

@@ -147,6 +147,171 @@ def _paired(row, n, first, second, *, missing=None, cartesian=False):
         _outer_distribution(known, outer, missing)
 
 
+def _union_count(first, second, combined, n, shared_min=0):
+    """Necessary cardinality bounds for the union of two group subsets."""
+    qual.require(max(first, second) <= combined <= min(n, first+second-shared_min),
+                 "detached combined routing union denominator differs")
+
+
+def _supports(left, right, merged):
+    """Build allowed pairwise supports of the native OR convolution."""
+    supports = (set(), set(), set())
+    low, high = Counter(), Counter()
+    n = sum(left.values())
+    for a, x in left.items():
+        for b, y in right.items():
+            c = native._combine(a, b)
+            low[c] += max(0, x+y-n)
+            high[c] += min(x, y)
+            if merged[c] > 0:
+                supports[0].add((a,b))
+                supports[1].add((a,c))
+                supports[2].add((b,c))
+    return supports, low, high
+
+
+def _transport_possible(left, right, edges):
+    """Check integral bipartite marginal feasibility via augmenting paths.
+
+    At most fifteen masks per side are possible. Capacities count groups,
+    not individual records, so running time does not scale with the
+    number of underlying group occurrences. This is a necessary
+    pairwise projection test, not a three-way assignment solver.
+    """
+    from collections import deque
+
+    left = {key: value for key, value in left.items() if value > 0}
+    right = {key: value for key, value in right.items() if value > 0}
+    n = sum(left.values())
+    qual.require(n == sum(right.values()), "detached mask transport denominator differs")
+    if n == 0:
+        return True
+    source, sink = ("source", 0), ("sink", 0)
+    capacity = {}
+    neighbors = {}
+
+    def add(a, b, amount):
+        capacity[a,b] = amount
+        capacity[b,a] = 0
+        neighbors.setdefault(a, []).append(b)
+        neighbors.setdefault(b, []).append(a)
+
+    for a, value in sorted(left.items()):
+        add(source, ("left", a), value)
+    for a,b in sorted(edges):
+        if a in left and b in right:
+            add(("left",a), ("right",b), n)
+    for b,value in sorted(right.items()):
+        add(("right",b), sink, value)
+    total = 0
+    while total < n:
+        parent = {source: None}
+        queue = deque([source])
+        while queue and sink not in parent:
+            a = queue.popleft()
+            for b in neighbors.get(a, ()):
+                if b not in parent and capacity[a,b] > 0:
+                    parent[b] = a
+                    queue.append(b)
+        if sink not in parent:
+            return False
+        amount = n-total
+        b = sink
+        while b != source:
+            a = parent[b]
+            amount = min(amount, capacity[a,b])
+            b = a
+        b = sink
+        while b != source:
+            a = parent[b]
+            capacity[a,b] -= amount
+            capacity[b,a] += amount
+            b = a
+        total += amount
+    return True
+
+
+def _combine_distributions(left, right, combined):
+    """Check necessary constraints from separate domain mask histograms.
+
+    The native combined mask is the OR convolution of the two domains
+    for each group. Detached histograms hide the coupling. Bounds on
+    each combined mask and feasible pairwise projections must hold;
+    they do not prove a joint three-way allocation is attainable.
+    """
+    n = sum(left.values())
+    qual.require(n == sum(right.values()) == sum(combined.values()),
+                 "detached combined routing mask denominator differs")
+    supports, low, high = _supports(left, right, combined)
+    for mask in range(1, native.ALL_STATES+1):
+        qual.require(low[mask] <= combined[mask] <= high[mask],
+                     "detached combined routing mask count outside domain bounds")
+    for a,b,edges in ((left,right,supports[0]), (left,combined,supports[1]),
+                      (right,combined,supports[2])):
+        qual.require(_transport_possible(a,b,edges),
+                     "detached combined routing masks have incompatible pairwise margins")
+
+
+def _distribution_triplet(rows, n, *, cartesian=False):
+    for field in ("known_task_roster_state_distribution", "all_planned_group_outer_state_distribution"):
+        a,b,c = [_distribution(row[field], n, cartesian=cartesian) for row in rows]
+        _combine_distributions(a,b,c)
+
+
+def _domain_rows(view):
+    """Index the existing three domain tables for consistency checks."""
+    result = {}
+    for domain in native.DOMAINS:
+        value = view["domains"][domain]
+        policies = {(r["policy_id"],):r for r in value["policy_results"]}
+        pairs = {(r["first_policy"],r["second_policy"]):r for r in value["paired_policy_results"]}
+        result[domain] = policies,pairs
+    return result
+
+
+def _events(row):
+    return {entry["event"]:entry for entry in row["events"]}
+
+
+def _single_domain_union(first, second, combined, n, missing):
+    for route in routing.ROUTES:
+        values = [r["groups_with_at_least_one_known_task_routed"][route] for r in (first,second,combined)]
+        _union_count(*values, n)
+    event_maps = [_events(row) for row in (first,second,combined)]
+    for name in native.EVENTS:
+        rows = [events[name] for events in event_maps]
+        for field in ("known_task_roster_logical_range", "all_planned_group_conservative_outer_range"):
+            for endpoint in ("lower_count", "upper_count"):
+                values = [row[field][endpoint] for row in rows]
+                # All missing-roster groups belong to the outer upper
+                # event set in both domains, even with no known tasks.
+                shared = missing if field == "all_planned_group_conservative_outer_range" and endpoint == "upper_count" else 0
+                _union_count(*values, n, shared)
+
+
+def _arm_domain_union(view, n, missing):
+    data = _domain_rows(view)
+    domains = [data[domain] for domain in native.DOMAINS]
+    for key in domains[0][0]:
+        rows = [d[0][key] for d in domains]
+        _single_domain_union(*rows, n, missing)
+    for key in domains[0][1]:
+        event_maps = [_events(d[1][key]) for d in domains]
+        for name in native.EVENTS:
+            _distribution_triplet([events[name] for events in event_maps], n)
+
+
+def _matched_domain_union(view, n):
+    domains = [{r["policy_id"]:r for r in view["domains"][domain]} for domain in native.DOMAINS]
+    for ident in domains[0]:
+        event_maps = [_events(rows[ident]) for rows in domains]
+        for name in native.EVENTS:
+            # Cartesian arm-specific unknown-label completions remain
+            # independent across task domains. The same native OR
+            # convolution therefore applies to the matched arm masks.
+            _distribution_triplet([events[name] for events in event_maps], n, cartesian=True)
+
+
 def _policy_tables(base):
     summary = aggregates._summary(base)
     return {ident: {**{domain: summary["policy_cells"][ident, domain] for domain in ev.DOMAINS},
@@ -199,6 +364,7 @@ def _arm(view, base, cells):
             for (event,), record in events.items():
                 qual.require(record["direction_is_not_policy_ranking"] is True, "detached routing claims policy ranking")
                 _paired(record, n, bounds[domain,a,event], bounds[domain,b,event], missing=missing)
+    _arm_domain_union(view, n, missing)
     return groups, bounds, set(tables)
 
 
@@ -237,3 +403,5 @@ def check(view, base):
                                  item["direction_is_not_model_ranking"] is True,
                                  "detached matched-arm event denominator or authority differs")
                     _paired(item,n,xb[domain,ident,event],yb[domain,ident,event],cartesian=True)
+
+        _matched_domain_union(row, n)

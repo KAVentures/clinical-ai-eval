@@ -179,3 +179,48 @@ def test_paired_margins_cannot_be_substituted_by_consistent_but_different_mask()
     # per-policy event margin is still required.
     with pytest.raises(ValueError,match="marginal event bounds"):
         check._paired(row,n,((0,0),(0,0)),((0,0),(0,0)),missing=0)
+
+
+def test_export_inspection_dispatches_routing_checker_for_every_partition(actual, monkeypatch):
+    from caeval import citation_retained_detached_supplements as supplements
+
+    scope, files, index = actual
+    seen = []
+    original = supplements.routing.check
+
+    def track(view, base):
+        seen.append((view.get("partition"), base.get("partition")))
+        return original(view, base)
+
+    monkeypatch.setattr(supplements.routing, "check", track)
+    result = export.inspect(index, index["sha256"], files)
+    assert result["detached_integrity_verified"]
+    expected = [(None, None)] if scope == "matched" else [
+        (row["partition"], row["partition"])
+        for row in files["original_report"]["payload"]["by_partition"]
+    ]
+    assert sorted(seen) == sorted(expected)
+
+
+def test_routing_only_supplement_cannot_bypass_native_arithmetic_check(actual):
+    from caeval import citation_retained_detached_supplements as supplements
+
+    scope, files, _ = actual
+    changed = copy.deepcopy(files["group_routing"])
+    payload = changed["payload"]
+    view = payload if scope == "matched" else next(
+        v for v in payload["by_partition"] if v["by_target_arm"])
+    view["by_target_arm"][0]["planned_declared_group_count"] += 1
+    with pytest.raises(ValueError, match="group roster denominator"):
+        supplements.check(scope, files["pre_reference_lock"]["payload"],
+                          files["original_report"]["payload"], {"group_routing": changed})
+
+
+def test_omitted_routing_supplement_never_manufactured(actual, monkeypatch):
+    from caeval import citation_retained_detached_supplements as supplements
+
+    scope, files, _ = actual
+    monkeypatch.setattr(supplements.routing, "check",
+                        lambda *a: pytest.fail("omitted routing component inspected"))
+    supplements.check(scope, files["pre_reference_lock"]["payload"],
+                      files["original_report"]["payload"], {})
