@@ -627,3 +627,70 @@ Regression coverage includes real filesystem mutations, bad member
 commitments and rehashed associations, missing batch indexes, malformed
 native lock rosters and post-sync file substitution. Full integration
 CI remains necessary before release.
+
+
+## Shared native metadata preflight for original-input workflows
+
+The bundle, investigation and lifecycle commands now share the detached
+native consistency verifier as an early refusal gate. Independently
+pinned manifest, prepared, attachment and result wrappers are checked
+against their actual native projections. No synthetic export index
+claiming prior replay is created. Exact wrapper reconstruction checks
+fixed associations and flags; the existing detached arithmetic checks
+reconcile the original native counts and selected supplements.
+
+A successful preflight is not a trusted replay cache. The existing
+original-input replay follows, with the original approval, input
+custody and reference requirements intact. The verifier does not
+establish the authenticity of clinical labels, provider execution,
+chronology or clinical qualification.
+
+Reference-free source lineage may be inspected against the pre-reference
+lock before reference files are opened. Exact cell identities, retained
+plan pins, response status and current-source task counts must agree.
+The matched lock discloses group identity; the protected lock does
+not. For protected lineage, group IDs can be checked for internal
+consistency but must still be replayed against the original cohort.
+Disclosed occurrence, currency, version, conflict and overlap summaries
+are reconciled using the same existing lineage checks.
+
+Investigation preflight preserves the native finding identity and
+fingerprint calculation, and restricts subjects and details to the
+original metadata vocabulary. It rejects malformed response rosters,
+contradictory findings for the same native task, impossible reviewer
+counts and extra text-bearing detail fields. Matched evaluator findings
+are reconstructed from the disclosed lock. Protected evaluator findings
+are checked against the disclosed arm and overall inventory and parse
+counts, without inventing per-cell artifact evidence.
+
+When group integrity is selected, disclosed investigation counts are
+reconciled with its coverage, semantic source, deterministic currency,
+missing reviewer and uncited claim counts. When source lineage is
+selected, missing and noncurrent source findings also reconcile with
+its deterministic counts. An omitted supplement remains omitted;
+it does not imply zero defects or establish favorable labels.
+
+Worklists, pages, inspection designs, packets and records use the
+original native selection and assignment calculations against the
+already supplied inventory. Invalid selections, packet commitments
+and rehashed wrapper counts can therefore be refused before raw
+study input access. Full replay is required to establish that the
+inventory itself correctly reflects the original study. A declared
+inspection does not close a finding or establish remediation.
+
+The lifecycle preflight derives a disclosed monitoring context from
+the pinned handoff, report and monitor design. It checks the arm and
+evaluator roster, disclosed identities, dependency membership and
+baseline assembly. Omitted original design metadata and the original
+study cutoff are not authenticated by this context. Native monitoring
+and history calculations then validate the declared observations,
+checkpoint receipts, append-only extension and independently retained
+prior checkpoint anchor. Valid declared history is not proof of actual
+provider behavior, observation completeness or chronological order.
+
+Regression modules exercise native fixture parity, rehashed wrappers,
+invalid subject and detail metadata, omitted diagnostic categories,
+inspection packet mismatch, historical observation substitution and
+retroactive insertion, incorrect history anchors and refusal before
+original-input access. These tests are software checks, not clinical
+validation, and the original full integration gate remains required.

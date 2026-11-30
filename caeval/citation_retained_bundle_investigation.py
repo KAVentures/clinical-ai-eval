@@ -73,6 +73,10 @@ def _summary(native):
 def inventory(inputs, manifest, manifest_pin, prepared, prepared_pin, snapshot):
     scope, common, audit, original = _context(inputs, manifest, manifest_pin, prepared, prepared_pin, snapshot)
     native = _native_inventory(scope, common, audit, original)
+    return _wrap_inventory(scope, manifest_pin, prepared_pin, snapshot, native)
+
+
+def _wrap_inventory(scope, manifest_pin, prepared_pin, snapshot, native):
     return _seal(INVENTORY, manifest_pin, prepared_pin, snapshot,
                  scope=scope, native_inventory=native, views=_summary(native),
                  finding_absence_establishes_safety=False)
@@ -92,8 +96,7 @@ def _inventory_context(inputs, manifest, manifest_pin, prepared, prepared_pin, s
     fn = investigation.verify if scope == "matched" else investigation.verify_protected
     verified = fn(*common, original["evidence"], *audit, original["receipt"], original["receipt_sha256"],
                   receipt=native, receipt_pin=native["sha256"])
-    expected = _seal(INVENTORY, manifest_pin, prepared_pin, snapshot, scope=scope,
-                     native_inventory=verified, views=_summary(verified), finding_absence_establishes_safety=False)
+    expected = _wrap_inventory(scope, manifest_pin, prepared_pin, snapshot, verified)
     bundle._same(expected, receipt, "bundle investigation inventory does not replay")
     native_snapshot = {
         "evidence": original["evidence"], "base_report": original["receipt"],
@@ -110,6 +113,10 @@ def worklist(inputs, manifest, manifest_pin, prepared, prepared_pin, snapshot, r
     # Reuse it only within this invocation; never accept a bare unverified
     # receipt from a caller or cache verification across operations.
     native = work._worklist(original["inventory"], spec)
+    return _wrap_worklist(scope, manifest_pin, prepared_pin, snapshot, receipt_pin, native)
+
+
+def _wrap_worklist(scope, manifest_pin, prepared_pin, snapshot, receipt_pin, native):
     p = native["payload"]
     return _seal(WORKLIST, manifest_pin, prepared_pin, snapshot,
                  scope=scope, bundle_inventory_sha256=receipt_pin, native_worklist=native,
@@ -136,12 +143,7 @@ def _work_context(inputs, manifest, manifest_pin, prepared, prepared_pin, snapsh
     native = p["native_worklist"]
     work._check_worklist(original["inventory"], native, native["sha256"])
     verified = native
-    value = verified["payload"]
-    expected = _seal(WORKLIST, manifest_pin, prepared_pin, snapshot,
-                     scope=scope, bundle_inventory_sha256=inventory_pin, native_worklist=verified,
-                     selected_finding_count=value["selected_finding_count"],
-                     unselected_finding_count=value["unselected_finding_count"],
-                     page_count=len(value["pages"]), operator_selection_is_not_clinical_priority=True)
+    expected = _wrap_worklist(scope, manifest_pin, prepared_pin, snapshot, inventory_pin, verified)
     bundle._same(expected, worklist_receipt, "bundle investigation worklist does not replay")
     return scope, common, audit, original, verified
 
@@ -178,6 +180,10 @@ def report_inspection(inputs, manifest, manifest_pin, prepared, prepared_pin, sn
         inputs, manifest, manifest_pin, prepared, prepared_pin, snapshot,
         inventory_receipt, inventory_pin, worklist_receipt, worklist_pin)
     report = inspection._report(original["inventory"], native, design, design_pin, rows)
+    return _wrap_inspection(scope, manifest_pin, prepared_pin, snapshot, inventory_pin, worklist_pin, design_pin, report)
+
+
+def _wrap_inspection(scope, manifest_pin, prepared_pin, snapshot, inventory_pin, worklist_pin, design_pin, report):
     p = report["payload"]
     return _seal(INSPECTION, manifest_pin, prepared_pin, snapshot,
                  scope=scope, bundle_inventory_sha256=inventory_pin, bundle_worklist_sha256=worklist_pin,

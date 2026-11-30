@@ -113,6 +113,11 @@ def history_report(inputs, manifest, manifest_pin, prepared, prepared_pin, snaps
     native = [_native_snapshot(context, manifest_pin, prepared_pin, snapshot, design_pin, row)
               for row in checkpoints]
     receipt = history.report(*args, native, expected_prior=expected_prior)
+    return _wrap_history(manifest_pin, prepared_pin, snapshot, design_pin, receipt)
+
+
+def _wrap_history(manifest_pin, prepared_pin, snapshot, design_pin, receipt):
+    """Assemble the existing bundle history wrapper without altering its semantics."""
     p = receipt["payload"]
     return adapter._seal(HISTORY, manifest_pin, prepared_pin, snapshot,
                          scope=p["scope"], partition=p["partition"], monitor_design_sha256=design_pin,

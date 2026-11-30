@@ -177,6 +177,11 @@ def report(args, receipt, pin, design, design_pin, snapshots, *, expected_prior=
     package. An attacker can rewrite a self-contained unanchored history.
     """
     context = impact._open(args, receipt, pin, design, design_pin)
+    return _assemble_history(context, pin, design_pin, snapshots, expected_prior=expected_prior)
+
+
+def _assemble_history(context, pin, design_pin, snapshots, *, expected_prior=None):
+    """Canonical history assembly after the caller establishes its context boundary."""
     rows, history, gaps, changed = _history(context, pin, design_pin, snapshots)
     if expected_prior is not None:
         qual.require(len(history) >= 2 and history[-2] == qual.digest(expected_prior),
