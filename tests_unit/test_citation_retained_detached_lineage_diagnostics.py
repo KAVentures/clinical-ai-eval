@@ -410,3 +410,312 @@ def test_protected_supplement_partition_roster_checked_before_any_projection(act
     with pytest.raises(ValueError):
         supplement.check(scope,files["pre_reference_lock"]["payload"],
                          files["original_report"]["payload"],{role:value})
+
+
+def native_arm_margins(v, arms):
+    # Derive the disclosed per-arm denominators directly from each
+    # pair comparison. Do not rely on the checker under test.
+    result={}
+    for row in v["target_arm_overlap"]:
+        for name in check.OVERLAP_KEYS:
+            for label,prefix in ((row["first"],"first"),(row["second"],"second")):
+                counts=tuple(row[name][kind][prefix+"_distinct_key_count"]
+                             for kind in ("catalog","cited_catalog"))
+                assert (label,name) not in result or result[label,name]==counts
+                result[label,name]=counts
+    return result
+
+
+def test_exact_version_membership_sum_and_pair_intersections(matched):
+    arms=["a","b","c","empty"]
+    versions=check._version_index(matched)
+    margins=native_arm_margins(matched,arms)
+    check._arm_membership_checks(matched,versions,arms,margins)
+    expected=sum(r["distinct_target_arm_count"] for r in versions.values())
+    assert sum(margins[a,"source_version_overlap"][0] for a in arms)==expected
+    expected=sum(check._choose_two(r["distinct_target_arm_count"]) for r in versions.values())
+    assert sum(r["source_version_overlap"]["catalog"]["shared_distinct_key_count"]
+               for r in matched["target_arm_overlap"])==expected
+
+
+def test_disclosed_arm_version_margin_cannot_invent_membership(matched):
+    arms=["a","b","c","empty"]
+    versions=check._version_index(matched)
+    margins=native_arm_margins(matched,arms)
+    key=("a","source_version_overlap")
+    n,c=margins[key]
+    margins[key]=n+1,c
+    with pytest.raises(ValueError,match="arm membership total"):
+        check._arm_membership_checks(matched,versions,arms,margins)
+
+
+def test_disclosed_arm_version_pair_counts_cannot_invent_shared_membership(matched):
+    arms=["a","b","c","empty"]
+    versions=check._version_index(matched)
+    margins=native_arm_margins(matched,arms)
+    # The per-arm marginals stay fixed. Only the sum of the
+    # pairwise intersections is changed, a distinct invariant.
+    row=next(r for r in matched["target_arm_overlap"] if r["first"]=="a" and r["second"]=="b")
+    row["source_version_overlap"]["catalog"]["shared_distinct_key_count"]-=1
+    with pytest.raises(ValueError,match="shared arm membership total"):
+        check._arm_membership_checks(matched,versions,arms,margins)
+
+
+def test_cited_arm_membership_uses_uncited_occurrence_lower_bound():
+    # Version occurs in all three arms. Two cited occurrences and only
+    # one uncited occurrence force at least two cited arms.
+    rows=[
+        occurrence("u1","a","A","v1","x",citations=1),
+        occurrence("u2","b","A","v1","x",citations=0),
+        occurrence("u3","c","A","v1","x",citations=1),
+    ]
+    v=view(rows,["a","b","c"])
+    versions=check._version_index(v)
+    key=next(iter(versions))
+    bounds=check._membership_bounds(versions,3)
+    assert bounds["source_version_overlap"][0][key]==(3,3)
+    assert bounds["source_version_overlap"][1][key]==(2,2)
+    check.check_view(v,["a","b","c"])
+
+
+def test_cited_arm_membership_can_be_less_than_cited_occurrence_count():
+    rows=[
+        occurrence("u1","a","A","v1","x",citations=1),
+        occurrence("u2","a","A","v1","x",citations=1),
+        occurrence("u3","b","A","v1","x",citations=0),
+        occurrence("u4","c","A","v1","x",citations=0),
+    ]
+    v=view(rows,["a","b","c"])
+    versions=check._version_index(v)
+    key=next(iter(versions))
+    bounds=check._membership_bounds(versions,3)
+    assert bounds["source_version_overlap"][1][key]==(1,2)
+    check.check_view(v,["a","b","c"])
+
+
+def test_multiple_versions_of_identity_do_not_sum_as_independent_identities():
+    rows=[
+        occurrence("u1","a","A","v1","x"),
+        occurrence("u2","a","A","v2","y"),
+        occurrence("u3","b","A","v1","x"),
+        occurrence("u4","b","A","v2","y"),
+    ]
+    v=view(rows,["a","b"])
+    versions=check._version_index(v)
+    ident=rows[0]["source_identity_sha256"]
+    bounds=check._membership_bounds(versions,2)
+    assert bounds["source_identity_overlap"][0][ident]==(2,2)
+    assert bounds["source_identity_overlap"][1][ident]==(2,2)
+    check.check_view(v,["a","b"])
+
+
+@pytest.mark.parametrize("arm_count",range(1,6))
+@pytest.mark.parametrize("pattern",["all-cited","none-cited","alternating","only-first-arm"])
+def test_membership_bounds_contain_exact_native_occurrence_memberships(arm_count,pattern):
+    arms=["arm"+str(i) for i in range(arm_count)]
+    rows=[]
+    for i,arm in enumerate(arms):
+        for j in range(3):
+            # Two versions of identity A and one separate identity B.
+            # Different scope memberships and repeated catalog entries
+            # exercise union bounds independently of citation counts.
+            if (i+j)%3==2:
+                continue
+            cited=(pattern=="all-cited" or pattern=="alternating" and (i+j)%2==0
+                   or pattern=="only-first-arm" and i==0)
+            for k in range(1+(i+j)%2):
+                rows.append(occurrence("u"+str(i)+str(j)+str(k),arm,
+                                       "A" if j<2 else "B","v"+str(j),
+                                       "x"+str(j),citations=1 if cited else 0))
+    v=view(rows,arms)
+    versions=check._version_index(v)
+    bounds=check._membership_bounds(versions,arm_count)
+    for name,key in (("source_identity_overlap","source_identity_sha256"),
+                     ("source_version_overlap","source_version_sha256")):
+        for i,roster in enumerate(bounds[name]):
+            for ident,(lo,hi) in roster.items():
+                actual=len({r["arm_id"] for r in rows if r[key]==ident and
+                            (i==0 or r["citation_pair_count"]>0)})
+                assert lo<=actual<=hi
+    check.check_view(v,arms)
+
+
+def variant_example():
+    return [
+        occurrence("u1","a","A","v1","x","p","v","current_declared",1),
+        occurrence("u2","a","A","v1","y","q","w","expired",2),
+        occurrence("u3","b","A","v1","y","q","w","expired",3),
+        occurrence("u4","b","A","v1","z","r","z","superseded",4),
+        occurrence("u5","c","A","v1","x","p","v","current_declared",5),
+        occurrence("u6","d","B","v1","w","s","a","not_yet_effective",0),
+    ]
+
+
+@pytest.fixture
+def variants():
+    return view(variant_example(),["a","b","c","d","empty"])
+
+
+def arm_conflict(v,a,b,index=0):
+    comparison=next(r for r in v["target_arm_shared_version_differences"]
+                    if r["first"]==a and r["second"]==b)
+    return comparison["by_version_field"][index]
+
+
+def check_variant_only(v):
+    versions=check._version_index(v)
+    details=check._issue_details(v,versions,check._identities(versions))
+    check._arm_variant_checks(v,versions,details)
+
+
+def test_actual_native_variant_sets_reconcile_across_three_arms(variants):
+    check.check_view(variants,["a","b","c","d","empty"])
+    check_variant_only(variants)
+
+
+def test_variant_difference_cannot_bind_unknown_containing_version(variants):
+    row=arm_conflict(variants,"a","b")["differing_versions"][0]
+    row["source_version_sha256"]=d("other version")
+    with pytest.raises(ValueError,match="unknown version"):
+        check_variant_only(variants)
+
+
+def test_variant_difference_cannot_bind_version_present_in_one_arm(variants):
+    only=next(r for r in variants["version_summaries"] if r["distinct_target_arm_count"]==1)
+    row=arm_conflict(variants,"a","b")["differing_versions"][0]
+    row["source_version_sha256"]=only["source_version_sha256"]
+    with pytest.raises(ValueError,match="one arm"):
+        check_variant_only(variants)
+
+
+def test_arm_conflict_counts_must_match_across_different_fields(variants):
+    row=arm_conflict(variants,"a","b",1)["differing_versions"][0]
+    row["first_citation_pair_count"]+=1
+    with pytest.raises(ValueError,match="counts differ across"):
+        check_variant_only(variants)
+
+
+def test_arm_conflict_counts_must_match_across_comparison_partners(variants):
+    row=arm_conflict(variants,"a","c")["differing_versions"][0]
+    row["first_citation_pair_count"]+=1
+    with pytest.raises(ValueError,match="counts differ across"):
+        check_variant_only(variants)
+
+
+def test_scope_specific_variants_must_match_across_comparison_partners(variants):
+    row=arm_conflict(variants,"a","c")["differing_versions"][0]
+    row["first_distinct_values"]=[row["first_distinct_values"][0]]
+    with pytest.raises(ValueError,match="variant sets differ across"):
+        check_variant_only(variants)
+
+
+def test_variant_set_cannot_invent_digest_not_in_containing_version(variants):
+    row=arm_conflict(variants,"a","b")["differing_versions"][0]
+    row["first_distinct_values"]=[d("outside version")]
+    with pytest.raises(ValueError,match="not in containing version"):
+        check_variant_only(variants)
+
+
+def test_complete_arm_version_counts_must_sum_to_containing_version(variants):
+    # Every variant field and pair comparison mentioning arm c is
+    # adjusted together, preserving repeated-disclosure consistency.
+    # Its occurrence count can still not exceed the whole version.
+    for comparison in variants["target_arm_shared_version_differences"]:
+        for prefix in ("first","second"):
+            if comparison[prefix]=="c":
+                for field in comparison["by_version_field"]:
+                    for row in field["differing_versions"]:
+                        row[prefix+"_catalog_occurrence_count"]+=1
+    with pytest.raises(ValueError,match="membership exceeds"):
+        check_variant_only(variants)
+
+
+def test_complete_arm_version_citation_counts_cannot_drop_citations(variants):
+    for comparison in variants["target_arm_shared_version_differences"]:
+        for prefix in ("first","second"):
+            if comparison[prefix]=="c":
+                for field in comparison["by_version_field"]:
+                    for row in field["differing_versions"]:
+                        row[prefix+"_citation_pair_count"]-=1
+    with pytest.raises(ValueError,match="complete arm version counts"):
+        check_variant_only(variants)
+
+
+def test_complete_variant_union_cannot_drop_disclosed_digest(variants):
+    # Remove text z from every disclosed arm-b set. The global version
+    # still commits to three distinct text digests across a,b,c.
+    for comparison in variants["target_arm_shared_version_differences"]:
+        for prefix in ("first","second"):
+            if comparison[prefix]=="b":
+                for row in comparison["by_version_field"][0]["differing_versions"]:
+                    row[prefix+"_distinct_values"]=[d("text:y")]
+    with pytest.raises(ValueError,match="union cardinality"):
+        check_variant_only(variants)
+
+
+def test_known_variant_difference_between_two_scopes_cannot_be_omitted(variants):
+    # Both a and b are disclosed separately in comparisons with c.
+    # Their unequal text sets therefore prove that a/b has a difference.
+    field=arm_conflict(variants,"a","b")
+    field["differing_versions"].clear()
+    with pytest.raises(ValueError,match="known arm variant difference roster"):
+        check_variant_only(variants)
+
+
+def test_shared_protected_version_identity_cannot_be_substituted(protected):
+    _,views=protected
+    versions={name:check._version_index(v) for name,v in views.items()}
+    key=next(iter(set(versions["qualification"]) & set(versions["external"])))
+    versions["external"][key]["source_identity_sha256"]=d("unrelated identity")
+    with pytest.raises(ValueError,match="declared identity differs"):
+        check._protected_version_identity(versions)
+
+
+def test_protected_text_catalog_margin_is_exact(protected):
+    payload,views=protected
+    row=payload["cross_protected_partition_overlap"][0]["exact_text_digest_overlap"]["catalog"]
+    row["first_distinct_key_count"]+=1
+    with pytest.raises(ValueError,match="protected text catalog margin"):
+        check._protected_text_margins(payload["cross_protected_partition_overlap"],views)
+
+
+def test_protected_cited_text_margin_has_occurrence_lower_bound(protected):
+    payload,views=protected
+    row=payload["cross_protected_partition_overlap"][0]["exact_text_digest_overlap"]["cited_catalog"]
+    row["first_distinct_key_count"]=0
+    with pytest.raises(ValueError,match="protected cited text margin"):
+        check._protected_text_margins(payload["cross_protected_partition_overlap"],views)
+
+
+def test_empty_protected_partition_does_not_invent_source_overlap():
+    q=[occurrence("q","a","A","v1","x",partition="qualification")]
+    labels=["external","qualification"]
+    payload={"cross_protected_partition_overlap":native._cross_views(q,labels,"partition"),
+             "cross_protected_partition_shared_version_differences":native._cross_version_conflicts(q,labels,"partition")}
+    views={"qualification":view(q,["a"]),"external":view([],["a"])}
+    check.check_protected(payload,views)
+
+
+def test_all_uncited_protected_catalogs_preserve_zero_cited_margin():
+    q=[occurrence("q","a","A","v1","x",citations=0,partition="qualification")]
+    e=[occurrence("e","a","A","v1","x",citations=0,partition="external")]
+    labels=["external","qualification"]
+    payload={"cross_protected_partition_overlap":native._cross_views(q+e,labels,"partition"),
+             "cross_protected_partition_shared_version_differences":native._cross_version_conflicts(q+e,labels,"partition")}
+    views={"qualification":view(q,["a"]),"external":view(e,["a"])}
+    check.check_protected(payload,views)
+    overlap=payload["cross_protected_partition_overlap"][0]["exact_text_digest_overlap"]
+    assert overlap["catalog"]["shared_distinct_key_count"]==1
+    assert overlap["cited_catalog"]["shared_distinct_key_count"]==0
+
+
+def test_routing_supplement_dispatch_rejects_resealed_wrong_group_denominator(actual):
+    scope,package=actual
+    files=package["files"]
+    value=copy.deepcopy(files["group_routing"]["payload"])
+    target=value if scope=="matched" else value["by_partition"][0]
+    target["by_target_arm"][0]["planned_declared_group_count"]+=1
+    changed=qual.seal(files["group_routing"]["schema"],value)
+    with pytest.raises(ValueError,match="routing group roster denominator"):
+        supplement.check(scope,files["pre_reference_lock"]["payload"],
+                         files["original_report"]["payload"],{"group_routing":changed})
