@@ -66,6 +66,10 @@ def report(inputs, manifest, manifest_pin, prepared, prepared_pin, snapshot, des
     args = _monitor_context(inputs, manifest, manifest_pin, prepared, prepared_pin,
                             snapshot, design, design_pin)
     native = impact.report(*args, observations, as_of)
+    return _wrap_monitor(manifest_pin, prepared_pin, snapshot, design_pin, as_of, native)
+
+
+def _wrap_monitor(manifest_pin, prepared_pin, snapshot, design_pin, as_of, native):
     p = native["payload"]
     return adapter._seal(MONITOR, manifest_pin, prepared_pin, snapshot,
                          scope=p["scope"], partition=p["partition"], monitor_design_sha256=design_pin,
@@ -85,13 +89,15 @@ def verify(inputs, manifest, manifest_pin, prepared, prepared_pin, snapshot, des
     return rebuilt
 
 
-def _native_snapshot(inputs, manifest, manifest_pin, prepared, prepared_pin, snapshot, design, design_pin,
-                     checkpoint):
+def _native_snapshot(context, manifest_pin, prepared_pin, snapshot, design_pin, checkpoint):
+    """Reuse the already verified native context within one history call."""
     qual.fields(checkpoint, ("observations", "as_of", "receipt", "receipt_sha256"))
-    verified = verify(inputs, manifest, manifest_pin, prepared, prepared_pin, snapshot, design, design_pin,
-                      checkpoint["observations"], checkpoint["as_of"],
-                      checkpoint["receipt"], checkpoint["receipt_sha256"])
-    native = verified["payload"]["native_monitor_report"]
+    qual.open_envelope(checkpoint["receipt"], MONITOR, checkpoint["receipt_sha256"])
+    pin = context[1]["sha256"]
+    native = impact._report_from_context(context, pin, design_pin,
+                                         checkpoint["observations"], checkpoint["as_of"])
+    expected = _wrap_monitor(manifest_pin, prepared_pin, snapshot, design_pin, checkpoint["as_of"], native)
+    bundle._same(expected, checkpoint["receipt"], "bundle monitoring impact does not replay")
     return {"observations": checkpoint["observations"], "as_of": checkpoint["as_of"],
             "receipt": native, "receipt_sha256": native["sha256"]}
 
@@ -101,9 +107,11 @@ def history_report(inputs, manifest, manifest_pin, prepared, prepared_pin, snaps
     """Replay the bundle-bound checkpoints and delegate append-only semantics."""
     args = _monitor_context(inputs, manifest, manifest_pin, prepared, prepared_pin,
                             snapshot, design, design_pin)
-    native = [_native_snapshot(inputs, manifest, manifest_pin, prepared, prepared_pin, snapshot,
-                               design, design_pin, row)
-              for row in qual.array(checkpoints, history.MAX_CHECKPOINTS, 1)]
+    # Validate the bounded roster before any per-checkpoint processing.
+    checkpoints = qual.array(checkpoints, history.MAX_CHECKPOINTS, 1)
+    context = impact._open(*args)
+    native = [_native_snapshot(context, manifest_pin, prepared_pin, snapshot, design_pin, row)
+              for row in checkpoints]
     receipt = history.report(*args, native, expected_prior=expected_prior)
     p = receipt["payload"]
     return adapter._seal(HISTORY, manifest_pin, prepared_pin, snapshot,

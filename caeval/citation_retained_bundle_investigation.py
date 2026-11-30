@@ -106,10 +106,10 @@ def _inventory_context(inputs, manifest, manifest_pin, prepared, prepared_pin, s
 def worklist(inputs, manifest, manifest_pin, prepared, prepared_pin, snapshot, receipt, receipt_pin, spec):
     scope, common, audit, original = _inventory_context(
         inputs, manifest, manifest_pin, prepared, prepared_pin, snapshot, receipt, receipt_pin)
-    if scope == "matched":
-        native = work.worklist(common, original, spec)
-    else:
-        native = work.protected_worklist(common, audit, original, spec)
+    # _inventory_context independently replayed this exact inventory.
+    # Reuse it only within this invocation; never accept a bare unverified
+    # receipt from a caller or cache verification across operations.
+    native = work._worklist(original["inventory"], spec)
     p = native["payload"]
     return _seal(WORKLIST, manifest_pin, prepared_pin, snapshot,
                  scope=scope, bundle_inventory_sha256=receipt_pin, native_worklist=native,
@@ -134,10 +134,8 @@ def _work_context(inputs, manifest, manifest_pin, prepared, prepared_pin, snapsh
         inputs, manifest, manifest_pin, prepared, prepared_pin, snapshot, inventory_receipt, inventory_pin)
     p = qual.open_envelope(worklist_receipt, WORKLIST, worklist_pin)
     native = p["native_worklist"]
-    if scope == "matched":
-        verified = work.verify_worklist(common, original, native, native["sha256"])
-    else:
-        verified = work.verify_protected_worklist(common, audit, original, native, native["sha256"])
+    work._check_worklist(original["inventory"], native, native["sha256"])
+    verified = native
     value = verified["payload"]
     expected = _seal(WORKLIST, manifest_pin, prepared_pin, snapshot,
                      scope=scope, bundle_inventory_sha256=inventory_pin, native_worklist=verified,
@@ -153,9 +151,7 @@ def page(inputs, manifest, manifest_pin, prepared, prepared_pin, snapshot,
     scope, common, audit, original, native = _work_context(
         inputs, manifest, manifest_pin, prepared, prepared_pin, snapshot,
         inventory_receipt, inventory_pin, worklist_receipt, worklist_pin)
-    if scope == "matched":
-        return work.page(common, original, native, native["sha256"], page_index)
-    return work.protected_page(common, audit, original, native, native["sha256"], page_index)
+    return work._page(original["inventory"], native, native["sha256"], page_index)
 
 
 def freeze_inspection(inputs, manifest, manifest_pin, prepared, prepared_pin, snapshot,
@@ -163,8 +159,7 @@ def freeze_inspection(inputs, manifest, manifest_pin, prepared, prepared_pin, sn
     scope, common, audit, original, native = _work_context(
         inputs, manifest, manifest_pin, prepared, prepared_pin, snapshot,
         inventory_receipt, inventory_pin, worklist_receipt, worklist_pin)
-    return inspection.freeze(common, original, native, native["sha256"], spec,
-                             scoped=scope == "protected", audit=audit)
+    return inspection._freeze(original["inventory"], native, spec)
 
 
 def packet(inputs, manifest, manifest_pin, prepared, prepared_pin, snapshot,
@@ -173,8 +168,7 @@ def packet(inputs, manifest, manifest_pin, prepared, prepared_pin, snapshot,
     scope, common, audit, original, native = _work_context(
         inputs, manifest, manifest_pin, prepared, prepared_pin, snapshot,
         inventory_receipt, inventory_pin, worklist_receipt, worklist_pin)
-    return inspection.packet(common, original, native, native["sha256"], design, design_pin,
-                             actor_id, page_index, scoped=scope == "protected", audit=audit)
+    return inspection._packet(original["inventory"], native, design, design_pin, actor_id, page_index)
 
 
 def report_inspection(inputs, manifest, manifest_pin, prepared, prepared_pin, snapshot,
@@ -183,8 +177,7 @@ def report_inspection(inputs, manifest, manifest_pin, prepared, prepared_pin, sn
     scope, common, audit, original, native = _work_context(
         inputs, manifest, manifest_pin, prepared, prepared_pin, snapshot,
         inventory_receipt, inventory_pin, worklist_receipt, worklist_pin)
-    report = inspection.report(common, original, native, native["sha256"], design, design_pin, rows,
-                               scoped=scope == "protected", audit=audit)
+    report = inspection._report(original["inventory"], native, design, design_pin, rows)
     p = report["payload"]
     return _seal(INSPECTION, manifest_pin, prepared_pin, snapshot,
                  scope=scope, bundle_inventory_sha256=inventory_pin, bundle_worklist_sha256=worklist_pin,
@@ -215,10 +208,7 @@ def compare(inputs, manifest, manifest_pin, prepared, prepared_pin, previous, cu
     bundle._same(audit, b[2], "bundle investigation separation evidence differs")
     # Both contexts have independently replayed the same frozen manifest.
     # No change in reference evidence can mutate the locked evaluator outputs.
-    if scope == "matched":
-        native = work.compare(common, first, b[3])
-    else:
-        native = work.compare_protected(common, audit, first, b[3])
+    native = work._comparison(first["inventory"], b[3]["inventory"])
     return bundle._bundle(CHANGE, {
         "scope": scope, "input_manifest_sha256": manifest_pin, "prepared_sha256": prepared_pin,
         "previous_result_sha256": previous["result_sha256"], "current_result_sha256": current["result_sha256"],

@@ -394,3 +394,128 @@ def test_inspection_reports_association_checks_but_not_original_replay():
     assert p["native_cross_receipt_associations_checked"]
     assert p["detached_integrity_verified"]
     assert not p["original_bundle_independently_replayed"]
+
+
+@pytest.fixture(scope="module",params=["matched","protected"])
+def detached_package(request):
+    return fixture(request.param,selected=[])[1]
+
+
+def test_detached_lock_and_report_denominators_reconcile(detached_package):
+    index,files=detached_package["index"],detached_package["files"]
+    scope=index["payload"]["scope"]
+    export._lock_report_denominators(scope,files["pre_reference_lock"]["payload"],
+                                     files["original_report"]["payload"])
+    export._handoff_projection(files,scope)
+    assert export.inspect(index,index["sha256"],files)["detached_integrity_verified"]
+
+
+@pytest.mark.parametrize("mutate",[
+    lambda p:p["entries"].append(copy.deepcopy(p["entries"][0])),
+    lambda p:p["entries"].pop(),
+    lambda p:p["entries"][0].update(role="unexpected"),
+    lambda p:p["entries"][0].update(native_schema="invented/1"),
+    lambda p:p["entries"][0].update(role_bound_sha256="bad"),
+    lambda p:p["entries"][0].update(canonical_bytes=True),
+    lambda p:p.update(aggregate_canonical_input_bytes=1),
+    lambda p:p.update(research_only=False),
+    lambda p:p.update(previous_reference_superseded=True),
+])
+def test_detached_attachment_metadata_rejects_resealed_conflicts(detached_package,mutate):
+    index,files=reseal_file(detached_package,"reference_attachment",mutate)
+    with pytest.raises(ValueError):
+        export.inspect(index,index["sha256"],files)
+
+
+def native_view(package):
+    base=package["files"]["original_report"]["payload"]
+    if package["index"]["payload"]["scope"]=="protected":
+        return next(v for v in base["by_partition"] if v["children"])
+    return base
+
+
+def mutated_report(package,mutate):
+    payload=copy.deepcopy(package["files"]["original_report"]["payload"])
+    if package["index"]["payload"]["scope"]=="protected":
+        view=next(v for v in payload["by_partition"] if v["children"])
+    else:
+        view=payload
+    mutate(view)
+    return payload
+
+
+@pytest.mark.parametrize("mutation",[
+    lambda v:v["children"].append(copy.deepcopy(v["children"][0])),
+    lambda v:v["children"].pop(),
+    lambda v:v["children"][0].update(unit_id="invented"),
+    lambda v:v["overall"].update(planned_response_count=999),
+    lambda v:v["overall"].update(known_task_roster_response_count=999),
+    lambda v:v["overall"]["planned_task_counts_on_known_rosters"].update(source=999),
+    lambda v:v["overall"]["reference_status_counts"].update(task_roster_unknown=999),
+    lambda v:v["by_arm"].append(copy.deepcopy(v["by_arm"][0])),
+    lambda v:v["by_arm"][0]["reference_status_counts"].update(task_roster_unknown=999),
+    lambda v:v["children"][0].update(reference_status="invented"),
+    lambda v:v["children"][0].update(planned_task_counts={"coverage":999,"source":0}),
+])
+def test_detached_report_structural_denominator_drift_refused(detached_package,mutation):
+    scope=detached_package["index"]["payload"]["scope"]
+    lock=detached_package["files"]["pre_reference_lock"]["payload"]
+    changed=mutated_report(detached_package,mutation)
+    # This directly exercises count reconciliation, even when a caller
+    # could also rehash all cross-receipt links in the transport.
+    with pytest.raises(ValueError):
+        export._lock_report_denominators(scope,lock,changed)
+
+
+def test_detached_reference_status_requires_correct_pin_presence(detached_package):
+    scope=detached_package["index"]["payload"]["scope"]
+    lock=detached_package["files"]["pre_reference_lock"]["payload"]
+    def change(view):
+        known=next(r for r in view["children"] if r["planned_task_counts"] is not None)
+        known["comparison_report_sha256"]=None
+    with pytest.raises(ValueError):
+        export._lock_report_denominators(scope,lock,mutated_report(detached_package,change))
+
+
+def test_detached_unknown_task_roster_cannot_claim_reference_report(detached_package):
+    scope=detached_package["index"]["payload"]["scope"]
+    lock=detached_package["files"]["pre_reference_lock"]["payload"]
+    def change(view):
+        row=next(r for r in view["children"] if r["planned_task_counts"] is None)
+        row["reference_report_sha256"]="0"*64
+    with pytest.raises(ValueError):
+        export._lock_report_denominators(scope,lock,mutated_report(detached_package,change))
+
+
+def test_detached_attachment_non_envelope_cannot_claim_native_pin(detached_package):
+    def mutate(p):
+        row=next(r for r in p["entries"] if r["role"]=="evidence")
+        row["native_sha256"]="0"*64
+    index,files=reseal_file(detached_package,"reference_attachment",mutate)
+    with pytest.raises(ValueError,match="non-envelope reference input"):
+        export.inspect(index,index["sha256"],files)
+
+
+def test_detached_handoff_view_must_reproduce_existing_native_projection(detached_package):
+    def mutate(p):
+        p["views"][0]["known_task_counts"]["source"]+=1
+    index,files=reseal_file(detached_package,"handoff",mutate)
+    with pytest.raises(ValueError,match="metadata projection differs"):
+        export.inspect(index,index["sha256"],files)
+
+
+def test_detached_handoff_cannot_invent_checked_component_denominator(detached_package):
+    def mutate(p):
+        p["views"][0]["cross_component_citation_denominators_checked"]=True
+    index,files=reseal_file(detached_package,"handoff",mutate)
+    with pytest.raises(ValueError,match="metadata projection differs"):
+        export.inspect(index,index["sha256"],files)
+
+
+def test_detached_projection_remains_transport_only(detached_package):
+    index,files=detached_package["index"],detached_package["files"]
+    value=export.inspect(index,index["sha256"],files)
+    assert value["native_cross_receipt_associations_checked"]
+    assert not value["original_bundle_independently_replayed"]
+    assert not value["clinical_validation"]
+    assert not value["deployment_authorized"]

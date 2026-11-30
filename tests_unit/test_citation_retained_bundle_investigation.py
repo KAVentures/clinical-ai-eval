@@ -196,3 +196,75 @@ def test_wrong_bundle_pin_refuses_investigation(prepared):
     snap["result_sha256"]=d("wrong result")
     with pytest.raises(ValueError):
         adapter.inventory(*args[:-1],snap)
+
+
+def test_worklist_reuses_only_inventory_verified_within_current_call(prepared,monkeypatch):
+    _,args,receipt=prepared
+    expected=adapter.worklist(*args,receipt,receipt["sha256"],selection(prepared))
+    original=adapter._inventory_context
+    calls=[]
+    def record(*a,**kw):
+        result=original(*a,**kw)
+        calls.append(result[3]["inventory_sha256"])
+        return result
+    monkeypatch.setattr(adapter,"_inventory_context",record)
+    monkeypatch.setattr(work,"_verified",lambda *a,**kw:pytest.fail("redundant native replay"))
+    assert adapter.worklist(*args,receipt,receipt["sha256"],selection(prepared))==expected
+    assert calls==[receipt["payload"]["native_inventory"]["sha256"]]
+    # A subsequent call must independently revalidate the bundle.
+    assert adapter.worklist(*args,receipt,receipt["sha256"],selection(prepared))==expected
+    assert len(calls)==2
+
+
+def test_page_and_inspection_do_not_repeat_native_inventory_replay(prepared,monkeypatch):
+    args,raw=selected(prepared)
+    design=adapter.freeze_inspection(*args,inspection_spec(raw["finding_ids"]))
+    expected=adapter.report_inspection(*args,design,design["sha256"],[])
+    original=adapter._inventory_context
+    calls=[]
+    def record(*a,**kw):
+        result=original(*a,**kw)
+        calls.append(result[3]["inventory_sha256"])
+        return result
+    monkeypatch.setattr(adapter,"_inventory_context",record)
+    monkeypatch.setattr(work,"_verified",lambda *a,**kw:pytest.fail("redundant native replay"))
+    if raw["finding_ids"]:
+        page=adapter.page(*args,0)
+        assert page["payload"]["findings"]
+        packet=adapter.packet(*args,design,design["sha256"],"one",0)
+        assert packet["payload"]["actor_id"]=="one"
+    assert adapter.freeze_inspection(*args,inspection_spec(raw["finding_ids"]))==design
+    assert adapter.report_inspection(*args,design,design["sha256"],[])==expected
+    assert len(calls)==(4 if raw["finding_ids"] else 2)
+
+
+def test_optimized_page_still_refuses_wrong_worklist_pin(prepared,monkeypatch):
+    args,raw=selected(prepared)
+    calls=[]
+    original=adapter._inventory_context
+    def record(*a,**kw):
+        calls.append(1)
+        return original(*a,**kw)
+    monkeypatch.setattr(adapter,"_inventory_context",record)
+    with pytest.raises(ValueError):
+        adapter.page(*args[:-1],d("wrong worklist pin"),0)
+    assert calls==[1]
+
+
+def test_optimized_inspection_still_checks_actor_and_fingerprint(prepared):
+    args,raw=selected(prepared)
+    design=adapter.freeze_inspection(*args,inspection_spec(raw["finding_ids"]))
+    if not raw["finding_ids"]:
+        return
+    with pytest.raises(ValueError):
+        adapter.packet(*args,design,design["sha256"],"unknown",0)
+    for actor in ("one","two"):
+        packet=adapter.packet(*args,design,design["sha256"],actor,0)
+        if packet["payload"]["assignments"]:
+            f=packet["payload"]["assignments"][0]["finding"]
+            row={"finding_id":f["finding_id"],"fingerprint_sha256":d("wrong fingerprint"),
+                 "actor_id":actor,"packet_sha256":packet["sha256"],"status":"inspected",
+                 "basis_sha256":d("basis")}
+            with pytest.raises(ValueError):
+                adapter.report_inspection(*args,design,design["sha256"],[row])
+            break

@@ -7,6 +7,8 @@ and small counts are still sensitive restricted research metadata.
 """
 from __future__ import annotations
 
+from collections import Counter
+
 from . import citation_applicability as qual
 from . import citation_retained_study_bundle as bundle
 
@@ -164,6 +166,154 @@ def _manifest_pins(manifest, scope):
     return {role: entries[role]["native_sha256"] for role in schemas}
 
 
+def _attachment_metadata(p, scope):
+    """Validate the detached commitment roster without reading its inputs."""
+    qual.fields(p, ("scope", "prepared_sha256", "entries", "aggregate_canonical_input_bytes",
+                    "separation_receipt_sha256", "previous_reference_superseded", "research_only"))
+    qual.require(p["scope"] == scope and p["previous_reference_superseded"] is False
+                 and p["research_only"] is True, "detached attachment scope or authority differs")
+    native = {"separation_receipt": bundle.separation.REPORT} if scope == "protected" else {}
+    roles = {"evidence", *native}
+    if scope == "protected":
+        roles.update((*bundle.AUDIT_ARRAYS, "as_of"))
+        qual.digest(p["separation_receipt_sha256"])
+    else:
+        qual.require(p["separation_receipt_sha256"] is None, "matched attachment contains separation pin")
+    seen = set()
+    total = 0
+    for row in qual.array(p["entries"], len(roles), len(roles)):
+        qual.fields(row, ("role", "native_schema", "native_sha256", "canonical_bytes", "role_bound_sha256"))
+        role = row["role"]
+        qual.require(isinstance(role, str) and role in roles and role not in seen,
+                     "invalid detached reference attachment role")
+        seen.add(role)
+        qual.require(row["native_schema"] == native.get(role), "detached attachment native schema differs")
+        if role in native:
+            _same_pin(row["native_sha256"], p["separation_receipt_sha256"],
+                      "detached separation report association differs from attachment entry")
+        else:
+            qual.require(row["native_sha256"] is None, "detached non-envelope reference input has native pin")
+        qual.digest(row["role_bound_sha256"])
+        total += qual.integer(row["canonical_bytes"], 1, qual.MAX_JSON)
+    qual.require(total == qual.integer(p["aggregate_canonical_input_bytes"], 1, bundle.MAX_INPUT_BYTES),
+                 "detached attachment byte count differs")
+
+
+def _counts(value, keys, message):
+    qual.fields(value, tuple(keys), message)
+    return {key: qual.integer(value[key], 0, 100000000) for key in keys}
+
+
+def _cell_index(rows):
+    result = {}
+    for row in qual.array(rows, bundle.cohort.MAX_UNITS * bundle.cohort.MAX_ARMS):
+        key = qual.token(row["unit_id"]), qual.token(row["arm_id"])
+        qual.require(key not in result, "duplicate detached response cell")
+        result[key] = row
+    return result
+
+
+def _reference_denominators(cells, summary):
+    """Reconcile existing count fields, without reclassifying any reference."""
+    domains = bundle.retained.ev.DOMAINS
+    states = Counter()
+    tasks = Counter()
+    known = 0
+    for row in cells:
+        status = row["reference_status"]
+        qual.require(isinstance(status, str) and status in bundle.retained.REFERENCE_STATES,
+                     "unknown detached reference state")
+        states[status] += 1
+        counts = row["planned_task_counts"]
+        is_known = row["response_plan_status"] == "response_plan_replayed"
+        qual.require((counts is not None) == is_known and (status != "task_roster_unknown") == is_known,
+                     "detached known task and reference roster differs")
+        if is_known:
+            known += 1
+            tasks.update(_counts(counts, domains, "detached task counts"))
+            for key in ("comparison_report_sha256", "paired_report_sha256", "policy_report_sha256"):
+                qual.digest(row[key])
+            if status == "reference_not_supplied":
+                qual.require(row["reference_report_sha256"] is None, "absent detached reference has report pin")
+            else:
+                qual.digest(row["reference_report_sha256"])
+        else:
+            for key in ("reference_report_sha256", "comparison_report_sha256",
+                        "paired_report_sha256", "policy_report_sha256"):
+                qual.require(row[key] is None, "unknown detached task roster has report pin")
+    qual.require(summary["planned_response_count"] == len(cells) and
+                 summary["known_task_roster_response_count"] == known,
+                 "detached response denominator differs")
+    qual.require(_counts(summary["reference_status_counts"], bundle.retained.REFERENCE_STATES,
+                         "detached reference counts") ==
+                 {state: states[state] for state in bundle.retained.REFERENCE_STATES},
+                 "detached reference denominator differs")
+    qual.require(_counts(summary["planned_task_counts_on_known_rosters"], domains, "detached task counts") ==
+                 {domain: tasks[domain] for domain in domains}, "detached task denominator differs")
+
+
+def _lock_report_denominators(scope, lock, base):
+    """Ensure every reported cell appears in the detached lock exactly once."""
+    locked = _cell_index(lock["cells"])
+    seen = set()
+    if scope == "protected":
+        parts = bundle.handoff._partitions(base)
+        lock_parts = bundle.handoff._partitions(lock)
+        qual.require(lock["protected_planned_cell_count"] == base["protected_planned_cell_count"] == len(locked),
+                     "detached protected response denominator differs")
+        views = [(part, parts[part], lock_parts[part]) for part in sorted(parts)]
+    else:
+        qual.require(lock["planned_cell_count"] == len(locked), "detached lock response denominator differs")
+        views = [(None, base, lock)]
+    for partition, view, lock_view in views:
+        cells = _cell_index(view["children"])
+        expected = {key for key, row in locked.items() if scope == "matched" or row["partition"] == partition}
+        qual.require(set(cells) == expected and not (seen & set(cells)), "detached response cell roster differs")
+        seen.update(cells)
+        states = Counter()
+        for key, row in cells.items():
+            prior = locked[key]
+            status = prior["status"] if scope == "matched" else prior["response_plan_status"]
+            qual.require(isinstance(status, str) and status in bundle.retained.STATES,
+                         "invalid detached locked response status")
+            states[status] += 1
+            qual.require(row["response_plan_status"] == status and
+                         qual.canonical(row["planned_task_counts"]) == qual.canonical(prior["planned_task_counts"]),
+                         "detached report task roster differs from lock")
+            if scope == "matched":
+                qual.require(row["group_id"] == prior["group_id"], "detached group association differs")
+        qual.require(_counts(lock_view["response_plan_status_counts"], bundle.retained.STATES, "detached lock counts") ==
+                     {state: states[state] for state in bundle.retained.STATES}, "detached lock status denominator differs")
+        _reference_denominators(list(cells.values()), view["overall"])
+        arms = bundle.handoff._named(view["by_arm"], "arm_id")
+        qual.require({key[1] for key in cells} <= set(arms), "detached target arm roster differs")
+        for arm, summary in arms.items():
+            _reference_denominators([row for key, row in cells.items() if key[1] == arm], summary)
+        if scope == "matched":
+            qual.require(qual.canonical(lock["planned_task_counts_on_retained_plans"]) ==
+                         qual.canonical(view["overall"]["planned_task_counts_on_known_rosters"]),
+                         "detached lock aggregate task denominator differs")
+    qual.require(seen == set(locked), "detached locked cell not represented in report")
+
+
+def _handoff_projection(files, scope):
+    """Reuse the original handoff's metadata reconciliation on detached receipts.
+
+    This does not independently replay the underlying plans, raw attempts,
+    reviewer submissions, or scientific metrics. It checks the projection
+    of already supplied native counts and receipts only.
+    """
+    base = files["original_report"]
+    design = files["handoff_design"]
+    summary = files["handoff"]
+    records = summary["payload"]["components"]
+    components = {name: files[name]["payload"] if name in files else None for name in bundle.COMPONENTS}
+    expected = bundle.handoff._assemble(scope, design["payload"]["spec"], design["sha256"],
+                                        base, records, components)
+    qual.require(qual.canonical(expected) == qual.canonical(summary),
+                 "detached handoff metadata projection differs")
+
+
 def _associations(index, files):
     """Check native cross-receipt links without claiming underlying study replay.
 
@@ -181,6 +331,7 @@ def _associations(index, files):
     manifest = files["input_manifest"]
     pins = _manifest_pins(manifest, scope)
     attachment = files["reference_attachment"]["payload"]
+    _attachment_metadata(attachment, scope)
     lock = files["pre_reference_lock"]["payload"]
     design = files["handoff_design"]["payload"]
     base = files["original_report"]["payload"]
@@ -248,6 +399,8 @@ def _associations(index, files):
                  summary["all_required_components_replayed"] is (not missing) and
                  summary["all_supported_components_replayed"] is (selected == set(SUPPLEMENT_ROLES)),
                  "detached handoff completeness differs")
+    _lock_report_denominators(scope, lock, base)
+    _handoff_projection(files, scope)
     return True
 
 

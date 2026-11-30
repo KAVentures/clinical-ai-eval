@@ -163,3 +163,53 @@ def test_wrong_prepared_pin_refuses_reference_free_roster(prepared):
     scope,common,refs,pin,snap,part,roster,design=prepared
     with pytest.raises(ValueError):
         lifecycle.roster(*common[:-1],d("wrong preparation"),partition=part)
+
+
+def test_history_replays_bundle_once_per_operation_not_once_per_checkpoint(prepared,monkeypatch):
+    common=args(prepared)
+    checkpoints=[]
+    for day in (NEXT,LATER):
+        receipt=lifecycle.report(*common,[],day)
+        checkpoints.append({"observations":[],"as_of":day,"receipt":receipt,
+                            "receipt_sha256":receipt["sha256"]})
+    expected=lifecycle.history_report(*common,checkpoints)
+    original=lifecycle.adapter._context
+    calls=[]
+    def count(*a,**kw):
+        calls.append(1)
+        return original(*a,**kw)
+    monkeypatch.setattr(lifecycle.adapter,"_context",count)
+    assert lifecycle.history_report(*common,checkpoints)==expected
+    assert calls==[1]
+    assert lifecycle.verify_history(*common,checkpoints,expected,expected["sha256"])==expected
+    assert calls==[1,1]
+
+
+def test_optimized_history_refuses_wrong_checkpoint_pin(prepared):
+    common=args(prepared)
+    receipt=lifecycle.report(*common,[],NEXT)
+    rows=[{"observations":[],"as_of":NEXT,"receipt":receipt,"receipt_sha256":d("wrong checkpoint")}]
+    with pytest.raises(ValueError):
+        lifecycle.history_report(*common,rows)
+
+
+def test_optimized_history_refuses_checkpoint_from_other_reference(prepared):
+    scope,common,refs,pin,snap,part,roster,design=prepared
+    old=snapshot(common,dict(refs,evidence=[]),pin)
+    old_design=lifecycle.freeze(*common,old,spec(roster),partition=part)
+    receipt=lifecycle.report(*common,old,old_design,old_design["sha256"],[],NEXT)
+    rows=[{"observations":[],"as_of":NEXT,"receipt":receipt,"receipt_sha256":receipt["sha256"]}]
+    with pytest.raises(ValueError):
+        lifecycle.history_report(*args(prepared),rows)
+
+
+def test_optimized_history_retains_checkpoint_observation_validation(prepared):
+    common=args(prepared)
+    native=native_args(prepared)
+    obs=all_observations(native)
+    a=lifecycle.report(*common,obs,NEXT)
+    b=lifecycle.report(*common,[],LATER)
+    rows=[{"observations":obs,"as_of":NEXT,"receipt":a,"receipt_sha256":a["sha256"]},
+          {"observations":[],"as_of":LATER,"receipt":b,"receipt_sha256":b["sha256"]}]
+    with pytest.raises(ValueError,match="observation omitted"):
+        lifecycle.history_report(*common,rows)

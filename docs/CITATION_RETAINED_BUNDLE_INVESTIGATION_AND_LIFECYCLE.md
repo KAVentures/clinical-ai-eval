@@ -196,3 +196,53 @@ No adapter authenticates an inspector or provider, observes real
 clinical behavior, validates an intended clinical use, performs
 remediation, or authorizes deployment. These remain research-only
 tools for approved evidence workflows.
+
+
+## Within-operation replay reuse
+
+Investigation worklist, page and inspection operations first independently
+replay the bundle and the original native inventory. After that successful
+verification, they pass the verified inventory to the original native
+projection helpers rather than invoking a second full inventory replay
+for each nested operation. Every subsequent invocation still replays the
+original bundle and inventory; there is no cross-call verification cache,
+persistent trust marker, or bypass for an unverified caller-provided
+receipt.
+
+Monitoring history likewise verifies its bundle context once per history
+invocation, then reconstructs each supplied checkpoint against the same
+verified native monitor context. The native history engine still checks
+the entire original checkpoint roster, cumulative observations and
+independently retained prior anchor. A changed checkpoint pin, observation
+set, reference snapshot or monitor baseline remains a replay failure.
+
+The regression tests instrument invocation counts and compare native
+receipt parity, in addition to exercising stale pins, unknown actors,
+wrong finding fingerprints and historical observation omission. This
+removes redundant work without changing the existing receipt schemas
+or their scientific interpretation. No wall-clock speedup is claimed
+without completed benchmark measurements.
+
+## Detached metadata denominator reconciliation
+
+Detached export inspection also validates the existing attachment's
+exact declared reference input roles, native schema and pin presence,
+individual byte counts, aggregate canonical bytes and research-only
+scope. Protected separation pins must agree with the corresponding
+attachment entry; matched attachments cannot declare separation pins.
+
+The existing detached lock and report cell rosters must match exactly.
+Each report cell retains the locked task counts and response status.
+Known task rosters must have the original comparison, paired and
+policy report pins; absent reference evidence does not invent a
+reference report pin. Unknown task rosters cannot claim report pins.
+Reference-status, response and task counts are reconciled for each
+partition and target arm.
+
+The existing native handoff assembly helper reconstructs its
+metadata projection from the detached original report and selected
+supplements, checking exact equality with the detached handoff.
+These checks do not replace the original full bundle replay, and
+cannot prove the truth of rehashed but mutually consistent inputs.
+The transport inspection receipt continues to state explicitly that
+the original bundle has not independently replayed.
