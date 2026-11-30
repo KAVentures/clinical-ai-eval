@@ -350,3 +350,70 @@ def test_native_comparison_rejects_changed_package_or_receipt(study):
     parameters[1] = d("different package")
     with pytest.raises(ValueError):
         bridge.compare_native(*parameters)
+
+
+def test_all_failed_native_capture_preserves_existing_refusal(study):
+    p, traces, spec = study
+    for row in traces["traces"]:
+        row.update(model_status="provider_error", answer="", atomic_claims=[])
+    # The native capture does not produce a reviewable package for a
+    # completely failed run. Do not silently create an empty passing plan.
+    with pytest.raises(ValueError, match="no completed answers"):
+        collect(p, traces, spec)
+
+
+def test_controlled_bridge_cli_roundtrip(study, tmp_path, capsys):
+    from caeval import citation_applicability_cli as io
+    from caeval import citation_controlled_bridge_cli as cli
+    tmp_path.chmod(0o700)
+    p, traces, spec = study
+
+    def put(name, value):
+        path = tmp_path/name
+        io.write(path, value)
+        return str(path)
+
+    def invoke(action, args, name=None):
+        path = tmp_path/(name or action+".json")
+        assert cli.main([action, *map(str,args), "--out", str(path)]) == 0
+        return str(path), io.read(path)
+
+    plan_path = put("native-plan.json", p)
+    common = ["--native-plan", plan_path, "--native-pin", p["plan_hash"]]
+    design_path, design = invoke("freeze", [*common, "--spec", put("spec.json", spec)])
+    trace_pin = vendor_trace.validate_tracepack(traces)["tracepack_sha256"]
+    scoped = [*common, "--design", design_path, "--design-pin", design["sha256"],
+              "--tracepack", put("tracepack.json", traces), "--trace-pin", trace_pin]
+    boundaries = [{"query_id": row["query_id"], "segment_ends": [len(row["answer"])]}
+                  for row in traces["traces"]]
+    inventory_path, inventory = invoke("collect", [*scoped, "--segments", put("segments.json", boundaries)])
+    scoped.extend(["--inventory", inventory_path, "--inventory-pin", inventory["sha256"]])
+    qid = p["queries"][0]["query_id"]
+    _, child_plan = invoke("child-plan", [*scoped, "--query", qid])
+    evidence = []
+    submissions = reviews(child_plan)
+    original = qual.report(child_plan, child_plan["sha256"], submissions)
+    evidence.append({"query_id": qid, "submissions": submissions, "report": original,
+                     "report_sha256": original["sha256"]})
+    evidence_path = put("evidence.json", evidence)
+    report_args = [*scoped, "--evidence", evidence_path]
+    receipt_path, receipt = invoke("report", report_args)
+    assert receipt["payload"]["reference_status_counts"]["replayed"] == 1
+    _, verified = invoke("verify", [*report_args, "--receipt", receipt_path,
+                                    "--receipt-pin", receipt["sha256"]])
+    assert verified == receipt
+    package = native_package(study)
+    comparison_args = ["--native-package", put("native-package.json", package),
+                       "--package-pin", package["digest"], "--design", design_path,
+                       "--design-pin", design["sha256"], "--inventory", inventory_path,
+                       "--inventory-pin", inventory["sha256"], "--evidence", evidence_path,
+                       "--bridge-receipt", receipt_path, "--bridge-receipt-pin", receipt["sha256"]]
+    comparison_path, comparison = invoke("compare-native", comparison_args)
+    _, verified = invoke("verify-native-comparison", [*comparison_args, "--receipt", comparison_path,
+                         "--receipt-pin", comparison["sha256"]])
+    assert verified == comparison
+    assert cli.main(["report", *report_args, "--out", receipt_path]) == 2
+    assert io.read(receipt_path) == receipt
+    captured = capsys.readouterr()
+    assert "Fictional" not in captured.out+captured.err
+    assert str(tmp_path) not in captured.out+captured.err
