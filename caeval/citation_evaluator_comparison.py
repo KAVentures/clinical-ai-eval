@@ -210,12 +210,19 @@ def _fixed_range(n, d, unknown):
 
 def _metrics(tasks, references, predictions):
     c = Counter((references[key], predictions[key]) for key in tasks)
+    return _metrics_counts(c, len(tasks))
+
+
+def _metrics_counts(c, n):
+    """Reuse the exact fixed-roster metric definitions for pooled descriptive counts."""
+    qual.integer(n, 0, MAX_TASKS)
+    qual.require(all(r in REFERENCES and p in PREDICTIONS and type(v) is int and v >= 0
+                     for (r, p), v in c.items()), "invalid reference/prediction cell counts")
     known_adverse = sum(c["adverse", p] for p in PREDICTIONS)
     known_nonadverse = sum(c["nonadverse", p] for p in PREDICTIONS)
     unknown = sum(c["unknown", p] for p in PREDICTIONS)
     flag_count = sum(c[r, "flag"] for r in REFERENCES)
     clear_count = sum(c[r, "clear"] for r in REFERENCES)
-    n = len(tasks)
     qual.require(known_adverse + known_nonadverse + unknown == n, "reference denominator mismatch")
     # Flag sensitivity is defined across all eligible actual positives.
     # Abstentions and unavailable outputs do not count as flags.
