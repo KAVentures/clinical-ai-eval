@@ -298,3 +298,116 @@ def verify(native_plan, native_pin, design, design_pin, tracepack, trace_pin,
     qual.require(qual.canonical(rebuilt) == qual.canonical(receipt),
                  "controlled applicability report does not replay")
     return rebuilt
+
+
+NATIVE_COMPARISON = "controlled-citation-native-reference-comparison/1"
+
+
+def compare_native(native_package, package_pin, design, design_pin, inventory, inventory_pin,
+                   evidence, bridge_receipt, bridge_receipt_pin):
+    """Independently replay the native package and the supplemental reference.
+
+    Native whole-answer coverage and semantic support are not the same
+    estimand as segmented coverage and source applicability. Counts are
+    displayed side by side, with exact matched query rosters, not merged
+    into a score or treated as a calibrated performance difference.
+    """
+    from . import experimental_evidence as portable
+    qual.digest(package_pin)
+    verified = portable.verify(native_package, expected_digest=package_pin)
+    qual.require(verified["kind"] == "citation", "native package is not citation research")
+    native_plan = native_package["plan"]
+    tracepack = native_package["responses"]
+    native_report = native_package["report"]
+    native_pin = verified["plan_hash"]
+    trace_pin = native_report["tracepack_hash"]
+    replayed = verify(native_plan, native_pin, design, design_pin, tracepack, trace_pin,
+                      inventory, inventory_pin, evidence, bridge_receipt, bridge_receipt_pin)
+    spec, _, _, scopes = _open(native_plan, native_pin, design, design_pin)
+    original = _index(native_report["rows"],
+                      ("query_id", "case_id", "probe", "status", "coverage_verified", "n_claims",
+                       "unsupported", "unassessed", "supported", "uncited", "missing_source",
+                       "superseded_source", "unretrieved_source"),
+                      "query_id", MAX_QUERIES)
+    supplemental = {r["query_id"]: r for r in replayed["payload"]["queries"]}
+    qual.require(set(original) == set(supplemental), "native and supplemental query rosters differ")
+    native_reviewers = set(native_package["binding"]["reviewers"])
+    rows = []
+    for qid, row in sorted(supplemental.items()):
+        ref = original[qid]
+        qual.require(ref["case_id"] == row["case_id"] and ref["probe"] == row["probe"] and
+                     ref["status"] == row["native_status"], "native query identity differs")
+        if ref["status"] == "complete":
+            qual.require(ref["n_claims"] == row["claim_count"],
+                         "native and supplemental extracted claim rosters differ")
+        roles = scopes[qid]["roles"]
+        supplemental_reviewers = set(roles["coverage"]) | set(roles["source"])
+        native_complete_support = (ref["status"] == "complete" and ref["coverage_verified"]
+                                   and ref["n_claims"] > 0 and
+                                   ref["supported"] == ref["n_claims"])
+        if ref["status"] != "complete":
+            pairing = "response_unavailable"
+        elif row["reference_status"] != "replayed":
+            pairing = "supplemental_review_not_supplied"
+        elif native_complete_support and row["complete_declared_coverage_and_reviewed_support"]:
+            pairing = "both_report_complete_support_within_own_contracts"
+        elif native_complete_support:
+            pairing = "native_complete_only"
+        elif row["complete_declared_coverage_and_reviewed_support"]:
+            pairing = "supplemental_complete_only"
+        else:
+            pairing = "neither_reports_complete_support"
+        rows.append({
+            "query_id": qid, "case_id": row["case_id"], "probe": row["probe"],
+            "native_status": ref["status"], "comparison_status": pairing,
+            "native_claim_counts": None if ref["status"] != "complete" else {
+                "extracted": ref["n_claims"], "supported": ref["supported"],
+                "unsupported": ref["unsupported"], "unassessed": ref["unassessed"],
+            },
+            "native_coverage_verified": ref["coverage_verified"] if ref["status"] == "complete" else None,
+            "supplemental_claim_status_counts": row["claim_status_counts"],
+            "supplemental_coverage_status_counts": row["coverage_status_counts"],
+            "supplemental_reference_sha256": row["reference_report_sha256"],
+            "declared_reviewer_overlap_count": len(native_reviewers & supplemental_reviewers),
+        })
+    states = ("response_unavailable", "supplemental_review_not_supplied",
+              "both_report_complete_support_within_own_contracts", "native_complete_only",
+              "supplemental_complete_only", "neither_reports_complete_support")
+    counts = Counter(row["comparison_status"] for row in rows)
+    by_probe = []
+    for probe in native.PROBES:
+        subset = [row for row in rows if row["probe"] == probe]
+        tally = Counter(row["comparison_status"] for row in subset)
+        by_probe.append({"probe": probe, "planned_query_count": len(subset),
+                         "comparison_status_counts": {state: tally[state] for state in states}})
+    return qual.seal(NATIVE_COMPARISON, {
+        "native_package_digest": package_pin, "native_plan_hash": native_pin,
+        "native_report_digest": verified["report_digest"], "native_tracepack_hash": trace_pin,
+        "design_sha256": design_pin, "inventory_sha256": inventory_pin,
+        "supplemental_report_sha256": bridge_receipt_pin,
+        "native_package_replayed": True, "supplemental_report_replayed": True,
+        "planned_query_count": len(rows),
+        "comparison_status_counts": {state: counts[state] for state in states},
+        "queries_with_declared_reviewer_overlap": sum(r["declared_reviewer_overlap_count"] > 0 for r in rows),
+        "queries": rows, "by_probe": by_probe,
+        "same_estimand_established": False, "native_reference_report_replaced": False,
+        "reference_independence_verified": False, "clinical_validation": False,
+        "population_inference": False, "canonical_requirements_satisfied": False,
+        "decision_grade": False, "deployment_authorized": False,
+        "limitations": [
+            "The original portable experimental evidence package is replayed unchanged.",
+            "Native and supplemental completeness indicators have different review contracts.",
+            "Reviewer identity overlap is declared metadata, not proof of actual independence.",
+            "Matched query descriptions are not a model performance effect or a clinical risk comparison.",
+        ],
+    })
+
+
+def verify_native_comparison(native_package, package_pin, design, design_pin, inventory, inventory_pin,
+                             evidence, bridge_receipt, bridge_receipt_pin, receipt, receipt_pin):
+    qual.open_envelope(receipt, NATIVE_COMPARISON, receipt_pin)
+    rebuilt = compare_native(native_package, package_pin, design, design_pin, inventory, inventory_pin,
+                             evidence, bridge_receipt, bridge_receipt_pin)
+    qual.require(qual.canonical(rebuilt) == qual.canonical(receipt),
+                 "native reference comparison does not replay")
+    return rebuilt
