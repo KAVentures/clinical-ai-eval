@@ -9,6 +9,7 @@ from . import citation_applicability as qual
 from . import citation_applicability_cli as io
 from . import citation_controlled_bridge as bridge
 from . import citation_controlled_provenance as provenance
+from . import citation_controlled_screening as screening
 
 
 def _args(p, names):
@@ -38,6 +39,20 @@ def parser():
             _args(cmd, ("policy", "policy-pin", "source-proof", "execution-proofs"))
         if name in ("verify", "provenance-verify"):
             _args(cmd, ("receipt", "receipt-pin"))
+    for name in ("screening-freeze", "screening-child", "screening-report", "screening-verify"):
+        cmd = subs.add_parser(name)
+        _args(cmd, ("native-plan", "native-pin", "design", "design-pin", "out"))
+        if name == "screening-freeze":
+            _args(cmd, ("evaluator-spec", "policy-spec"))
+            continue
+        _args(cmd, ("screening-design", "screening-pin", "tracepack", "trace-pin",
+                    "inventory", "inventory-pin"))
+        if name == "screening-child":
+            _args(cmd, ("query",))
+        else:
+            _args(cmd, ("evidence", "attempt-sets"))
+        if name == "screening-verify":
+            _args(cmd, ("receipt", "receipt-pin"))
     for name in ("compare-native", "verify-native-comparison"):
         cmd = subs.add_parser(name)
         _args(cmd, ("native-package", "package-pin", "design", "design-pin",
@@ -61,6 +76,18 @@ def _execute(a):
     pin = a.native_pin
     if action == "freeze":
         return bridge.freeze(plan, pin, io.read(a.spec))
+    if action.startswith("screening-"):
+        common = (plan, pin, io.read(a.design), a.design_pin)
+        if action == "screening-freeze":
+            return screening.freeze(*common, io.read(a.evaluator_spec), io.read(a.policy_spec))
+        args = (*common, io.read(a.screening_design), a.screening_pin, io.read(a.tracepack),
+                a.trace_pin, io.read(a.inventory), a.inventory_pin)
+        if action == "screening-child":
+            return screening.child_design(*args, a.query)
+        args = (*args, io.read(a.evidence), io.read(a.attempt_sets))
+        if action == "screening-report":
+            return screening.report(*args)
+        return screening.verify(*args, io.read(a.receipt), a.receipt_pin)
     args = (plan, pin, io.read(a.design), a.design_pin, io.read(a.tracepack), a.trace_pin)
     if action == "collect":
         return bridge.collect(*args, io.read(a.segments))
@@ -89,8 +116,11 @@ def main(argv=None):
     except (ValueError, TypeError, KeyError, OSError, RecursionError, RuntimeError):
         print("Controlled citation bridge refused; inspect private inputs.", file=sys.stderr)
         return 2
-    print(json.dumps({"schema": result["schema"], "sha256": result["sha256"],
-                      "research_only": True}, sort_keys=True))
+    if a.action == "screening-child":
+        metadata = {name+"_sha256": result[name]["sha256"] for name in ("plan", "comparison", "policy")}
+    else:
+        metadata = {"schema": result["schema"], "sha256": result["sha256"]}
+    print(json.dumps(dict(metadata, research_only=True), sort_keys=True))
     return 0
 
 
