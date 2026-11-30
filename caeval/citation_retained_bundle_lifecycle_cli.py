@@ -144,8 +144,9 @@ def _execute(a):
 def main(argv=None):
     a = parser().parse_args(argv)
     try:
+        private_dir.check_output_available(a.out)
         result = _execute(a)
-        io.write(a.out, result)
+        private_dir.write_private_file(a.out, result)
     except (ValueError, KeyError, TypeError, OSError, RecursionError):
         print("Bundle lifecycle operation refused; inspect private inputs.", file=sys.stderr)
         return 2

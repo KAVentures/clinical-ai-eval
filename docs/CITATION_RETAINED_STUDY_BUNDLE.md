@@ -323,3 +323,66 @@ Every scientific verification command still requires full original
 replay, and metadata that is consistent but scientifically altered
 must be refused during that replay. These checks do not prove
 authorship, clinical safety, provider identity or authorization.
+
+
+## Committed member validation and publication boundaries
+
+The private directory reader accepts an application-defined read order
+and an optional per-member validation callback. These are supplied by
+the calling code, not derived as filenames from receipt contents.
+The reader checks the complete fixed roster, regular-file properties
+and aggregate raw-byte budget before decoding any member. A successful
+callback never bypasses the final roster and file-identity checks.
+
+When an original manifest is available, the offline CLI checks each
+member against its exact role-bound canonical commitment immediately
+after decoding. Native study designs and collection inventory are
+checked before response plans and evaluator attempt sets. A changed
+native artifact must not cause unrelated later input files to be
+opened merely to discover an already-invalid study.
+
+For a protected reference snapshot, the native separation receipt,
+declared cutoff, access inventory and attestations are checked against
+the frozen attachment commitments before physician reference evidence.
+Matched snapshots contain only the evidence array. This ordering is
+an input minimization measure, not a new scientific validation rule.
+Full native study replay remains mandatory after successful loading.
+
+The bundle, investigation and lifecycle CLIs check that their selected
+output destination is absent and its existing parent is private before
+performing the requested operation. This check is not a reservation.
+Another process may create the destination afterward; final publication
+therefore uses exclusive creation independently of the early check.
+
+Single-file receipts now use the same private directory implementation
+as the existing indexed export. On supported POSIX platforms, the
+writer holds a descriptor for the original parent, creates the file
+exclusively relative to that descriptor, checks the created descriptor
+and final visible name, synchronizes the file and parent directory,
+and checks the original directory identity again. Partial writes are
+completed in a bounded loop. A write or synchronization failure does
+not produce a successful CLI receipt pin.
+
+Cleanup is best effort and targets only the file identity created by
+the writer. The code must not delete an intervening replacement.
+Another process with equivalent filesystem privileges may move a
+file, add a link or change a directory; these checks do not imply
+a secure vault, transaction, secure deletion, or complete protection
+against a malicious local administrator. The portable fallback uses
+exclusive creation and private path checks, without claiming
+descriptor-relative race protection or directory synchronization.
+
+When verifying a detached export against a selected pinned result,
+the original native projection is compared one role at a time.
+The total export budget can exceed the limit of one canonical JSON
+artifact, so serialization of the entire roster as an artificial
+single value would incorrectly refuse some bounded exports.
+The exact role roster and every individual receipt still have to match.
+
+The regression suite covers deterministic file substitution, parent
+replacement, short and failed writes, synchronization failures,
+occupied destinations, canonical size boundaries, ordered reads,
+changed native pins and protected audit commitments. CLI boundary
+tests use synthetic execution results to isolate publication behavior
+from clinical evaluation. They do not establish clinical validity or
+replace end-to-end integration testing.

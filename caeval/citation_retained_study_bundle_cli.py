@@ -47,19 +47,52 @@ def _roster(path, roles):
     return root
 
 
-def read_directory(path, roles):
+def read_directory(path, roles, *, order=None, validate=None):
     """Read fixed private roles on a stable directory descriptor when supported."""
-    return private_dir.read_directory(path, roles, MAX_DIRECTORY_BYTES)
+    return private_dir.read_directory(path, roles, MAX_DIRECTORY_BYTES, order=order, validate=validate)
 
 
-def _pre_inputs(path, scope):
-    return read_directory(path, (*bundle._schemas(scope), *bundle.PRE_ARRAYS))
+def _committed_reader(path, roles, entries, order):
+    """Check exact role commitments as each member is opened.
+
+    The caller has already checked the independently pinned manifest or
+    attachment header. No filename is selected by a supplied entry.
+    Final original scientific replay still uses the entire input roster.
+    """
+    entries = qual.array(entries, len(roles), len(roles))
+    expected = {}
+    for entry in entries:
+        name = entry["role"]
+        qual.require(isinstance(name, str) and name in roles and name not in expected,
+                     "invalid committed input role")
+        expected[name] = entry
+    qual.require(set(expected) == set(roles), "committed input roster differs")
+    def check(role, value):
+        row = expected[role]
+        actual = bundle._entry(role, value, row["native_schema"], row["native_sha256"])
+        bundle._same(actual, row, "committed study input differs from retained metadata")
+    return read_directory(path, roles, order=order, validate=check)
 
 
-def _reference_inputs(path, scope):
+def _pre_inputs(path, scope, manifest=None):
+    schemas = bundle._schemas(scope)
+    roles = (*schemas, *bundle.PRE_ARRAYS)
+    if manifest is None:
+        return read_directory(path, roles)
+    # Check all original native designs before response plans and raw
+    # evaluator attempts. Preserve their original canonical role hashes.
+    return _committed_reader(path, roles, manifest["payload"]["entries"], roles)
+
+
+def _reference_inputs(path, scope, attachment=None):
     roles = ("evidence",) if scope == "matched" else (
         "evidence", *bundle.AUDIT_ARRAYS, "as_of", "separation_receipt")
-    return read_directory(path, roles)
+    if attachment is None:
+        return read_directory(path, roles)
+    # In protected studies verify the frozen audit before physician
+    # reference evidence. Matched studies have just the evidence array.
+    order = roles if scope == "matched" else ("separation_receipt", "as_of", *bundle.AUDIT_ARRAYS, "evidence")
+    return _committed_reader(path, roles, attachment["payload"]["entries"], order)
 
 
 def _publish_export(path, result):
@@ -78,6 +111,19 @@ def _publish_export(path, result):
                  "invalid detached publication roster")
     detached.inspect(index, index["sha256"], files)
     return private_dir.publish_indexed_directory(root, files, index, MAX_DIRECTORY_BYTES)
+
+
+def _same_projected_files(actual, expected):
+    """Compare role-by-role, preserving the per-artifact canonical budget.
+
+    Detached transport has a larger aggregate byte limit than one JSON
+    artifact. Do not serialize the entire roster as one artificial value.
+    The original scientific replay still follows the projection check.
+    """
+    qual.require(isinstance(actual, dict) and set(actual) == set(expected),
+                 "detached receipt roster differs from selected study snapshot")
+    for role in sorted(expected):
+        bundle._same(actual[role], expected[role], "detached receipt differs from selected study snapshot")
 
 
 def _index_roles(index, pin):
@@ -380,7 +426,7 @@ def _change_header(a, scope, previous, current, prepared):
 
 
 def _snapshot_inputs(args, prefix, scope, header):
-    return {**header, "reference_inputs": _reference_inputs(getattr(args, prefix+"reference_dir"), scope)}
+    return {**header, "reference_inputs": _reference_inputs(getattr(args, prefix+"reference_dir"), scope, header["attachment"])}
 
 
 def _snapshot(args, prefix, scope):
@@ -417,7 +463,7 @@ def _execute(a):
     scope = p["scope"]
     bundle._schemas(scope)
     if action == "prepare":
-        return bundle.prepare(_pre_inputs(a.input_dir, scope), manifest, a.manifest_pin)
+        return bundle.prepare(_pre_inputs(a.input_dir, scope, manifest), manifest, a.manifest_pin)
     prepared = _stage_header(a.prepared, a.prepared_pin, scope, a.manifest_pin, manifest)
     # Before opening the raw study inputs, reject independently pinned
     # artifacts from a different study or snapshot. Full native replay
@@ -429,14 +475,14 @@ def _execute(a):
         prior = None
         if action == "verify-change":
             prior = _change_header(a, scope, previous, current, prepared)
-        common = (_pre_inputs(a.input_dir, scope), manifest, a.manifest_pin, prepared, a.prepared_pin)
+        common = (_pre_inputs(a.input_dir, scope, manifest), manifest, a.manifest_pin, prepared, a.prepared_pin)
         args = (*common, _snapshot_inputs(a, "previous_", scope, previous),
                 _snapshot_inputs(a, "current_", scope, current))
         if action == "compare-references":
             return bundle.compare_references(*args)
         return bundle.verify_change(*args, prior, a.receipt_pin)
     if action == "verify-prepared":
-        return bundle.verify_prepared(_pre_inputs(a.input_dir, scope), manifest, a.manifest_pin,
+        return bundle.verify_prepared(_pre_inputs(a.input_dir, scope, manifest), manifest, a.manifest_pin,
                                       prepared, a.prepared_pin)
     attachment = _attachment_header(a.attachment, a.attachment_pin, scope, a.prepared_pin)
     result = prior = None
@@ -455,9 +501,9 @@ def _execute(a):
             "reference_attachment_sha256": a.attachment_pin, "study_result_sha256": a.result_pin,
             "handoff_sha256": result["payload"]["handoff"]["sha256"],
         }, projected_index=expected_index)
-        bundle._same(export[1], projected, "detached receipt roster differs from selected study snapshot")
-    common = (_pre_inputs(a.input_dir, scope), manifest, a.manifest_pin, prepared, a.prepared_pin)
-    args = (*common, _reference_inputs(a.reference_dir, scope), attachment, a.attachment_pin)
+        _same_projected_files(export[1], projected)
+    common = (_pre_inputs(a.input_dir, scope, manifest), manifest, a.manifest_pin, prepared, a.prepared_pin)
+    args = (*common, _reference_inputs(a.reference_dir, scope, attachment), attachment, a.attachment_pin)
     if action == "export":
         return _publish_export(a.out_dir, detached.export(*args, result, a.result_pin))
     if action == "verify-export":
@@ -473,9 +519,10 @@ def _execute(a):
 def main(argv=None):
     a = parser().parse_args(argv)
     try:
+        private_dir.check_output_available(a.out_dir if a.action == "export" else a.out)
         result = _execute(a)
         if a.action != "export":
-            io.write(a.out, result)
+            private_dir.write_private_file(a.out, result)
     except (ValueError, KeyError, TypeError, OSError, RecursionError):
         print("Retained study bundle operation refused; inspect private inputs.", file=sys.stderr)
         return 2

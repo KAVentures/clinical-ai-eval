@@ -84,7 +84,7 @@ def _base_header(a):
 
 
 def _base_inputs(a, scope, header):
-    return (files._pre_inputs(a.input_dir, scope), *header)
+    return (files._pre_inputs(a.input_dir, scope, header[0]), *header)
 
 
 def _base_args(a):
@@ -245,8 +245,9 @@ def _execute(a):
 def main(argv=None):
     a = parser().parse_args(argv)
     try:
+        private_dir.check_output_available(a.out)
         result = _execute(a)
-        io.write(a.out, result)
+        private_dir.write_private_file(a.out, result)
     except (ValueError, KeyError, TypeError, OSError, RecursionError):
         print("Bundle investigation operation refused; inspect private inputs.", file=sys.stderr)
         return 2
