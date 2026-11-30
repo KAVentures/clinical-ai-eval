@@ -260,3 +260,93 @@ def test_resealed_report_cannot_add_canonical_authority(study):
     forged = qual.seal(bridge.REPORT, payload)
     with pytest.raises(ValueError, match="does not replay"):
         bridge.verify(*args, [], forged, forged["sha256"])
+
+
+def native_package(study):
+    """Build the existing canonical portable experimental evidence fixture."""
+    from caeval import experimental_evidence as portable
+    from caeval import formal_review as formal
+    p, traces, _ = study
+    fixture = NativeFixture()
+    fixture.setUp()
+    try:
+        # Use the exact same native inputs, not a separately generated trace.
+        fixture.plan = p
+        fixture.traces = traces
+        binding = fixture.prepare()
+        for reviewer in ("doctor-a", "doctor-b"):
+            fixture.submit(reviewer, fixture.filled(reviewer))
+        records = {rid: formal._json(fixture.root/"submissions"/(rid+".json"))
+                   for rid in binding["reviewers"]}
+        original = native.analyze(fixture.root)
+        return portable.build("citation", p, traces, binding, records, original)
+    finally:
+        fixture.doCleanups()
+
+
+def compare(study, args, evidence):
+    package = native_package(study)
+    receipt = bridge.report(*args, evidence)
+    parameters = (package, package["digest"], args[2], args[3], args[6], args[7],
+                  evidence, receipt, receipt["sha256"])
+    result = bridge.compare_native(*parameters)
+    assert bridge.verify_native_comparison(*parameters, result, result["sha256"]) == result
+    return result["payload"]
+
+
+def test_native_portable_reference_is_replayed_without_claim_promotion(study):
+    p, traces, spec = study
+    args = collect(*study)
+    evidence = [proof(args, row["query_id"],
+                      "does_not_support" if row["probe"] == "citation_does_not_support" else "supports")
+                for row in p["queries"]]
+    result = compare(study, args, evidence)
+    assert result["comparison_status_counts"]["both_report_complete_support_within_own_contracts"] == 1
+    assert result["comparison_status_counts"]["neither_reports_complete_support"] == 3
+    assert result["queries_with_declared_reviewer_overlap"] == 0
+    assert result["native_package_replayed"] and result["supplemental_report_replayed"]
+    for field in ("same_estimand_established", "native_reference_report_replaced",
+                  "reference_independence_verified", "clinical_validation",
+                  "population_inference", "canonical_requirements_satisfied",
+                  "decision_grade", "deployment_authorized"):
+        assert not result[field]
+
+
+def test_declared_reviewer_overlap_and_missing_supplement_are_visible(study):
+    p, traces, spec = study
+    for row in spec["query_scopes"]:
+        row["roles"]["coverage"][0] = "doctor-a"
+    args = collect(*study)
+    result = compare(study, args, [])
+    assert result["comparison_status_counts"]["supplemental_review_not_supplied"] == 4
+    assert result["queries_with_declared_reviewer_overlap"] == 4
+    assert not result["reference_independence_verified"]
+
+
+def test_native_and_supplemental_contracts_can_disagree(study):
+    p, traces, spec = study
+    # Native report has no effective/expiry date gate. The supplemental
+    # report explicitly treats the baseline source as expired.
+    spec["source_metadata"][0]["expires_on"] = spec["as_of"]
+    args = collect(*study)
+    result = compare(study, args, [proof(args, p["queries"][0]["query_id"])])
+    assert result["comparison_status_counts"]["native_complete_only"] == 1
+    assert result["comparison_status_counts"]["supplemental_review_not_supplied"] == 3
+    assert not result["same_estimand_established"]
+
+
+def test_native_comparison_rejects_changed_package_or_receipt(study):
+    args = collect(*study)
+    package = native_package(study)
+    receipt = bridge.report(*args, [])
+    parameters = [package, package["digest"], args[2], args[3], args[6], args[7],
+                  [], receipt, receipt["sha256"]]
+    result = bridge.compare_native(*parameters)
+    payload = copy.deepcopy(result["payload"])
+    payload["clinical_validation"] = True
+    forged = qual.seal(bridge.NATIVE_COMPARISON, payload)
+    with pytest.raises(ValueError, match="does not replay"):
+        bridge.verify_native_comparison(*parameters, forged, forged["sha256"])
+    parameters[1] = d("different package")
+    with pytest.raises(ValueError):
+        bridge.compare_native(*parameters)
