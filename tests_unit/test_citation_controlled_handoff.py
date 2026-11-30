@@ -232,3 +232,34 @@ def test_complete_batch_inventory_can_satisfy_handoff_roster(study):
     assert p["components"]["screening_attempts"]["retained_invalid_task_count"]==0
     assert not p["clinical_validation"]
     assert not p["deployment_authorized"]
+
+
+def test_locked_screening_presentation_is_retained_in_handoff(study):
+    from tests_unit.test_citation_controlled_presentation import roster
+    from tests_unit.test_citation_controlled_screening import make_batch_attempts
+    args=list(fixture(study))
+    package,_,bd,bp,hd,_,inventory,ip,evidence=args[:9]
+    screen_proof=args[-1]
+    prior=screen_proof["design"]["payload"]
+    native=package["plan"]
+    sd=screening.freeze(native,native["plan_hash"],bd,bp,prior["evaluator_spec"],
+                        prior["policy_spec"],roster())
+    screen_args=(native,native["plan_hash"],bd,bp,sd,sd["sha256"],
+                 package["responses"],args[11]["payload"]["native_tracepack_hash"],inventory,ip)
+    for row in screen_proof["attempt_sets"]:
+        qid=row["query_id"]
+        row["evaluators"]=[make_batch_attempts(screen_args,qid),
+                           make_attempts(screen_args,qid,"two")]
+    receipt=screening.report(*screen_args,evidence,screen_proof["attempt_sets"])
+    screen_proof.update(design=sd,receipt=receipt,receipt_sha256=receipt["sha256"])
+    spec=copy.deepcopy(hd["payload"]["spec"])
+    spec["screening_design_sha256"]=sd["sha256"]
+    hd=handoff.freeze(native,native["plan_hash"],bd,bp,spec)
+    args[4:6]=[hd,hd["sha256"]]
+    result=run(args)
+    component=result["components"]["screening_attempts"]
+    assert component["presentation_locked_by_design"]
+    assert component["presentation_roster_sha256"]==receipt["payload"]["presentation_roster_sha256"]
+    assert not component["prospective_presentation_registration_independently_verified"]
+    assert not result["clinical_validation"]
+    assert not result["deployment_authorized"]
