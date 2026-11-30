@@ -376,12 +376,193 @@ def _universe(view):
             view["distinct_exact_source_text_digest_count"])
 
 
+def _choose_two(value):
+    return value * (value - 1) // 2
+
+
+def _membership_bounds(versions, n):
+    """Bound actual per-key scope membership using occurrence counts.
+
+    A version may occur in multiple arms. Each catalog-only arm
+    requires at least one uncited occurrence, and each cited arm
+    requires at least one cited occurrence. Identity membership is
+    the union of its versions' memberships, not their sum.
+    """
+    by_version = {}
+    cited_versions = {}
+    for key, row in versions.items():
+        k = _count(row["distinct_target_arm_count"], n, 1)
+        cited = row["cited_catalog_occurrence_count"]
+        uncited = row["uncited_catalog_occurrence_count"]
+        lo = max(int(cited > 0), k-uncited)
+        hi = min(k, cited)
+        qual.require(0 <= lo <= hi, "detached lineage cited arm membership is impossible")
+        by_version[key] = (k, k)
+        cited_versions[key] = (lo, hi)
+
+    def union(values):
+        return max(v[0] for v in values), min(n, sum(v[1] for v in values))
+
+    ids = _identities(versions)
+    by_identity = {key: union([by_version[v] for v in values]) for key, values in ids.items()}
+    cited_identities = {key: union([cited_versions[v] for v in values]) for key, values in ids.items()}
+    return {"source_version_overlap": (by_version, cited_versions),
+            "source_identity_overlap": (by_identity, cited_identities)}
+
+
+def _arm_membership_checks(view, versions, arms, margins):
+    """Double count disclosed arm memberships and shared pairs.
+
+    Every version occurring in k arms contributes k to the sum of
+    per-arm distinct counts and choose(k,2) to the sum of pairwise
+    intersections. This is exact for catalog version memberships.
+    Cited versions and identities provide only lower/upper bounds.
+    No unreported individual arm membership is invented.
+    """
+    n = len(arms)
+    if n < 2:
+        return
+    bounds = _membership_bounds(versions, n)
+    for name, rosters in bounds.items():
+        for i, roster in enumerate(rosters):
+            kind = ("catalog", "cited_catalog")[i]
+            total = sum(margins[arm,name][i] for arm in arms)
+            shared = 0
+            lo = sum(a for a,b in roster.values())
+            hi = sum(b for a,b in roster.values())
+            pair_lo = sum(_choose_two(a) for a,b in roster.values())
+            pair_hi = sum(_choose_two(b) for a,b in roster.values())
+            forced = sum(a == n for a,b in roster.values())
+            possible = sum(b >= 2 for a,b in roster.values())
+            qual.require(lo <= total <= hi, "detached lineage arm membership total differs")
+            for row in view["target_arm_overlap"]:
+                count = row[name][kind]["shared_distinct_key_count"]
+                qual.require(forced <= count <= possible, "detached lineage arm pair membership outside bounds")
+                shared += count
+            qual.require(pair_lo <= shared <= pair_hi,
+                         "detached lineage shared arm membership total differs")
+
+
+def _global_variant_values(versions, details, key, index):
+    if index == 3:
+        return {s for s in native.STATES if versions[key]["catalog_currency_state_counts"][s]}
+    if key in details[index]:
+        return details[index][key][1]
+    return None
+
+
+def _observe(mapping, key, value, message):
+    qual.require(key not in mapping or mapping[key] == value, message)
+    mapping[key] = value
+
+
+def _arm_variant_checks(view, versions, details):
+    """Check disclosed scope-specific version counts and variant sets.
+
+    The native report only provides a variant set for scopes that
+    differ. Reconcile all such disclosures against their containing
+    version, including repeated appearances across pair comparisons.
+    Equal or absent comparisons do not reveal singleton digest values.
+    """
+    counts = defaultdict(dict)
+    variants = defaultdict(dict)
+    pairs = {}
+    for comparison in view["target_arm_shared_version_differences"]:
+        a, b = comparison["first"], comparison["second"]
+        for index, field in enumerate(comparison["by_version_field"]):
+            observed = set()
+            pairs[a,b,index] = observed
+            for row in field["differing_versions"]:
+                key = row["source_version_sha256"]
+                qual.require(key in versions, "detached lineage arm conflict has unknown version")
+                parent = versions[key]
+                qual.require(parent["distinct_target_arm_count"] >= 2,
+                             "detached lineage arm conflict version occurs in one arm")
+                observed.add(key)
+                actual_sets = []
+                for name, prefix in ((a,"first"), (b,"second")):
+                    n = row[prefix+"_catalog_occurrence_count"]
+                    c = row[prefix+"_citation_pair_count"]
+                    vals = set(row[prefix+"_distinct_values"])
+                    qual.require(n <= parent["catalog_occurrence_count"] and c <= parent["citation_pair_count"],
+                                 "detached lineage arm conflict exceeds containing version")
+                    qual.require(len(vals) <= _variant_size(parent,index),
+                                 "detached lineage arm variant cardinality exceeds containing version")
+                    allowed = _global_variant_values(versions, details, key, index)
+                    if allowed is not None:
+                        qual.require(vals <= allowed, "detached lineage arm variant not in containing version")
+                    _observe(counts[key], name, (n,c), "detached lineage arm version counts differ across comparisons")
+                    _observe(variants[key,index], name, vals,
+                             "detached lineage arm variant sets differ across comparisons")
+                    actual_sets.append(vals)
+                qual.require(len(actual_sets[0] | actual_sets[1]) <= _variant_size(parent,index),
+                             "detached lineage arm variant union exceeds containing version")
+
+    for key, observed in counts.items():
+        parent = versions[key]
+        missing = parent["distinct_target_arm_count"] - len(observed)
+        total_n = sum(value[0] for value in observed.values())
+        total_c = sum(value[1] for value in observed.values())
+        qual.require(missing >= 0 and total_n + missing <= parent["catalog_occurrence_count"] and
+                     total_c <= parent["citation_pair_count"],
+                     "detached lineage disclosed arm version membership exceeds containing version")
+        if missing == 0:
+            qual.require(total_n == parent["catalog_occurrence_count"] and
+                         total_c == parent["citation_pair_count"],
+                         "detached lineage complete arm version counts differ")
+
+    for (key,index), observed in variants.items():
+        parent = versions[key]
+        union = set().union(*observed.values())
+        unseen_n = parent["catalog_occurrence_count"] - sum(counts[key][name][0] for name in observed)
+        size = _variant_size(parent,index)
+        qual.require(len(union) <= size <= len(union)+unseen_n,
+                     "detached lineage arm variant union cardinality differs")
+        if len(observed) == parent["distinct_target_arm_count"]:
+            qual.require(len(union) == size, "detached lineage complete arm variant union differs")
+        # A conflict may be omitted only if the two known value sets
+        # actually agree. Unknown scopes cannot be reconstructed here.
+        for a,b in combinations(sorted(observed),2):
+            qual.require((key in pairs[a,b,index]) == (observed[a] != observed[b]),
+                         "detached lineage known arm variant difference roster differs")
+
+
+def _protected_version_identity(versions):
+    seen = {}
+    for view in versions.values():
+        for key,row in view.items():
+            _observe(seen,key,row["source_identity_sha256"],
+                     "detached lineage shared version declared identity differs across partitions")
+
+
+def _protected_text_margins(overlap, views):
+    """The native partition summaries disclose exact catalog text counts.
+
+    Cited distinct text counts are not independently disclosed. Bound
+    them using the number of cited and uncited catalog occurrences.
+    """
+    for row in overlap:
+        value = row["exact_text_digest_overlap"]
+        for label,prefix in ((row["first"],"first"), (row["second"],"second")):
+            scope = views[label]
+            n = scope["distinct_exact_source_text_digest_count"]
+            roster = scope["catalog_and_cited_occurrences"]
+            field = prefix+"_distinct_key_count"
+            _equal(value["catalog"][field], n, "detached lineage protected text catalog margin differs")
+            count = value["cited_catalog"][field]
+            lo = max(int(roster["cited_catalog_occurrence_count"]>0), n-roster["uncited_catalog_occurrence_count"])
+            hi = min(n,roster["cited_catalog_occurrence_count"])
+            qual.require(lo <= count <= hi, "detached lineage protected cited text margin outside bounds")
+
+
 def check_view(view, arms):
     versions = _version_index(view)
     details = _issue_details(view, versions, _identities(versions))
     counts = _scope_counts(view["cells"], arms, "arm_id")
-    _comparisons(view["target_arm_overlap"], view["target_arm_shared_version_differences"],
-                 arms, counts, _universe(view))
+    margins = _comparisons(view["target_arm_overlap"], view["target_arm_shared_version_differences"],
+                           arms, counts, _universe(view))
+    _arm_membership_checks(view, versions, arms, margins)
+    _arm_variant_checks(view, versions, details)
     return versions, details
 
 
@@ -390,6 +571,7 @@ def check_protected(payload, partitions):
     qual.require(set(partitions) == set(labels), "detached lineage protected comparison roster differs")
     views = {name: partitions[name] for name in labels}
     versions = {name: _version_index(view) for name, view in views.items()}
+    _protected_version_identity(versions)
     details = {name: _issue_details(view, versions[name], _identities(versions[name]))
                for name, view in views.items()}
     counts = {name: [view["catalog_and_cited_occurrences"]["catalog_occurrence_count"],
@@ -399,3 +581,4 @@ def check_protected(payload, partitions):
     _comparisons(payload["cross_protected_partition_overlap"],
                  payload["cross_protected_partition_shared_version_differences"],
                  labels, counts, universe, versions, details)
+    _protected_text_margins(payload["cross_protected_partition_overlap"], views)
