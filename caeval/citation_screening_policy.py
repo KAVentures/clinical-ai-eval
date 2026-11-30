@@ -106,7 +106,13 @@ def _route(policy, predictions):
 
 def _metric(tasks, references, routes):
     c = Counter((references[key], routes[key]) for key in tasks)
-    n = len(tasks)
+    return _metric_counts(c, len(tasks))
+
+
+def _metric_counts(c, n):
+    qual.integer(n, 0, ev.MAX_TASKS)
+    qual.require(all(r in ev.REFERENCES and route in ROUTES and type(v) is int and v >= 0
+                     for (r, route), v in c.items()), "invalid reference/route cell counts")
     adverse = sum(c["adverse", route] for route in ROUTES)
     nonadverse = sum(c["nonadverse", route] for route in ROUTES)
     unknown = sum(c["unknown", route] for route in ROUTES)
