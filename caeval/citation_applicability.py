@@ -307,6 +307,7 @@ def packet(plan, expected, reviewer):
         ]
     return seal(PACKET, {"plan_sha256": expected, "reviewer": reviewer, "role": role,
                          "scope": p["scope"], "tasks": tasks,
+                         "response_context": p["response"] if role == "coverage" else None,
                          "research_only": True})
 
 
@@ -505,6 +506,9 @@ def report(plan, expected, submissions):
             row["coverage_status"] in ("complete", "not_clinical") for row in coverage),
         "all_mapped_claims_reviewed_support": bool(claims) and all(
             row["status"] == "reviewed_support_within_declared_scope" for row in claims),
+        "complete_declared_coverage_and_reviewed_support": bool(claims) and not missing_reviewers
+        and all(row["coverage_status"] in ("complete", "not_clinical") for row in coverage)
+        and all(row["status"] == "reviewed_support_within_declared_scope" for row in claims),
         "source_metadata_independently_verified": False,
         "reviewer_identity_authenticated": False,
         "clinical_validation": False, "decision_grade": False, "deployment_authorized": False,
