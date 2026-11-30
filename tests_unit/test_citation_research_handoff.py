@@ -232,3 +232,42 @@ def test_batched_artifact_replays_through_existing_dossier(tmp_path,partial_batc
     assert result["all_required_artifact_components_replayed"]==(not partial_batch)
     assert not result["clinical_validation"]
     assert not result["deployment_authorized"]
+
+
+@pytest.mark.parametrize("partial_batch",[False,True])
+def test_third_reader_batch_replays_in_original_dossier(tmp_path,partial_batch):
+    from caeval import citation_third_reader_batches as batch
+    from tests_unit.test_citation_third_reader_batches import submissions
+    design,pack,args=fixture(tmp_path)
+    p=pack["payload"]["plan"]
+    primary=pack["payload"]["submissions"]
+    reference=pack["payload"]["report"]
+    pin=args["plan_pin"]
+    ref_pin=args["reference_pin"]
+    proof=args["supplements"]["third_reader"]
+    z=proof["design"]
+    assemblies=[]
+    for role in ("coverage","source"):
+        m=batch.freeze(p,pin,z,z["sha256"],role,1,4096)
+        params=(p,pin,z,z["sha256"],m,m["sha256"])
+        items=submissions(params)
+        if partial_batch and role=="source":
+            items.pop()
+        result=batch.assemble(*params,items)
+        receipt,submission=result["receipt"],result["submission"]
+        assemblies.append({"manifest":m,"manifest_sha256":m["sha256"],
+                           "batch_submissions":items,"receipt":receipt,
+                           "receipt_sha256":receipt["sha256"],"submission":submission,
+                           "submission_sha256":None if submission is None else submission["sha256"]})
+    replication=batch.replication(p,pin,z,z["sha256"],primary,reference,ref_pin,assemblies)
+    receipt=replication["report"]
+    args["supplements"]["third_reader"]={"design":z,"assemblies":assemblies,
+                                        "receipt":receipt,"receipt_sha256":receipt["sha256"]}
+    result=report(design,pack,args)
+    component=result["components"]["third_reader"]
+    assert component["status"]==("partial_replay" if partial_batch else "replayed")
+    assert component["third_roles_supplied"]==(1 if partial_batch else 2)
+    assert component["batch_assembly_details"][1]["complete_batch_roster"]==(not partial_batch)
+    assert result["all_required_artifact_components_replayed"]==(not partial_batch)
+    assert not result["clinical_validation"]
+    assert not result["deployment_authorized"]
