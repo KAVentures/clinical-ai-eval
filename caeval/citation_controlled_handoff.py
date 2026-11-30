@@ -136,7 +136,7 @@ def _screening(spec, common, evidence, proof, reference_pin):
     for row in inventory:
         parse.update(row["retained_attempt_parse_state_counts"])
     invalid = sum(count for state, count in parse.items() if state not in ("decoded", "unavailable"))
-    return {
+    component = {
         "status": "replayed" if missing_inventories == 0 else "partial_replay",
         "screening_report_sha256": result["sha256"],
         "completed_response_evaluator_inventories_missing": missing_inventories,
@@ -144,6 +144,11 @@ def _screening(spec, common, evidence, proof, reference_pin):
         "retained_unavailable_task_count": parse["unavailable"],
         "retained_invalid_task_count": invalid,
     }
+    if "presentation_locked_by_design" in p:
+        component.update(presentation_locked_by_design=p["presentation_locked_by_design"],
+                         presentation_roster_sha256=p["presentation_roster_sha256"],
+                         prospective_presentation_registration_independently_verified=False)
+    return component
 
 
 def report(native_package, package_pin, bridge_design, bridge_pin, design, design_pin,
