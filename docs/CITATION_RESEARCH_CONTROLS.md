@@ -136,3 +136,12 @@ changes, stale observations, protected-only metrics and replay tampering.
 Full repository CI and independent clinical studies remain required.
 The local environment could not resolve github.com during Git checkout.
 No successful full test-suite execution or clinical validation is claimed.
+
+
+The extracted routing and mathematical kernels were executed locally using
+the copied committed function bodies and a minimal validation shim:
+83,720 routing patterns, 7,381 reference/route rosters through four tasks,
+and 20,440 paired reference/route rosters through three tasks. All passed
+independent enumeration checks. Equivalent exhaustive tests are committed
+against the real module interfaces. This extracted-kernel result is not
+execution of the complete repository or its committed pytest suites.
