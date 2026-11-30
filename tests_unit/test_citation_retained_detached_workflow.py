@@ -260,7 +260,7 @@ def test_preflight_cannot_finish_partial_roster(native_history):
 def test_index_commitments_must_match_history_even_with_resealed_plan(native_history):
     value, inputs = fixture(native_history, exact=False)
     spec = spec_of(value)
-    spec["snapshot_index_sha256s"][1] = native_history["a"][1]
+    spec["snapshot_index_sha256s"][3] = d("different final index")
     bad = plan.freeze(spec)
     with pytest.raises(ValueError, match="history index sequence"):
         build(bad, inputs)
