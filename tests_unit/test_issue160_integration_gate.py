@@ -1,0 +1,309 @@
+"""Read-only integration gate exercised against actual disposable Git histories."""
+import copy
+import itertools
+import json
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from tools import issue160_integration_gate as gate
+
+
+def git(root, *args, env=None, data=None):
+    return subprocess.run(["git", "-C", str(root), *args], input=data, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, check=True, env=env).stdout.decode("ascii").strip()
+
+
+def commit(root, name):
+    git(root, "add", "-A")
+    git(root, "commit", "-m", name)
+    return git(root, "rev-parse", "HEAD")
+
+
+def write(root, path, text):
+    p = root / path
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text, encoding="utf-8")
+
+
+@pytest.fixture
+def repository(tmp_path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    git(root, "init", "-q")
+    git(root, "config", "user.name", "Synthetic Integration Fixture")
+    git(root, "config", "user.email", "fixture@example.invalid")
+    git(root, "config", "core.autocrlf", "false")
+    git(root, "config", "core.filemode", "true")
+    for path in ("base.txt", "keep.txt", "delete-a.txt", "delete-b.txt", "same.txt", "mode.sh"):
+        write(root, path, "base\n")
+    return root, commit(root, "base")
+
+
+def branches(repository, *, conflict=False, prefix=False):
+    root, base = repository
+    git(root, "checkout", "-qb", "integration", base)
+    write(root, "native/new.txt", "native\n")
+    write(root, "base.txt", "native edit\n")
+    write(root, "same.txt", "identical edit\n")
+    (root / "delete-a.txt").unlink()
+    if prefix:
+        write(root, "prefix", "file\n")
+    integration = commit(root, "integration")
+    git(root, "checkout", "-qb", "protected", base)
+    write(root, "research/new.txt", "protected\n")
+    write(root, "same.txt", "identical edit\n")
+    (root / "delete-b.txt").unlink()
+    git(root, "update-index", "--chmod=+x", "mode.sh")
+    # The worktree mode must match the index on POSIX. On Windows the
+    # explicit Git index mode is authoritative and core.filemode=false.
+    if os.name == "posix":
+        (root / "mode.sh").chmod(0o755)
+    else:
+        git(root, "config", "core.filemode", "false")
+    if conflict:
+        write(root, "base.txt", "protected edit\n")
+    if prefix:
+        write(root, "prefix/child.txt", "child\n")
+    protected = commit(root, "protected")
+    return root, base, integration, protected
+
+
+def candidate(root, tree, parents, name="combined"):
+    """Construct an exact fixture commit without resolving the real checkout."""
+    index = root.parent / "candidate-index"
+    index.unlink(missing_ok=True)
+    env = dict(os.environ, GIT_INDEX_FILE=str(index))
+    git(root, "read-tree", "--empty", env=env)
+    data = b"".join((entry["mode"] + " " + entry["oid"] + "\t" + path).encode("utf-8") + b"\0"
+                    for path, entry in sorted(tree.items()))
+    git(root, "update-index", "-z", "--index-info", env=env, data=data)
+    oid = git(root, "write-tree", env=env)
+    args = ["commit-tree", oid]
+    for parent in parents:
+        args.extend(("-p", parent))
+    args.extend(("-m", name))
+    return git(root, *args)
+
+
+def spec(rows=(), history_mode="both_ancestors", history_basis_sha256=None):
+    return {"history_mode": history_mode, "history_basis_sha256": history_basis_sha256, "rows": list(rows)}
+
+
+def resolution(path, expected, basis="a" * 64):
+    return {"path": path, "expected": expected, "basis_sha256": basis}
+
+
+def actual_union(root, base, integration, protected):
+    g = gate.Git(root)
+    return gate.compare(*(g.tree(x) for x in (base, integration, protected)), g.object_format)["automatic_tree"]
+
+
+def test_exact_tree_union_and_unchanged_refs(repository):
+    root, base, integration, protected = branches(repository)
+    planned = gate.plan(root, base, integration, protected)
+    p = planned["payload"]
+    assert p["changed_path_counts"] == {"integration_only": 3, "protected_only": 3,
+                                        "identical_change": 1, "divergent_change": 0}
+    assert p["exact_automatic_union_available"] and p["unresolved_paths"] == []
+    union = actual_union(root, base, integration, protected)
+    assert "delete-a.txt" not in union and "delete-b.txt" not in union
+    assert union["mode.sh"]["mode"] == "100755"
+    merged = candidate(root, union, [integration, protected])
+    before = git(root, "show-ref"), git(root, "status", "--porcelain"), git(root, "rev-parse", "HEAD")
+    result = gate.check(root, planned, planned["sha256"], merged)["payload"]
+    assert result["source_content_gate_passed"] and result["exact_content_matches"]
+    assert result["required_ancestry_satisfied"] and all(result["ancestor_checks"].values())
+    assert result["candidate_tree_sha256"] == p["automatic_union_tree_sha256"]
+    assert result["differences"] == []
+    for key in ("candidate_code_executed", "full_integration_tests_verified", "ci_passed", "clinical_validation",
+                "security_review_verified", "merge_authorized", "deployment_authorized"):
+        assert result[key] is False
+    assert before == (git(root, "show-ref"), git(root, "status", "--porcelain"), git(root, "rev-parse", "HEAD"))
+
+
+@pytest.mark.parametrize("kind", ["lost_integration", "lost_protected", "undo_deletion", "mode", "extra", "content"])
+def test_exact_candidate_differences_do_not_pass(repository, kind):
+    root, base, integration, protected = branches(repository)
+    g = gate.Git(root)
+    p = gate.plan(root, base, integration, protected)
+    tree = actual_union(root, base, integration, protected)
+    if kind == "lost_integration":
+        del tree["native/new.txt"]
+    elif kind == "lost_protected":
+        del tree["research/new.txt"]
+    elif kind == "undo_deletion":
+        tree["delete-a.txt"] = g.tree(base)["delete-a.txt"]
+    elif kind == "mode":
+        tree["mode.sh"] = g.tree(base)["mode.sh"]
+    elif kind == "extra":
+        tree["unexpected.txt"] = tree["keep.txt"]
+    else:
+        tree["base.txt"] = g.tree(base)["base.txt"]
+    merged = candidate(root, tree, [integration, protected])
+    out = gate.check(root, p, p["sha256"], merged)["payload"]
+    assert not out["source_content_gate_passed"] and not out["exact_content_matches"]
+    assert len(out["differences"]) == 1 and out["required_ancestry_satisfied"]
+    assert out["differences"][0]["state"] in ("unexpected_candidate_path", "missing_candidate_path",
+                                                "candidate_content_or_mode_differs")
+
+
+def test_conflicts_and_independent_resolution_pins(repository):
+    root, base, integration, protected = branches(repository, conflict=True, prefix=True)
+    g = gate.Git(root)
+    p = gate.plan(root, base, integration, protected)
+    assert p["payload"]["unresolved_paths"] == ["base.txt", "prefix", "prefix/child.txt"]
+    assert p["payload"]["file_directory_conflicts"] == [{"file": "prefix", "descendant": "prefix/child.txt"}]
+    assert not p["payload"]["exact_automatic_union_available"]
+    tree = actual_union(root, base, integration, protected)
+    del tree["prefix"]
+    tree["base.txt"] = g.tree(integration)["base.txt"]
+    merged = candidate(root, tree, [integration, protected])
+    assert not gate.check(root, p, p["sha256"], merged)["payload"]["source_content_gate_passed"]
+    rows = [resolution("base.txt", tree["base.txt"]), resolution("prefix", None),
+            resolution("prefix/child.txt", tree["prefix/child.txt"])]
+    with pytest.raises(gate.GateError, match="every conflict"):
+        gate.freeze_resolutions(root, p, p["sha256"], spec(rows[:-1]))
+    with pytest.raises(gate.GateError, match="valid combined Git tree"):
+        gate.freeze_resolutions(root, p, p["sha256"], spec([rows[0], resolution("prefix", g.tree(integration)["prefix"]), rows[2]]))
+    frozen = gate.freeze_resolutions(root, p, p["sha256"], spec(rows))
+    assert all(r["kind"] == "conflict_resolution" for r in frozen["payload"]["rows"])
+    result = gate.check(root, p, p["sha256"], merged, frozen, frozen["sha256"])["payload"]
+    assert result["source_content_gate_passed"] and result["differences"] == []
+    assert not frozen["payload"]["external_review_verified_by_software"]
+    with pytest.raises(gate.GateError):
+        gate.check(root, p, p["sha256"], merged, frozen, "0" * 64)
+
+
+def test_explicit_integration_edits_and_content_only_mode(repository):
+    root, base, integration, protected = branches(repository)
+    p = gate.plan(root, base, integration, protected)
+    tree = actual_union(root, base, integration, protected)
+    tree["integration-notes.txt"] = tree["keep.txt"]
+    # A squash/rebase need not preserve both original commits as ancestors.
+    squashed = candidate(root, tree, [base])
+    rows = [resolution("integration-notes.txt", tree["integration-notes.txt"])]
+    strict = gate.freeze_resolutions(root, p, p["sha256"], spec(rows))
+    out = gate.check(root, p, p["sha256"], squashed, strict, strict["sha256"])["payload"]
+    assert out["exact_content_matches"] and not out["required_ancestry_satisfied"]
+    assert not out["source_content_gate_passed"]
+    with pytest.raises(gate.GateError):
+        gate.freeze_resolutions(root, p, p["sha256"], spec(rows, "content_only"))
+    reviewed = gate.freeze_resolutions(root, p, p["sha256"], spec(rows, "content_only", "b" * 64))
+    out = gate.check(root, p, p["sha256"], squashed, reviewed, reviewed["sha256"])["payload"]
+    assert out["source_content_gate_passed"] and not out["ancestor_checks"]["protected"]
+    assert out["history_mode"] == "content_only" and not out["merge_authorized"]
+    unrelated = candidate(root, tree, [])
+    assert not gate.check(root, p, p["sha256"], unrelated, reviewed, reviewed["sha256"])["payload"]["source_content_gate_passed"]
+
+
+@pytest.mark.parametrize("kind", ["duplicate", "no_change", "delete_absent", "wrong_basis", "bad_mode", "extra_field", "bad_path", "unknown_history"])
+def test_bad_resolution_specs(repository, kind):
+    root, base, integration, protected = branches(repository)
+    p = gate.plan(root, base, integration, protected)
+    tree = actual_union(root, base, integration, protected)
+    row = resolution("extra.txt", tree["keep.txt"])
+    s = spec([row])
+    if kind == "duplicate":
+        s["rows"].append(dict(row))
+    elif kind == "no_change":
+        row.update(path="keep.txt")
+    elif kind == "delete_absent":
+        row.update(expected=None)
+    elif kind == "wrong_basis":
+        row.update(basis_sha256="unknown")
+    elif kind == "bad_mode":
+        row["expected"] = dict(row["expected"], mode="040000")
+    elif kind == "extra_field":
+        row["approval"] = True
+    elif kind == "bad_path":
+        row["path"] = "../escape"
+    else:
+        s["history_mode"] = "ignore_everything"
+    with pytest.raises(gate.GateError):
+        gate.freeze_resolutions(root, p, p["sha256"], s)
+
+
+@pytest.mark.parametrize("field,value", [("clinical_validation", True), ("ci_passed", True),
+    ("exact_automatic_union_available", False), ("tree_path_counts", {}), ("unresolved_paths", ["invented"])])
+def test_resealed_plan_is_not_accepted_as_exact_source_evidence(repository, field, value):
+    root, base, integration, protected = branches(repository)
+    p = gate.plan(root, base, integration, protected)
+    forged = gate.seal(gate.PLAN, dict(p["payload"], **{field: value}))
+    with pytest.raises(gate.GateError, match="does not reproduce"):
+        gate.verify_plan(root, forged, forged["sha256"])
+
+
+@pytest.mark.parametrize("raw", [b"truncated", b"\0", b"100644 blob x\tfile\0",
+    b"040000 tree " + b"a" * 40 + b"\tx\0", b"100644 blob " + b"a" * 40 + b"\t../x\0",
+    b"100644 blob " + b"a" * 40 + b"\tbad\xff\0",
+    b"100644 blob " + b"a" * 40 + b"\t.git/config\0",
+    (b"100644 blob " + b"a" * 40 + b"\tx\0") * 2])
+def test_malformed_git_tree_output(raw):
+    with pytest.raises(gate.GateError):
+        gate.parse_tree(raw, "sha1")
+
+
+def test_tree_parser_preserves_modes_and_object_formats():
+    for fmt, oid in (("sha1", "a" * 40), ("sha256", "b" * 64)):
+        raw = b"".join((mode + " " + kind + " " + oid + "\t" + path).encode("utf-8") + b"\0"
+                       for mode, kind, path in (("100644", "blob", "ordinary"), ("100755", "blob", "executable"),
+                                                 ("120000", "blob", "link"), ("160000", "commit", "submodule")))
+        tree = gate.parse_tree(raw, fmt)
+        assert len(tree) == 4 and tree["link"]["mode"] == "120000" and tree["submodule"]["type"] == "commit"
+        assert gate._tree_digest(tree) == gate._tree_digest(dict(reversed(list(tree.items()))))
+
+
+def test_all_single_path_three_way_classifications():
+    options = (None, {"mode": "100644", "type": "blob", "oid": "a" * 40},
+               {"mode": "100755", "type": "blob", "oid": "a" * 40},
+               {"mode": "100644", "type": "blob", "oid": "b" * 40})
+    for b, i, p in itertools.product(options, repeat=3):
+        result = gate.compare(*({} if x is None else {"x": x} for x in (b, i, p)), "sha1")
+        if i == b and p == b:
+            assert not result["changes"] and result["automatic_tree"].get("x") == b
+        elif i == p:
+            assert result["changes"][0]["state"] == "identical_change"
+            assert result["automatic_tree"].get("x") == i
+        elif i == b:
+            assert result["changes"][0]["state"] == "protected_only"
+            assert result["automatic_tree"].get("x") == p
+        elif p == b:
+            assert result["changes"][0]["state"] == "integration_only"
+            assert result["automatic_tree"].get("x") == i
+        else:
+            assert result["unresolved_paths"] == ["x"] and result["changes"][0]["state"] == "divergent_change"
+
+
+def test_cli_exclusive_report_and_gate_failure(repository, tmp_path):
+    root, base, integration, protected = branches(repository)
+    prefix = ["--repository", str(root)]
+    out = tmp_path / "plan.json"
+    assert gate.main([*prefix, "plan", "--base", base, "--integration", integration,
+                      "--protected", protected, "--output", str(out)]) == 0
+    planned = gate.read_json(out)
+    assert gate.main([*prefix, "plan", "--base", base, "--integration", integration,
+                      "--protected", protected, "--output", str(out)]) == 2
+    assert gate.read_json(out) == planned
+    receipt = tmp_path / "fail.json"
+    args = [*prefix, "check", "--plan", str(out), "--plan-sha256", planned["sha256"]]
+    assert gate.main([*args, "--candidate", protected, "--output", str(receipt)]) == 3
+    assert not gate.read_json(receipt)["payload"]["source_content_gate_passed"]
+    assert gate.main([*args, "--candidate", "HEAD", "--output", str(tmp_path / "bad.json")]) == 2
+    merged = candidate(root, actual_union(root, base, integration, protected), [integration, protected])
+    passed = tmp_path / "passed.json"
+    assert gate.main([*args, "--candidate", merged, "--output", str(passed)]) == 0
+    assert gate.read_json(passed)["payload"]["source_content_gate_passed"]
+
+
+def test_json_rejects_duplicate_and_nonfinite_and_nonexclusive_write(tmp_path):
+    p = tmp_path / "input.json"
+    for raw in ('{"a":1,"a":2}', '{"x":NaN}', '{"x":Infinity}'):
+        p.write_text(raw, encoding="utf-8")
+        with pytest.raises(gate.GateError):
+            gate.read_json(p)
+    with pytest.raises(gate.GateError):
+        gate.write_json(p, {})
+    assert p.read_text() == '{"x":Infinity}'

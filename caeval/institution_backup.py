@@ -56,7 +56,10 @@ def _inventory(root):
     files={}
     dirs=[]
     total=0
-    for here,folders,names in os.walk(root,followlinks=False):
+    def failed_walk(exc):
+        # os.walk otherwise silently skips unreadable subdirectories.
+        raise buyer.BuyerError("workspace directory could not be enumerated") from exc
+    for here,folders,names in os.walk(root,followlinks=False,onerror=failed_walk):
         base=Path(here)
         for name in folders+names:
             p=base/name
@@ -119,7 +122,8 @@ def _read_file(source, expected, target=None):
 
 
 def _sqlite_check(root):
-    """Read-only integrity and active-work checks. No implicit crash recovery."""
+    """Read-only integrity and active-work checks. Return protected checkpoint if present."""
+    checkpoint=None
     for rel,table,column in (("institution/access.sqlite3",None,None),
                              ("evaluation-jobs/jobs.sqlite3","jobs","status"),
                              ("candidate-collections/collections.sqlite3","collections","state")):
@@ -136,6 +140,13 @@ def _sqlite_check(root):
             if conn.execute("PRAGMA quick_check").fetchall()!=[("ok",)]:
                 raise buyer.BuyerError("workspace database failed integrity check")
             if rel=="institution/access.sqlite3":
+                from . import oversight_native_inventory_checkpoint as protected
+                try:
+                    conn.execute("PRAGMA query_only=ON")
+                    conn.execute("BEGIN")
+                    checkpoint=protected.inspect_connection(conn)
+                except ValueError as exc:
+                    raise buyer.BuyerError("protected research metadata integrity failure") from exc
                 for name,column in (("conversation_jobs","status"),("monitoring_occurrences","state"),("research_collections","state")):
                     if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(name,)).fetchone():
                         if conn.execute("SELECT count(*) FROM "+name+" WHERE "+column+"='running'").fetchone()[0]:
@@ -148,6 +159,7 @@ def _sqlite_check(root):
             raise buyer.BuyerError("workspace database could not be verified") from exc
         finally:
             conn.close()
+    return checkpoint
 
 
 def _procurement_paths(root,source_root):
@@ -183,7 +195,16 @@ def _procurement_paths(root,source_root):
     return data if changed else None
 
 
-def _manifest(path):
+def _backup_pin(value):
+    if (not isinstance(value,str) or len(value)!=64
+            or any(c not in "0123456789abcdef" for c in value)):
+        raise buyer.BuyerError("invalid independently retained backup ID")
+    return value
+
+
+def _manifest(path,expected_backup_id=None):
+    if expected_backup_id is not None:
+        _backup_pin(expected_backup_id)
     p=path/MANIFEST
     if p.is_symlink() or not p.is_file() or p.stat().st_size>MAX_MANIFEST:
         raise buyer.BuyerError("missing or oversized backup manifest")
@@ -198,22 +219,40 @@ def _manifest(path):
         raw=f.read(MAX_MANIFEST+1)
     if len(raw)>MAX_MANIFEST:
         raise buyer.BuyerError("backup manifest exceeds limit")
-    doc=json.loads(raw.decode("utf-8"),object_pairs_hook=unique)
+    def invalid_constant(value):
+        raise buyer.BuyerError("nonfinite backup manifest value refused")
+    try:
+        doc=json.loads(raw.decode("utf-8"),object_pairs_hook=unique,
+                       parse_constant=invalid_constant)
+    except (ValueError,TypeError,RecursionError) as exc:
+        raise buyer.BuyerError("invalid backup manifest encoding or structure") from exc
     if not isinstance(doc,dict) or set(doc)!={"schema","source_root","directories","files","backup_id"} or doc["schema"]!=SCHEMA:
         raise buyer.BuyerError("unsupported backup manifest")
-    if buyer_plan._digest({k:v for k,v in doc.items() if k!="backup_id"})!=doc["backup_id"]:
-        raise buyer.BuyerError("backup manifest fingerprint mismatch")
+    _backup_pin(doc["backup_id"])
+    if expected_backup_id is not None and doc["backup_id"]!=expected_backup_id:
+        raise buyer.BuyerError("backup differs from independently retained ID")
     if not isinstance(doc["source_root"],str) or not Path(doc["source_root"]).is_absolute():
         raise buyer.BuyerError("invalid backup origin")
     if not isinstance(doc["directories"],list) or not isinstance(doc["files"],dict):
         raise buyer.BuyerError("invalid backup inventory")
     if len(doc["directories"])+len(doc["files"])>MAX_FILES:
         raise buyer.BuyerError("backup inventory limit exceeded")
-    if len(set(doc["directories"]))!=len(doc["directories"]):
-        raise buyer.BuyerError("duplicate backup directory")
     total=0
     for name in doc["directories"]:
         _relative(name)
+    if len(set(doc["directories"]))!=len(doc["directories"]):
+        raise buyer.BuyerError("duplicate backup directory")
+    directories=set(doc["directories"])
+    files=set(doc["files"])
+    if directories & files:
+        raise buyer.BuyerError("backup file and directory overlap")
+    for name in directories | files:
+        # Every non-root ancestor must be declared as a directory; no
+        # implicit filesystem structure or file/directory prefix conflicts.
+        path=_relative(name)
+        for parent in path.parents:
+            if parent!=PurePosixPath(".") and parent.as_posix() not in directories:
+                raise buyer.BuyerError("backup manifest directory ancestry incomplete")
     for name,entry in doc["files"].items():
         _relative(name)
         if (not isinstance(entry,dict) or set(entry)!={"bytes","sha256"}
@@ -224,12 +263,19 @@ def _manifest(path):
         total+=entry["bytes"]
     if total>MAX_TOTAL:
         raise buyer.BuyerError("backup size limit exceeded")
+    try:
+        actual_id=buyer_plan._digest({k:v for k,v in doc.items() if k!="backup_id"})
+    except (ValueError,TypeError,RecursionError) as exc:
+        raise buyer.BuyerError("backup manifest cannot be canonically encoded") from exc
+    if actual_id!=doc["backup_id"]:
+        raise buyer.BuyerError("backup manifest fingerprint mismatch")
     return doc
 
 
-def check(backup):
+def check(backup,*,expected_backup_id=None):
+    """Check exact bytes and optionally require an independently retained ID."""
     root=_path(backup)
-    doc=_manifest(root)
+    doc=_manifest(root,expected_backup_id)
     if {p.name for p in root.iterdir()}!={MANIFEST,"workspace"}:
         raise buyer.BuyerError("unexpected backup root inventory")
     workspace=root/"workspace"
@@ -274,24 +320,25 @@ def create(directory,output,*,services_stopped=False):
         doc["backup_id"]=buyer_plan._digest(doc)
         # The manifest is published last. Incomplete backups cannot verify.
         buyer._write_json(dest/MANIFEST,doc,create=True)
-        return check(dest)
+        return check(dest,expected_backup_id=doc["backup_id"])
     except BaseException:
         shutil.rmtree(dest)
         raise
 
 
-def restore(backup,destination,*,services_stopped=False):
+def restore(backup,destination,*,services_stopped=False,expected_backup_id=None):
     if services_stopped is not True:
         raise buyer.BuyerError("explicit confirmation of stopped services and workers required")
     root,dest=_path(backup),_path(destination)
     if _inside(root,dest) is not None or _inside(dest,root) is not None:
         raise buyer.BuyerError("restore destination must be outside backup")
-    result=check(root)
-    doc=_manifest(root)
+    result=check(root,expected_backup_id=expected_backup_id)
+    doc=_manifest(root,result["backup_id"])
     if doc["backup_id"]!=result["backup_id"]:
         raise buyer.BuyerError("backup changed before restore")
     source=root/"workspace"
     dirs,files=_inventory(source)
+    original_protected_checkpoint=_sqlite_check(source)
     dest.mkdir(mode=0o700)  # exclusive; never overwrite an existing workspace
     try:
         stage=dest/".restore-staging"
@@ -301,7 +348,7 @@ def restore(backup,destination,*,services_stopped=False):
         for rel,info in sorted(files.items()):
             if _read_file(source/rel,info,stage/rel)!=doc["files"][rel]:
                 raise buyer.BuyerError("backup changed during restore")
-        if check(root)["backup_id"]!=doc["backup_id"]:
+        if check(root,expected_backup_id=doc["backup_id"])["backup_id"]!=doc["backup_id"]:
             raise buyer.BuyerError("backup changed during restore")
         relocation=_procurement_paths(stage,Path(doc["source_root"]))
         if relocation is not None:
@@ -331,7 +378,8 @@ def restore(backup,destination,*,services_stopped=False):
                     conn.execute("UPDATE research_studies SET state='collection_cancelled' WHERE id IN (SELECT study FROM research_collections WHERE state='queued')")
                     conn.execute("UPDATE research_collections SET state='cancelled' WHERE state='queued'")
                 access._audit(conn,"local-admin","workspace-restored",doc["backup_id"])
-        _sqlite_check(stage)
+        if _sqlite_check(stage)!=original_protected_checkpoint:
+            raise buyer.BuyerError("protected metadata checkpoint changed during restore")
         buyer.load(stage)
         # Publish the root state file last, only after relocation and session
         # revocation have completed. Partial destinations cannot be opened.
