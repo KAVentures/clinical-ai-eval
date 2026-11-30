@@ -165,6 +165,8 @@ def _view(partition, previous, current, diagnostics):
                                        for d in ev.DOMAINS},
         "determinate_label_reversal_counts": {d: sum(r["determinate_label_reversal_counts"][d] for r in by_arm)
                                               for d in ev.DOMAINS},
+        "previous_reference_status_counts": previous["reference_status_counts"],
+        "current_reference_status_counts": current["reference_status_counts"],
         "by_arm": by_arm, "cells": children,
     }
 

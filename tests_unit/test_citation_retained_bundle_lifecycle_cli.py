@@ -28,7 +28,7 @@ def test_monitor_cli_native_baseline_and_history(tmp_path,scope,capsys):
     assert not roster["payload"]["reference_labels_consumed"]
     flags,snap=snapshot_flags(ws,common,prepared,refs,pin,"reference")
     args=[*common,*flags]
-    path,design=execute(ws,"freeze",[*args,*partition,"--spec",ws.put("monitor-spec",spec(expected))])
+    path,design=execute(ws,"freeze",[*args,*partition,"--spec",ws.put("monitor-spec",spec(expected))],"monitor-freeze")
     dargs=[*args,"--design",path,"--design-pin",design["sha256"]]
     checkpoints=[]
     for label,day in (("first",NEXT),("second",LATER)):

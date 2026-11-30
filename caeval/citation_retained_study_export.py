@@ -155,6 +155,9 @@ def _manifest_pins(manifest, scope):
         role = row["role"]
         qual.require(isinstance(role, str) and role in roles and role not in entries,
                      "invalid detached manifest role")
+        entries[role] = row
+    # Validate the complete role roster before interpreting any role-specific schema.
+    for role, row in entries.items():
         qual.require(row["native_schema"] == schemas.get(role), "detached manifest native schema differs")
         if role in schemas:
             qual.digest(row["native_sha256"])
@@ -163,7 +166,6 @@ def _manifest_pins(manifest, scope):
         qual.digest(row["role_bound_sha256"])
         qual.integer(row["canonical_bytes"], 0, qual.MAX_JSON)
         total += row["canonical_bytes"]
-        entries[role] = row
     qual.require(total == p["aggregate_canonical_input_bytes"], "detached manifest byte count differs")
     return {role: entries[role]["native_sha256"] for role in schemas}
 
