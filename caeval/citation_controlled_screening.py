@@ -17,6 +17,7 @@ from . import citation_applicability as qual
 from . import citation_controlled_bridge as bridge
 from . import citation_evaluator_comparison as ev
 from . import citation_evaluator_artifacts as artifacts
+from . import citation_evaluator_batches as batches
 from . import citation_evaluator_cohort as pooled
 from . import citation_evaluator_paired as paired
 from . import citation_screening_policy as routing
@@ -72,9 +73,16 @@ def child_design(native_plan, native_pin, bridge_design, bridge_pin, design, des
 
 
 def _attempt_inventory(rows, models):
-    out = bridge._index(rows, ("evaluator_id", "packet_sha256", "attempts"),
-                        "evaluator_id", ev.MAX_EVALUATORS)
-    qual.require(set(out) <= set(models), "unknown controlled evaluator")
+    out = {}
+    for row in qual.array(rows, ev.MAX_EVALUATORS):
+        qual.require(isinstance(row, dict), "invalid controlled evaluator inventory")
+        if "manifest" in row:
+            qual.fields(row, ("evaluator_id", "manifest", "manifest_sha256", "batch_attempts"))
+        else:
+            qual.fields(row, ("evaluator_id", "packet_sha256", "attempts"))
+        ident = qual.token(row["evaluator_id"])
+        qual.require(ident in models and ident not in out, "unknown or duplicate controlled evaluator")
+        out[ident] = row
     return out
 
 
@@ -93,18 +101,34 @@ def _outputs(plan, comparison, rows, models, budget):
     outputs, receipts = [], []
     total_bytes = 0
     for ident, row in sorted(by_model.items()):
-        total_bytes += _attempt_bytes(row["attempts"])
-        qual.require(total_bytes <= budget, "controlled screening raw artifact budget exceeded")
-        result = artifacts.replay(plan, plan["sha256"], comparison, comparison["sha256"],
-                                  ident, row["packet_sha256"], row["attempts"])
+        if "manifest" in row:
+            manifest = row["manifest"]
+            m = qual.open_envelope(manifest, batches.MANIFEST, row["manifest_sha256"])
+            qual.require(m.get("evaluator_id") == ident, "controlled batch evaluator differs")
+            for item in qual.array(row["batch_attempts"], batches.limits.MAX_BATCHES):
+                qual.fields(item, ("batch_index", "batch_packet_sha256", "attempts"))
+                total_bytes += _attempt_bytes(item["attempts"])
+                qual.require(total_bytes <= budget, "controlled screening raw artifact budget exceeded")
+            result = batches.replay(plan, plan["sha256"], comparison, comparison["sha256"],
+                                    manifest, row["manifest_sha256"], row["batch_attempts"])
+        else:
+            total_bytes += _attempt_bytes(row["attempts"])
+            qual.require(total_bytes <= budget, "controlled screening raw artifact budget exceeded")
+            result = artifacts.replay(plan, plan["sha256"], comparison, comparison["sha256"],
+                                      ident, row["packet_sha256"], row["attempts"])
         output = result["output"]
         receipt = result["receipt"]
         outputs.append({"output": output, "output_sha256": output["sha256"]})
-        receipts.append({
+        record = {
             "evaluator_id": ident, "output_sha256": output["sha256"],
             "artifact_receipt_sha256": receipt["sha256"],
             "parse_state_counts": receipt["payload"]["parse_state_counts"],
-        })
+        }
+        if "manifest" in row:
+            record.update(manifest_sha256=row["manifest_sha256"],
+                          complete_batch_attempt_roster=receipt["payload"]["complete_batch_attempt_roster"],
+                          missing_batch_indices=receipt["payload"]["missing_batch_indices"])
+        receipts.append(record)
     return outputs, receipts, total_bytes
 
 
@@ -113,6 +137,7 @@ def _bucket(models, policies):
             "policies": policy_pool._accumulator(policies),
             "parse": {ident: Counter() for ident in models},
             "supplied": Counter(), "missing": Counter(), "missing_tasks": Counter(),
+            "batched": Counter(), "incomplete_batches": Counter(),
             "reference_states": Counter(), "task_counts": Counter(),
             "excluded_source_states": Counter()}
 
@@ -135,7 +160,13 @@ def _add(bucket, child, comparison, policy, models, policies):
         ident = receipt["evaluator_id"]
         seen.add(ident)
         bucket["supplied"][ident] += 1
-        bucket["parse"][ident].update(receipt["parse_state_counts"])
+        parse = receipt["parse_state_counts"]
+        bucket["parse"][ident].update({s: parse[s] for s in artifacts.PARSE_STATES})
+        if "manifest_sha256" in receipt:
+            bucket["batched"][ident] += 1
+            if not receipt["complete_batch_attempt_roster"]:
+                bucket["incomplete_batches"][ident] += 1
+            bucket["missing_tasks"][ident] += parse["batch_not_supplied"]
     for ident in set(models) - seen:
         bucket["missing"][ident] += 1
         bucket["missing_tasks"][ident] += sum(planned.values())
@@ -154,12 +185,16 @@ def _summary(bucket, models, policies):
         qual.require(supplied + missing == known, "controlled evaluator response denominator differs")
         qual.require(sum(parse.values()) + missing_tasks == task_count,
                      "controlled evaluator task denominator differs")
-        artifacts_by_model.append({
+        record = {
             "evaluator_id": ident, "completed_responses_with_attempt_inventory": supplied,
             "completed_responses_without_attempt_inventory": missing,
             "tasks_without_attempt_inventory": missing_tasks,
             "retained_attempt_parse_state_counts": {state: parse[state] for state in artifacts.PARSE_STATES},
-        })
+        }
+        if bucket["batched"][ident]:
+            record.update(completed_responses_with_batched_attempt_inventory=bucket["batched"][ident],
+                          completed_responses_with_incomplete_batched_inventory=bucket["incomplete_batches"][ident])
+        artifacts_by_model.append(record)
     return {
         "planned_response_count": sum(states.values()),
         "response_reference_status_counts": {state: states[state] for state in REFERENCE_STATES},
