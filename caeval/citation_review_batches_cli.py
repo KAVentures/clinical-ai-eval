@@ -30,7 +30,7 @@ def _limits(p):
 def parser():
     p=argparse.ArgumentParser(description=__doc__)
     subs=p.add_subparsers(dest="action",required=True)
-    for name in ("freeze","packet","submit","assemble","verify","issue-custody","register-custody"):
+    for name in ("freeze","packet","submit","assemble","verify","issue-custody","register-custody","verify-custody"):
         cmd=subs.add_parser(name)
         _required(cmd,("plan","plan-pin","out"))
         if name in ("freeze","issue-custody"):
@@ -42,12 +42,14 @@ def parser():
             cmd.add_argument("--index",required=True,type=int)
         if name=="submit":
             _required(cmd,("batch-pin","rows"))
-        if name in ("assemble","verify","register-custody"):
+        if name in ("assemble","verify","register-custody","verify-custody"):
             _required(cmd,("batch-submissions",))
         if name=="verify":
             _required(cmd,("receipt","receipt-pin"))
             cmd.add_argument("--submission")
             cmd.add_argument("--submission-pin")
+        if name=="verify-custody":
+            _required(cmd,("events","head"))
         if name in ("issue-custody","register-custody"):
             _required(cmd,("db","head","actor","at"))
             cmd.add_argument("--confirm",required=True,action="store_true")
@@ -77,6 +79,12 @@ def _execute(a):
         return batch.verify(*common,items,io.read(a.receipt),a.receipt_pin,
                             None if a.submission is None else io.read(a.submission),
                             a.submission_pin)
+    if a.action=="verify-custody":
+        events=io.read(a.events)
+        if isinstance(events,dict):
+            qual.fields(events,("events","checkpoint"))
+            events=events["events"]
+        return custody.verify_batch_registration(plan,pin,events,a.head,manifest,a.manifest_pin,items)
     if a.action=="register-custody":
         return custody.register_batches(a.db,plan,pin,a.head,a.actor,a.at,
                                         manifest,a.manifest_pin,items)
