@@ -46,17 +46,22 @@ def _design(plan, plan_pin, design, design_pin):
     return p["spec"]
 
 
-def packet(plan, plan_pin, design, design_pin, role):
+def _packet_payload(plan, plan_pin, design, design_pin, role):
     spec = _design(plan, plan_pin, design, design_pin)
     qual.require(role in ("coverage", "source"), "unknown third-reader role")
     p = qual._plan(plan, plan_pin)
-    canonical = qual.packet(plan, plan_pin, p["roles"][role][0])["payload"]
-    return qual.seal(PACKET, {
+    canonical = qual._packet_payload(plan, plan_pin, p["roles"][role][0])
+    return {
         "plan_sha256": plan_pin, "design_sha256": design_pin,
         "reviewer": spec[role+"_reviewer"], "role": role,
         "scope": canonical["scope"], "tasks": canonical["tasks"],
         "response_context": canonical["response_context"], "research_only": True,
-    })
+    }
+
+
+def packet(plan, plan_pin, design, design_pin, role):
+    """Publish a bounded full packet; use third-reader batches for large rosters."""
+    return qual.seal(PACKET, _packet_payload(plan, plan_pin, design, design_pin, role))
 
 
 def _key(role, row):
@@ -65,10 +70,9 @@ def _key(role, row):
 
 
 def submit(plan, plan_pin, design, design_pin, role, reviewer, packet_pin, rows):
-    issued = packet(plan, plan_pin, design, design_pin, role)
-    p = issued["payload"]
+    p = _packet_payload(plan, plan_pin, design, design_pin, role)
     qual.require(qual.token(reviewer) == p["reviewer"], "third reviewer differs from roster")
-    qual.require(qual.digest(packet_pin) == issued["sha256"], "third packet differs")
+    qual.require(qual.digest(packet_pin) == qual._packet_pin(p, PACKET), "third packet differs")
     tasks = {_key(role, row): row for row in p["tasks"]}
     indexed = {}
     limit = qual.MAX_SEGMENTS if role == "coverage" else qual.MAX_PAIRS
@@ -98,6 +102,7 @@ def _third_submissions(plan, plan_pin, design, design_pin, submissions):
         qual.fields(p, ("plan_sha256", "design_sha256", "role", "reviewer",
                         "packet_sha256", "rows"))
         role = p["role"]
+        qual.require(role in ("coverage", "source"), "unknown third-reader role")
         qual.require(role not in out, "duplicate third-reader role")
         rebuilt = submit(plan, plan_pin, design, design_pin, role, p["reviewer"],
                          p["packet_sha256"], p["rows"])
