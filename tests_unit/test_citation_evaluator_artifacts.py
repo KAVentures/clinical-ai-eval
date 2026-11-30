@@ -152,3 +152,11 @@ def test_resealed_execution_authority_refused():
     with pytest.raises(ValueError):
         artifacts.verify(p,p["sha256"],z,z["sha256"],"one",packet["sha256"],rows,
                          output,output["sha256"],forged,forged["sha256"])
+
+
+@pytest.mark.parametrize("reason",[[],{},None,True,0,"unknown"])
+def test_malformed_failure_reason_uses_canonical_validation_error(reason):
+    p,z,packet,rows=fixture()
+    rows[0].update(attempt_status="unavailable",raw_response=None,failure_reason=reason)
+    with pytest.raises(qual.QualificationError,match="unavailable attempt requires reason"):
+        replay(p,z,packet,rows)
