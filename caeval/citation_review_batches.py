@@ -46,21 +46,22 @@ def _projection(payload, packet_pin, start, stop, index):
     }
 
 
-def _projected_size(payload, packet_pin, start, stop, index, task_sizes):
+def _projected_size(payload, packet_pin, start, stop, index, task_sizes,
+                    projection=_projection, schema=BATCH):
     """Exact encoded envelope length from independent task encodings.
 
     The constant hash placeholder has the same encoded length as an actual
     SHA-256 digest. Canonical encoding has no whitespace and task separators
     are exactly one byte. No oversized candidate batch is materialized.
     """
-    base = _projection(payload, packet_pin, start, start, index)
+    base = projection(payload, packet_pin, start, start, index)
     base["task_stop"] = stop
-    wrapper = {"schema": BATCH, "payload": base, "sha256": "0"*64}
+    wrapper = {"schema": schema, "payload": base, "sha256": "0"*64}
     return (len(qual.canonical(wrapper)) +
             sum(task_sizes[start:stop]) + max(0, stop-start-1))
 
 
-def _ranges(payload, packet_pin, max_tasks, max_bytes):
+def _ranges(payload, packet_pin, max_tasks, max_bytes, projection=_projection, schema=BATCH):
     tasks = payload["tasks"]
     sizes = [len(qual.canonical(row)) for row in tasks]
     prefix = [0]
@@ -68,7 +69,7 @@ def _ranges(payload, packet_pin, max_tasks, max_bytes):
         prefix.append(prefix[-1] + size)
     # Even an empty original task roster has one explicit empty batch.
     if not tasks:
-        size = _projected_size(payload, packet_pin, 0, 0, 0, sizes)
+        size = _projected_size(payload, packet_pin, 0, 0, 0, sizes, projection, schema)
         qual.require(size <= max_bytes, "empty reviewer packet exceeds batch budget")
         return [(0, 0)]
     ranges = []
@@ -79,7 +80,7 @@ def _ranges(payload, packet_pin, max_tasks, max_bytes):
         stop = start
         # Encode fixed context once per batch; only integer width, task
         # encodings and comma separators change as the end position grows.
-        base = _projected_size(payload,packet_pin,start,start,index,sizes)
+        base = _projected_size(payload,packet_pin,start,start,index,sizes,projection,schema)
         while stop < len(tasks) and stop-start < max_tasks:
             proposed = stop+1
             size = (base + len(str(proposed)) - len(str(start)) +
