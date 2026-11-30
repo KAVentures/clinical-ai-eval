@@ -124,7 +124,13 @@ def report(baseline,pin,observations,as_of):
         changed_events=0
         unavailable_events=0
         timeline=[]
+        prior_day=qual._day(spec["baseline_on"])
+        historical_stale_intervals=0
         for day,receipt,row in history:
+            observed_day=qual._day(day)
+            if (observed_day-prior_day).days>entry["max_observation_age_days"]+1:
+                historical_stale_intervals+=1
+            prior_day=observed_day
             changed=[]
             if row["state"]=="available":
                 changed=[field for field in FIELDS
@@ -154,9 +160,10 @@ def report(baseline,pin,observations,as_of):
             "latest_observation_sha256":None if latest is None else latest["observation_sha256"],
             "latest_observation_age_days":age,"observation_count":len(timeline),
             "historical_change_count":changed_events,"historical_unavailable_count":unavailable_events,
+            "historical_stale_interval_count":historical_stale_intervals,
             "historical_changed_fields":sorted(changed_fields),"timeline":timeline,
             "requalification_required_by_declared_change":bool(changed_events),
-            "unresolved_observation_gap":bool(unavailable_events) or state in
+            "unresolved_observation_gap":bool(unavailable_events or historical_stale_intervals) or state in
                 ("not_observed","stale","unavailable"),
             "qualification_extended":False,
         })
