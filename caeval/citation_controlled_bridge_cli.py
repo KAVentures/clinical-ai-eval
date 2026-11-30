@@ -8,6 +8,7 @@ import sys
 from . import citation_applicability as qual
 from . import citation_applicability_cli as io
 from . import citation_controlled_bridge as bridge
+from . import citation_controlled_provenance as provenance
 
 
 def _args(p, names):
@@ -18,7 +19,7 @@ def _args(p, names):
 def parser():
     p = argparse.ArgumentParser(description=__doc__)
     subs = p.add_subparsers(dest="action", required=True)
-    for name in ("freeze", "collect", "child-plan", "report", "verify"):
+    for name in ("freeze", "collect", "child-plan", "report", "verify", "provenance-report", "provenance-verify"):
         cmd = subs.add_parser(name)
         _args(cmd, ("native-plan", "native-pin", "out"))
         if name == "freeze":
@@ -33,7 +34,9 @@ def parser():
             _args(cmd, ("query",))
         if name in ("report", "verify"):
             _args(cmd, ("evidence",))
-        if name == "verify":
+        if name in ("provenance-report", "provenance-verify"):
+            _args(cmd, ("policy", "policy-pin", "source-proof", "execution-proofs"))
+        if name in ("verify", "provenance-verify"):
             _args(cmd, ("receipt", "receipt-pin"))
     for name in ("compare-native", "verify-native-comparison"):
         cmd = subs.add_parser(name)
@@ -64,6 +67,12 @@ def _execute(a):
     args = (*args, io.read(a.inventory), a.inventory_pin)
     if action == "child-plan":
         return bridge.child_plan(*args, a.query)
+    if action in ("provenance-report", "provenance-verify"):
+        args = (*args, io.read(a.policy), a.policy_pin, io.read(a.source_proof),
+                io.read(a.execution_proofs))
+        if action == "provenance-report":
+            return provenance.report(*args)
+        return provenance.verify(*args, io.read(a.receipt), a.receipt_pin)
     args = (*args, io.read(a.evidence))
     if action == "report":
         return bridge.report(*args)
