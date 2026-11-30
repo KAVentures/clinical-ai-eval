@@ -89,7 +89,8 @@ def _attempts(tasks,attempts):
             total+=len(raw)
             qual.require(total<=MAX_TOTAL_TEXT,"attempt artifact roster exceeds size limit")
         elif state=="unavailable":
-            qual.require(attempt["raw_response"] is None and attempt["failure_reason"] in FAILURE_REASONS,
+            qual.require(attempt["raw_response"] is None and isinstance(attempt["failure_reason"], str)
+                         and attempt["failure_reason"] in FAILURE_REASONS,
                          "unavailable attempt requires reason and no response text")
             raw=None
         else:
