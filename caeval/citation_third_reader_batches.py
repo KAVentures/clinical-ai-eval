@@ -180,6 +180,7 @@ def replication(plan, plan_pin, design, design_pin, primary, reference, referenc
         if result["submission"] is not None:
             submission = result["submission"]
             submissions.append({"submission": submission, "submission_sha256": submission["sha256"]})
+    submissions.sort(key=lambda item: item["submission"]["payload"]["role"])
     original = third.report(plan, plan_pin, design, design_pin, primary, reference, reference_pin, submissions)
     return {"report": original, "submissions": submissions,
             "batch_details": sorted(details, key=lambda row: row["role"])}
