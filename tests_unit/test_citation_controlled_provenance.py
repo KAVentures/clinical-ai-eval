@@ -159,3 +159,33 @@ def test_resealed_provenance_receipt_cannot_claim_authenticity(study):
     changed=qual.seal(provenance.SCHEMA,p)
     with pytest.raises(ValueError,match="does not replay"):
         provenance.verify(*args,changed,changed["sha256"])
+
+
+def test_retained_provenance_cli_replays_exact_native_prompt_and_catalog(study,tmp_path,capsys):
+    from caeval import citation_applicability_cli as io
+    from caeval import citation_controlled_bridge_cli as cli
+    tmp_path.chmod(0o700)
+    (native,np,design,dp,traces,tp,inventory,ip,z,zp,source,proofs)=fixture(study,failed=True)
+    def put(name,value):
+        path=tmp_path/name
+        io.write(path,value)
+        return str(path)
+    args=["--native-plan",put("native.json",native),"--native-pin",np,
+          "--design",put("design.json",design),"--design-pin",dp,
+          "--tracepack",put("traces.json",traces),"--trace-pin",tp,
+          "--inventory",put("inventory.json",inventory),"--inventory-pin",ip,
+          "--policy",put("policy.json",z),"--policy-pin",zp,
+          "--source-proof",put("source.json",source),
+          "--execution-proofs",put("execution-proofs.json",proofs)]
+    dest=str(tmp_path/"report.json")
+    assert cli.main(["provenance-report",*args,"--out",dest])==0
+    receipt=io.read(dest)
+    assert receipt["payload"]["source_catalog_replayed"]
+    assert receipt["payload"]["proof_status_counts"]["response_unavailable"]==1
+    verified=str(tmp_path/"verified.json")
+    assert cli.main(["provenance-verify",*args,"--receipt",dest,"--receipt-pin",
+                     receipt["sha256"],"--out",verified])==0
+    assert io.read(verified)==receipt
+    captured=capsys.readouterr()
+    assert "Fictional" not in captured.out+captured.err
+    assert str(tmp_path) not in captured.out+captured.err
