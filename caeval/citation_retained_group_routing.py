@@ -229,6 +229,12 @@ def _route_view(groups, domain, ident):
     }
 
 
+def _distribution(counter):
+    return [{"attainable_event_pairs": [
+                {"first": bool(s & 1), "second": bool(s & 2)} for s in _states(mask)],
+             "group_count": count} for mask, count in sorted(counter.items())]
+
+
 def _pair_view(groups, domain, first, second, event):
     lower = upper = outer_low = outer_high = 0
     masks = Counter()
@@ -247,16 +253,13 @@ def _pair_view(groups, domain, first, second, event):
         masks[mask] += 1
         outer_masks[full] += 1
     n = len(groups)
-    def distribution(counter):
-        return [{"attainable_event_pairs": [
-                    {"first": bool(s & 1), "second": bool(s & 2)} for s in _states(mask)],
-                 "group_count": count} for mask, count in sorted(counter.items())]
+
     return {
         "event": event,
         "known_task_roster_second_minus_first": _range(lower, upper, n),
         "all_planned_group_second_minus_first_outer_range": _range(outer_low, outer_high, n),
-        "known_task_roster_state_distribution": distribution(masks),
-        "all_planned_group_outer_state_distribution": distribution(outer_masks),
+        "known_task_roster_state_distribution": _distribution(masks),
+        "all_planned_group_outer_state_distribution": _distribution(outer_masks),
         "direction_is_not_policy_ranking": True,
     }
 
@@ -294,6 +297,87 @@ def _views(groups, arms, policies):
             for arm in sorted(arms)]
 
 
+
+def _matched_arm_mask(first, second, domain, ident, event, include_missing):
+    """Match the same declared group across different response arms.
+
+    Unlike a within-response policy comparison, references for different
+    arms describe different responses. Their unknown labels are not tied
+    together merely because the same clinical group generated both.
+    Cartesian completion is exact under unrestricted arm-specific
+    binary labels; no causal or clinical equivalence assumption is made.
+    """
+    def possibilities(group):
+        mask = group["single"].get((domain, ident, event), INITIAL)
+        if include_missing:
+            mask = _outer(mask, group["known_cells"] != group["planned_cells"])
+        return {int(bool(state & 1)) for state in _states(mask)}
+    result = 0
+    for a in possibilities(first):
+        for b in possibilities(second):
+            result |= 1 << (a | (b << 1))
+    return result
+
+
+def _matched_arm_event(first, second, domain, ident, event):
+    """Bounds for paired declared groups, keeping missing response cells."""
+    qual.require(set(first) == set(second), "matched arm group rosters differ")
+    low = high = outer_low = outer_high = 0
+    complete_pair = no_known_pair = 0
+    known_masks = Counter()
+    outer_masks = Counter()
+    for group_id in sorted(first):
+        a, b = first[group_id], second[group_id]
+        qual.require(a["planned_cells"] == b["planned_cells"],
+                     "matched arm group response rosters differ")
+        complete_pair += (a["known_cells"] == a["planned_cells"] and
+                          b["known_cells"] == b["planned_cells"])
+        no_known_pair += a["known_cells"] == b["known_cells"] == 0
+        mask = _matched_arm_mask(a, b, domain, ident, event, False)
+        outer = _matched_arm_mask(a, b, domain, ident, event, True)
+        l, h = _contrast_bounds(mask)
+        ol, oh = _contrast_bounds(outer)
+        low += l
+        high += h
+        outer_low += ol
+        outer_high += oh
+        known_masks[mask] += 1
+        outer_masks[outer] += 1
+    n = len(first)
+    return {
+        "event": event, "planned_matched_group_count": n,
+        "matched_groups_with_complete_both_arm_task_rosters": complete_pair,
+        "matched_groups_with_no_known_task_roster_in_either_arm": no_known_pair,
+        "known_task_roster_second_minus_first": _range(low, high, n),
+        "all_planned_group_second_minus_first_outer_range": _range(outer_low, outer_high, n),
+        "known_task_roster_state_distribution": _distribution(known_masks),
+        "all_planned_group_outer_state_distribution": _distribution(outer_masks),
+        "shared_reference_labels_assumed_across_arms": False,
+        "direction_is_not_model_ranking": True,
+    }
+
+
+def _matched_arm_views(groups, arms, policies):
+    indexed = {arm: {group: value for (a, group), value in groups.items() if a == arm}
+               for arm in arms}
+    results = []
+    for first, second in combinations(sorted(arms), 2):
+        a, b = indexed[first], indexed[second]
+        qual.require(set(a) == set(b), "matched arm group rosters differ")
+        results.append({
+            "first_arm": first, "second_arm": second,
+            "planned_matched_group_count": len(a),
+            "domains": {
+                domain: [{
+                    "policy_id": ident,
+                    "events": [_matched_arm_event(a, b, domain, ident, event) for event in EVENTS],
+                } for ident in sorted(policies)] for domain in DOMAINS
+            },
+            "causal_comparison_established": False,
+        })
+    return results
+
+
 def _limitations():
     return [
         "Declared groups are operator metadata, not necessarily independent encounters.",
@@ -301,6 +385,7 @@ def _limitations():
         "Known-roster ranges are sharp under unrestricted shared binary label completion, not statistical intervals.",
         "Unknown response task rosters use conservative outer sets; those states need not all be attainable.",
         "The same group in two target arms is not pooled as two independent observations.",
+        "Matched arm contrasts use distinct arm-specific response labels, not a shared reference.",
         "No reviewed task is assumed repaired, and no routing event is equated to patient harm.",
     ]
 
@@ -334,6 +419,7 @@ def report(cohort_design, cohort_pin, inventory, inventory_pin, evaluator_design
         "retained_report_sha256": retained_report_pin,
         "declared_group_count": len({u["group_id"] for u in units.values()}),
         "by_target_arm": views, "target_arms_pooled": False,
+        "matched_target_arm_diagnostics": _matched_arm_views(groups, arms, policies),
         **_authority(), "limitations": _limitations(),
     })
 
@@ -369,7 +455,8 @@ def protected_report(cohort_design, cohort_pin, inventory, inventory_pin, split,
                     if split_units[row["unit_id"]]["partition"] == partition}
         relevant = [row for row in evidence if cohort._key(row) in included]
         groups = _groups(locked, data, models, policies, units, relevant, included)
-        views.append({"partition": partition, "by_target_arm": _views(groups, arms, policies)})
+        views.append({"partition": partition, "by_target_arm": _views(groups, arms, policies),
+                      "matched_target_arm_diagnostics": _matched_arm_views(groups, arms, policies)})
     qual.require(sum(v["planned_response_cell_count"] for p in views for v in p["by_target_arm"]) ==
                  base["payload"]["protected_planned_cell_count"],
                  "group diagnostics differ from protected response denominator")
