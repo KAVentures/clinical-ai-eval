@@ -386,3 +386,80 @@ changed native pins and protected audit commitments. CLI boundary
 tests use synthetic execution results to isolate publication behavior
 from clinical evaluation. They do not establish clinical validity or
 replace end-to-end integration testing.
+
+
+## Detached evaluator, policy and supplement arithmetic
+
+Inspection reconciles every disclosed native evaluator prediction and
+policy route contingency table with the native metric functions.
+Reference margins must agree across the evaluators and policies on
+the same task roster. Per-arm tables, artifact inventory counts and
+task denominators must add to the original overall report. Matched
+locks also expose per-cell evaluator attempt metadata, permitting
+the pooled artifact counts to be checked against the lock. Protected
+locks omit that detail; no equivalent lock check is claimed for them.
+Qualification and external partitions remain separate.
+
+Where the group-integrity supplement was selected, its disclosed cell
+counts must reconcile with the original lock, reference roster and
+native binary reference count tables. The existing group-integrity
+projection reconstructs event bounds, arm summaries and matched-group
+comparisons from those metadata cells. This does not establish that
+their original source classifications or reviewer labels are correct.
+
+Where source lineage was selected, disclosed per-cell source and
+citation counts must reconcile with catalog, version, currency and
+missing-identity summaries. Distinct text counts are checked against
+logical bounds from the disclosed version summaries, not reconstructed
+from unavailable source text. When both lineage and integrity are
+selected, each cell's source and citation currency counts must agree.
+An omitted supplement does not generate an empty favorable result.
+
+For group routing, declared group denominators are derived from the
+original retained response roster. The disclosed route and event
+counts must agree with the native task tables. Paired policy and
+matched-arm contrast ranges are recomputed from their disclosed
+attainable event state distributions. The within-response outer
+distribution must be consistent with some allocation of the declared
+missing groups under the native outer-closure operation. Cross-arm
+comparisons retain separate reference labels and require Cartesian
+state sets, rather than assuming shared unknown labels.
+
+These checks do not reconstruct underlying task identities, actual
+group state assignments, source text, evaluator outputs or scientific
+truth. Consistent arithmetic is not proof of clinical safety or
+provider execution. Full original study replay remains necessary.
+
+## Comparing historical detached transports
+
+Use the original bundle CLI with:
+
+    inspect-export-pair --previous-export-dir PREVIOUS       --previous-index-pin PREVIOUS_PIN --current-export-dir CURRENT       --current-index-pin CURRENT_PIN --out comparison.json
+
+The two indexes are independently pinned. Both transports undergo
+original detached inspection. The second index must bind the same
+frozen study before its remaining members are opened. Exact manifest,
+pre-reference lock and handoff design receipts must match, and any
+selected reference-free source lineage must remain identical.
+Protected separation commitments must also match; only the physician
+evidence commitment may change.
+
+The historical inspection checks fixed evaluator-prediction margins,
+policy-route margins, artifact inventory counts, response rosters and
+known task denominators by arm and partition. Reference contingency
+tables may change as physician evidence changes. Equality of margins
+does not establish identical individual task predictions or routes.
+
+Verify-export-pair takes the same arguments plus --receipt and
+--receipt-pin and reconstructs the comparison. Neither command reads
+the original raw study directories or reconstructs individual
+reference transitions. The previous/current labels are a declared
+comparison order, not verified chronology. Neither reference is
+superseded or selected as truth.
+
+The regression modules include native matched/protected fixtures,
+malformed count tables, rehashed association conflicts, inconsistent
+aggregate projections and native mask distributions. An isolated
+exhaustive check of the outer-closure allocation rule against explicit
+enumeration covered 1,893,251 cases with up to three groups; this is
+not a completed integration test of the branch.
