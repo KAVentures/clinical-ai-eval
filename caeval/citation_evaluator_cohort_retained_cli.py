@@ -44,6 +44,13 @@ def parser():
                                     "separation-receipt", "separation-pin"))
             if action == "verify":
                 _required(cmd, ("receipt", "receipt-pin"))
+    for action in ("compare-locks", "verify-change"):
+        cmd = sub.add_parser(action)
+        _required(cmd, ("cohort-design", "cohort-pin", "inventory", "inventory-pin",
+                        "evaluator-design", "evaluator-pin", "design", "design-pin",
+                        "previous", "current", "out"))
+        if action == "verify-change":
+            _required(cmd, ("receipt", "receipt-pin"))
     return p
 
 
@@ -67,6 +74,11 @@ def _execute(a):
         common = (*original, io.read(a.inventory), a.inventory_pin, *evaluator,
                   io.read(a.design), a.design_pin)
         module = retained
+    if action in ("compare-locks", "verify-change"):
+        args = (*common, io.read(a.previous), io.read(a.current))
+        if action == "compare-locks":
+            return retained.compare_locks(*args)
+        return retained.verify_change(*args, io.read(a.receipt), a.receipt_pin)
     if action == "child-design":
         return module.child_design(*common, a.unit, a.arm, io.read(a.plan))
     args = (*common, io.read(a.plans), io.read(a.attempt_sets))
