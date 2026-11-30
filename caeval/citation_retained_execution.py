@@ -13,7 +13,6 @@ import hashlib
 
 from . import citation_applicability as qual
 from . import citation_applicability_cohort as cohort
-from . import citation_source_catalog as catalog
 
 POLICY = "citation-retained-source-policy/1"
 INPUT = "citation-retained-input/1"
@@ -200,6 +199,7 @@ def report(cohort_design,cohort_pin,inventory,inventory_pin,evidence,policy,poli
     qual.require(set(supplied)<=set(evidence_map),"retained proof has no replayable child response")
     total_bytes=0
     seen_executions=set()
+    text_groups={}
     rows=[]
     for key,entry in sorted(entries.items()):
         proof=supplied.get(key)
@@ -217,6 +217,9 @@ def report(cohort_design,cohort_pin,inventory,inventory_pin,evidence,policy,poli
                      "retained input differs from frozen cohort unit")
         inp=_input(proof["input"],proof["input_sha256"])
         run=_execution(proof["execution"],proof["execution_sha256"])
+        group=units[key[0]]["group_id"]
+        prior_group=text_groups.setdefault(inp["input_text_sha256"],group)
+        qual.require(prior_group==group,"identical retained input bytes split across groups")
         qual.require(proof["execution_sha256"] not in seen_executions,
                      "execution artifact reused across cohort cells")
         seen_executions.add(proof["execution_sha256"])
