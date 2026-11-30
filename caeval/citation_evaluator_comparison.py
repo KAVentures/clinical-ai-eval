@@ -14,6 +14,7 @@ from fractions import Fraction
 from . import citation_applicability as qual
 
 DESIGN = "citation-evaluator-comparison-design/1"
+PACKET = "citation-evaluator-packet/1"
 OUTPUT = "citation-evaluator-frozen-output/1"
 REPORT = "citation-evaluator-reference-comparison/1"
 MAX_EVALUATORS = 8
@@ -93,7 +94,7 @@ def _design(plan, plan_pin, design, design_pin):
     return value, _models(value["spec"]["evaluators"])
 
 
-def evaluator_packet(plan, plan_pin, design, design_pin, evaluator_id):
+def _packet_payload(plan, plan_pin, design, design_pin, evaluator_id):
     """Provide only frozen task material; no clinician labels are exposed.
 
     Actual access control and separation from reference development are
@@ -105,22 +106,31 @@ def evaluator_packet(plan, plan_pin, design, design_pin, evaluator_id):
     qual.require(evaluator is not None, "evaluator not in frozen roster")
     # Reuse the canonical task definitions rather than inventing another
     # interpretation of eligible sources or coverage scope.
-    coverage = qual.packet(plan, plan_pin, p["roles"]["coverage"][0])["payload"]
-    source = qual.packet(plan, plan_pin, p["roles"]["source"][0])["payload"]
-    return qual.seal("citation-evaluator-packet/1", {
+    coverage = qual._packet_payload(plan, plan_pin, p["roles"]["coverage"][0])
+    source = qual._packet_payload(plan, plan_pin, p["roles"]["source"][0])
+    return {
         "plan_sha256": plan_pin, "design_sha256": design_pin,
         "evaluator": evaluator, "scope": p["scope"], "tasks": design_value["tasks"],
         "coverage_context": coverage["response_context"], "coverage_tasks": coverage["tasks"],
         "source_tasks": source["tasks"], "research_only": True,
-    })
+    }
+
+
+def _packet_pin(payload):
+    return qual._packet_pin(payload, PACKET)
+
+
+def evaluator_packet(plan, plan_pin, design, design_pin, evaluator_id):
+    """Publish a physical full packet; use evaluator batches for large rosters."""
+    return qual.seal(PACKET, _packet_payload(plan, plan_pin, design, design_pin, evaluator_id))
 
 
 def freeze_output(plan, plan_pin, design, design_pin, evaluator_id, packet_pin, rows):
     value, models = _design(plan, plan_pin, design, design_pin)
     evaluator = models.get(qual.token(evaluator_id))
     qual.require(evaluator is not None, "evaluator not in frozen roster")
-    packet = evaluator_packet(plan, plan_pin, design, design_pin, evaluator_id)
-    qual.require(packet["sha256"] == qual.digest(packet_pin), "output packet differs")
+    payload = _packet_payload(plan, plan_pin, design, design_pin, evaluator_id)
+    qual.require(_packet_pin(payload) == qual.digest(packet_pin), "output packet differs")
     tasks = {_task_key(t): t for t in value["tasks"]}
     indexed = {}
     for row in qual.array(rows, MAX_TASKS):
@@ -130,7 +140,7 @@ def freeze_output(plan, plan_pin, design, design_pin, evaluator_id, packet_pin, 
         prediction = row["prediction"]
         qual.require(prediction in PREDICTIONS, "invalid screening disposition")
         if prediction == "unavailable":
-            qual.require(row["output_sha256"] is None and row["unavailable_reason"] in REASONS,
+            qual.require(row["output_sha256"] is None and isinstance(row["unavailable_reason"], str) and row["unavailable_reason"] in REASONS,
                          "unavailable output requires explicit reason and no output digest")
         else:
             qual.digest(row["output_sha256"])
