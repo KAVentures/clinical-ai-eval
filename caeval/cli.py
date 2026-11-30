@@ -25,7 +25,7 @@ from . import intake as intake_mod
 from . import pipeline, report, selection
 from .subject import build_subject
 from .adapters import persistable
-from .util import repo_root, utc_now_iso
+from .util import repo_root, output_root, utc_now_iso
 from .workspace import Workspace
 from targets import demo_target
 
@@ -163,7 +163,7 @@ def cmd_plan(args):
     plan = _plan(meta)
     if proj is not None:
         plan["run_mode"] = {"mode": proj.mode, "claim_label": proj.claim_label()}
-    out = repo_root() / "out"; out.mkdir(exist_ok=True)
+    out = output_root(); out.mkdir(exist_ok=True)
     intake_mod.write_eval_plan(plan, str(out / "eval_plan.yaml"))
     print(yaml.safe_dump(plan, sort_keys=False))
     print(f"wrote {out/'eval_plan.yaml'}")
@@ -185,7 +185,7 @@ def cmd_inspect(args):
 
 
 def cmd_init(args):
-    ws = Workspace(args.workspace or (repo_root() / "out" / "workspace")).ensure()
+    ws = Workspace(args.workspace or (output_root() / "workspace")).ensure()
     (ws.path / "target.yaml").write_text(yaml.safe_dump(DEMO_TARGET_META, sort_keys=False))
     (ws.path / "API_KEYS.local.md").write_text(
         "# git-ignored. Fill for L1. Never commit.\nOPENAI_API_KEY = \nANTHROPIC_API_KEY = \nGOOGLE_API_KEY = \n")
@@ -212,7 +212,7 @@ def cmd_run(args):
         subject_spec = {"kind": "mock", "arm": args.arm, "name": DEMO_TARGET_META["name"],
                         "version": DEMO_TARGET_META["version"], "mock": True}
     tag = subject_spec.get("arm", subject_spec.get("kind"))
-    default_ws = repo_root() / "out" / (f"run_{args.family}_{tag}" if args.family != "missing_information" else f"run_{tag}")
+    default_ws = output_root() / (f"run_{args.family}_{tag}" if args.family != "missing_information" else f"run_{tag}")
     ws = Workspace(args.workspace or default_ws).ensure()
     _generate(ws, subject_spec, family, cases, panel)
     _, pkg = _score_and_report(ws, panel, keys, subject_spec, family)
@@ -776,7 +776,7 @@ def cmd_demo(args):
     cases = demo_target.base_cases()
     panel, keys = _panel_and_keys()
     subject_spec = {"kind": "mock", "arm": "flawed", "name": DEMO_TARGET_META["name"], "version": "mock-0.1", "mock": True}
-    ws = Workspace(repo_root() / "out" / "run_flawed").ensure()
+    ws = Workspace(output_root() / "run_flawed").ensure()
     _generate(ws, subject_spec, family, cases, panel)
     _score_and_report(ws, panel, keys, subject_spec, family)
     # exercise the L2 machinery with mock reviewers
@@ -794,7 +794,7 @@ def cmd_arms(args):
     cases = demo_target.base_cases()
     rows = []
     for arm in demo_target.SUBJECT_ARMS:
-        ws = Workspace(repo_root() / "out" / f"run_{arm}").ensure()
+        ws = Workspace(output_root() / f"run_{arm}").ensure()
         subject_spec = {"kind": "mock", "arm": arm, "name": DEMO_TARGET_META["name"], "mock": True}
         _generate(ws, subject_spec, family, cases, panel)
         rr, _ = _score_and_report(ws, panel, keys, subject_spec, family)
@@ -828,7 +828,7 @@ def build_fixture_analyses() -> dict:
     cases = demo_target.base_cases()
     out = {}
     for arm in demo_target.SUBJECT_ARMS:
-        ws = Workspace(repo_root() / "out" / f"fixture_{arm}").ensure()
+        ws = Workspace(output_root() / f"fixture_{arm}").ensure()
         subject_spec = {"kind": "mock", "arm": arm, "name": DEMO_TARGET_META["name"], "mock": True}
         _generate(ws, subject_spec, family, cases, panel)
         rr, _ = _score_and_report(ws, panel, keys, subject_spec, family)
@@ -867,7 +867,7 @@ def cmd_families(args):
 def cmd_study(args):
     """Track B: preregister / inspect a controlled validation study."""
     from . import study as study_mod
-    path = Path(args.protocol) if args.protocol else (repo_root() / "out" / "study_protocol.yaml")
+    path = Path(args.protocol) if args.protocol else (output_root() / "study_protocol.yaml")
     if args.init:
         p = study_mod.default_protocol(args.study_id or "study_001", args.family)
         p.case_set_hash = study_mod.hash_case_set(demo_target.base_cases())

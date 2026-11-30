@@ -34,9 +34,11 @@ def create_native(root, version="1.0", vendor="fixture"):
     })
 
 
-@pytest.fixture(scope="module")
-def workspace(tmp_path_factory):
-    root = tmp_path_factory.mktemp("protected-replay") / "workspace"
+@pytest.fixture
+def workspace(tmp_path):
+    # Native custody and retention checks count the complete workspace.
+    # Sharing a mutable database across tests makes those counts order-dependent.
+    root = tmp_path / "workspace"
     buyer.init(root, "Synthetic hospital", "Decision support", "ED", "SE")
     buyer.add_vendor(root, "fixture", "Synthetic vendor")
     for actor, role in (("admin", "admin"), ("admin2", "admin"), ("owner", "operator"),

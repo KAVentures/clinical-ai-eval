@@ -249,7 +249,8 @@ def test_unblinded_references_retained_as_unknown():
 
 
 def test_capped_estimand_does_not_hide_measured_cost_above_cap():
-    ctx = context(lambda s: s.update(cost_cap_seconds_per_unit=10))
+    ctx = context(lambda s: s.update(cost_cap_seconds_per_unit=10,
+                                     minimum_seconds_saved_per_unit=5))
     result, _ = report(ctx, observed(ctx))
     for row in result["payload"]["cluster_outcomes"]:
         assert row["actual_observed_cost_exceeds_cap"]

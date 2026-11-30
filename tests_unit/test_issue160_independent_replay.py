@@ -204,9 +204,12 @@ def test_roots_and_report_pin_refused(actual):
         replay.local_roots(actual["repo"], profiles)
     nested = profiles["core"]["bundle"] / "nested"
     nested.mkdir()
-    profiles["signing"]["installed"] = nested
-    with pytest.raises(ValueError):
-        replay.local_roots(actual["repo"], profiles)
+    try:
+        profiles["signing"]["installed"] = nested
+        with pytest.raises(ValueError):
+            replay.local_roots(actual["repo"], profiles)
+    finally:
+        nested.rmdir()
     report = replay.capture(*actual["args"])
     forged = gate.seal(replay.SCHEMA, dict(report["payload"], clinical_validation=True))
     with pytest.raises(ValueError):
