@@ -120,3 +120,43 @@ not full application or committed pytest execution. A fresh Git checkout
 attempt failed to resolve github.com. Full CI and independent clinical
 validation remain required. Batching changes presentation, not clinical
 qualification or permission to act.
+
+
+## Prespecified presentation in controlled studies
+
+The native bridge screening-freeze command now optionally accepts
+`--presentation presentation.json`. This is a declared common
+presentation lock across the full frozen evaluator roster. Each entry
+contains evaluator_id, mode (full or batched), max_tasks, max_bytes,
+and presentation_basis_sha256. Full mode requires null batch limits;
+batched mode requires the same validated limits used by the existing
+batch planner. A roster must cover every evaluator exactly once.
+
+For every completed native response, screening-child derives the exact
+expected full packet or batch manifest digest, logical packet digest
+and, for batched mode, planned physical batch count. The same receipt
+is reproduced by screening-report, including when a particular evaluator
+never returned an attempt inventory. Failed original candidate responses
+have no known task or presentation denominator. Supplied direct attempts
+must match the locked full packet; supplied batch attempts must match the
+exact locked manifest, including partition limits. Switching modes or
+substituting another valid partition with the same logical packet is
+refused. Partial locked batches remain partial evidence rather than a
+mode change.
+
+The consolidated handoff preserves the presentation roster digest.
+Preexisting unlocked designs and their reports retain their original
+fields and replay semantics; they are descriptive and must not be
+treated as prospectively presentation-locked. The lock proves replay
+against a declared design, not independently verified prospective
+registration, actual dispatch, provider execution or presentation-mode
+equivalence.
+
+Additional synthetic tests exercise mode changes, alternative partition
+substitution, missing inventories, failed responses, malformed lock
+rosters, legacy compatibility, CLI and handoff. The extracted committed
+validation and inventory-check functions were executed locally using
+minimal dependency shims against independent predicates: 432 roster
+cases (427 refused) and 10,000 inventory scenarios (9,744 refused)
+matched the expected result. The full committed integration test suite
+has not been executed because local GitHub checkout was DNS-blocked.
