@@ -17,8 +17,8 @@ from tests_unit.test_citation_retained_detached_aggregates import (
 from tests_unit.test_citation_applicability import d
 
 
-def native_exports(scope):
-    common,refs,pin,_=prepare(scope,selected=["source_lineage"])
+def native_exports(scope, selected=None):
+    common,refs,pin,_=prepare(scope,selected=["source_lineage"] if selected is None else selected)
     a=snapshot(common,dict(refs,evidence=[]),pin)
     b=snapshot(common,refs,pin)
     manifest,prepared=common[1],common[3]
@@ -296,3 +296,147 @@ def test_cli_second_index_conflict_rejected_before_member_reads(historical,tmp_p
     assert cli.main(["inspect-export-pair",*args,"--out",str(out)])==2
     assert reads==["index"]
     assert not out.exists()
+
+
+@pytest.fixture(scope="module",params=["matched","protected"])
+def historical_all(request):
+    return native_exports(request.param, selected=["source_lineage","group_routing","group_integrity"])
+
+
+def test_native_historical_supplement_projections_preserve_reference_free_counts(historical_all):
+    a,b=historical_all
+    scope=a[0]["payload"]["scope"]
+    pair._fixed_supplement_projections(scope,a[2],b[2])
+    result=pair.inspect(*a,*b)
+    assert result["payload"]["fixed_aggregate_prediction_and_route_margins_equal"]
+    assert not result["payload"]["original_bundles_independently_replayed"]
+
+
+def test_identical_attachment_cannot_have_a_different_native_receipt(historical_all):
+    a,_=historical_all
+    changed=copy.deepcopy(a[2])
+    changed["original_report"]["payload"]["unexpected"]=True
+    with pytest.raises(ValueError,match="identical detached attachment"):
+        pair._fixed_receipts(a[0]["payload"]["scope"],a[2],changed)
+
+
+@pytest.mark.parametrize("field",pair.CHILD_PINS)
+def test_unchanged_cell_reference_requires_same_child_report_pin(historical,field):
+    a,_=historical
+    views=pair._view_index(a[0]["payload"]["scope"],a[2]["original_report"]["payload"])
+    original=next(v for v in views.values() if any(r["planned_task_counts"] is not None for r in v["children"]))
+    changed=copy.deepcopy(original)
+    row=next(r for r in changed["children"] if r["planned_task_counts"] is not None)
+    row[field]=d("different child")
+    with pytest.raises(ValueError,match="unchanged detached reference"):
+        pair._fixed_cells(original,changed)
+
+
+def test_unknown_roster_cannot_gain_child_pin_during_historical_comparison(historical):
+    a,_=historical
+    views=pair._view_index(a[0]["payload"]["scope"],a[2]["original_report"]["payload"])
+    original=next((v for v in views.values() if any(r["planned_task_counts"] is None for r in v["children"])),None)
+    if original is None:
+        pytest.skip("fixture has no unknown task roster")
+    changed=copy.deepcopy(original)
+    row=next(r for r in changed["children"] if r["planned_task_counts"] is None)
+    row["comparison_report_sha256"]=d("invented")
+    with pytest.raises(ValueError,match="unchanged detached reference"):
+        pair._fixed_cells(original,changed)
+
+
+def test_reference_status_change_is_not_itself_a_fixed_child_pin_violation(historical):
+    a,b=historical
+    scope=a[0]["payload"]["scope"]
+    left=pair._view_index(scope,a[2]["original_report"]["payload"])
+    right=pair._view_index(scope,b[2]["original_report"]["payload"])
+    for key in left:
+        assert pair._fixed_cells(left[key],right[key])==len(left[key]["children"])
+
+
+def supplemental_views(historical,role):
+    a,b=historical
+    scope=a[0]["payload"]["scope"]
+    left=pair._view_index(scope,a[2][role]["payload"])
+    right=pair._view_index(scope,b[2][role]["payload"])
+    return left,right
+
+
+def integrity_view(historical):
+    left,right=supplemental_views(historical,"group_integrity")
+    part=next(k for k in left if any(r["plan_counts"] is not None for r in left[k]["cells"]))
+    return left[part],right[part]
+
+
+def routing_view(historical):
+    left,right=supplemental_views(historical,"group_routing")
+    part=next(k for k in left if left[k]["by_target_arm"])
+    return left[part],right[part]
+
+
+@pytest.mark.parametrize("field",[
+    "mapped_claim_count","uncited_mapped_claim_count","segment_count",
+    "citation_pair_count","source_count","citation_pairs_excluded_from_semantic_evaluation",
+])
+def test_reference_revision_cannot_change_retained_plan_counts(historical_all,field):
+    a,b=integrity_view(historical_all)
+    changed=copy.deepcopy(b)
+    row=next(r for r in changed["cells"] if r["plan_counts"] is not None)
+    row["plan_counts"][field]+=1
+    with pytest.raises(ValueError,match="integrity plan metadata differs"):
+        pair._fixed_integrity(a,changed)
+
+
+def test_reference_revision_cannot_rebind_integrity_plan_pin(historical_all):
+    a,b=integrity_view(historical_all)
+    changed=copy.deepcopy(b)
+    row=next(r for r in changed["cells"] if r["plan_counts"] is not None)
+    row["plan_sha256"]=d("other plan")
+    with pytest.raises(ValueError,match="integrity plan metadata differs"):
+        pair._fixed_integrity(a,changed)
+
+
+def test_unchanged_reference_cannot_have_changed_integrity_projection(historical_all):
+    a,_=integrity_view(historical_all)
+    changed=copy.deepcopy(a)
+    row=next(r for r in changed["cells"] if r["reference_counts"] is not None)
+    row["reference_counts"]["missing_reviewer_count"]+=1
+    with pytest.raises(ValueError,match="unchanged detached reference"):
+        pair._fixed_integrity(a,changed)
+
+
+@pytest.mark.parametrize("field",pair.ROUTING_ARM_FIELDS)
+def test_reference_revision_cannot_change_frozen_group_denominators(historical_all,field):
+    a,b=routing_view(historical_all)
+    changed=copy.deepcopy(b)
+    changed["by_target_arm"][0][field]+=1
+    with pytest.raises(ValueError,match="routing group denominator"):
+        pair._fixed_routing(a,changed)
+
+
+@pytest.mark.parametrize("field",["known_task_route_counts","groups_with_at_least_one_known_task_routed"])
+def test_reference_revision_cannot_change_group_route_counts(historical_all,field):
+    a,b=routing_view(historical_all)
+    changed=copy.deepcopy(b)
+    row=changed["by_target_arm"][0]["domains"]["combined"]["policy_results"][0]
+    row[field]["review"]+=1
+    with pytest.raises(ValueError,match="group route counts differ"):
+        pair._fixed_routing(a,changed)
+
+
+def test_reference_revision_cannot_change_routing_policy_roster(historical_all):
+    a,b=routing_view(historical_all)
+    changed=copy.deepcopy(b)
+    changed["by_target_arm"][0]["domains"]["combined"]["policy_results"].pop()
+    with pytest.raises(ValueError,match="routing policy roster"):
+        pair._fixed_routing(a,changed)
+
+
+def test_reference_revision_may_change_reference_dependent_event_bounds(historical_all):
+    a,b=routing_view(historical_all)
+    changed=copy.deepcopy(b)
+    # This direct fixed-field comparison is deliberately not standalone
+    # inspection. The transport's own arithmetic checks reject malformed
+    # event rows, but those rows need not be equal across valid revisions.
+    changed["by_target_arm"][0]["domains"]["combined"]["policy_results"][0]["events"]=[]
+    pair._fixed_routing(a,changed)

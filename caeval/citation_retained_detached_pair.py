@@ -18,6 +18,13 @@ from . import citation_retained_detached_aggregates as aggregates
 SCHEMA = "citation-retained-detached-pair-inspection/1"
 IMMUTABLE_ROLES = ("input_manifest", "pre_reference_lock", "handoff_design")
 FIXED_CELL_FIELDS = ("unit_id", "arm_id", "group_id", "response_plan_status", "planned_task_counts")
+REFERENCE_FIELDS = ("reference_status", "reference_report_sha256")
+CHILD_PINS = ("comparison_report_sha256", "paired_report_sha256", "policy_report_sha256")
+ROUTING_ARM_FIELDS = ("planned_declared_group_count", "planned_response_cell_count",
+                      "response_cells_with_known_task_roster", "groups_with_complete_response_task_rosters",
+                      "groups_with_no_known_response_task_roster")
+ROUTING_POLICY_FIELDS = ("known_task_route_counts", "groups_with_at_least_one_known_task_routed",
+                         "groups_with_unknown_response_task_roster", "actual_clinician_minutes_measured")
 
 
 def _equal(left, right, message):
@@ -52,12 +59,72 @@ def _fixed_receipts(scope, a, b):
         _equal(a["source_lineage"], b["source_lineage"],
                "detached reference-free source lineage differs")
     _attachment_links(scope, a["reference_attachment"], b["reference_attachment"])
+    if a["reference_attachment"]["sha256"] == b["reference_attachment"]["sha256"]:
+        for role in sorted(a):
+            _equal(a[role], b[role], "identical detached attachment has different native receipt")
 
 
 def _view_index(scope, report):
     if scope == "matched":
         return {None: report}
     return bundle.handoff._partitions(report)
+
+
+def _select(row, fields):
+    return {field: row[field] for field in fields}
+
+
+def _fixed_integrity(a, b):
+    """Plan counts do not depend on physician reference revisions."""
+    left, right = export._cell_index(a["cells"]), export._cell_index(b["cells"])
+    qual.require(set(left) == set(right), "detached historical integrity cell roster differs")
+    for key in left:
+        previous, current = left[key], right[key]
+        fields = ("unit_id", "arm_id", "group_id", "response_plan_status", "plan_sha256", "plan_counts")
+        _equal(_select(previous, fields), _select(current, fields),
+               "detached historical integrity plan metadata differs")
+        if _select(previous, REFERENCE_FIELDS) == _select(current, REFERENCE_FIELDS):
+            _equal(_select(previous, ("reference_counts", "events")),
+                   _select(current, ("reference_counts", "events")),
+                   "unchanged detached reference has different integrity cell projection")
+
+
+def _fixed_routing(a, b):
+    """Group-level route counts are fixed by the retained policy outputs.
+
+    Reference-dependent adverse/nonadverse events and paired state masks
+    can legitimately change. Do not equate group route counts with the
+    group identities or individual task decisions.
+    """
+    left = bundle.handoff._named(a["by_target_arm"], "arm_id")
+    right = bundle.handoff._named(b["by_target_arm"], "arm_id")
+    qual.require(set(left) == set(right), "detached historical routing arm roster differs")
+    for arm in left:
+        x, y = left[arm], right[arm]
+        _equal(_select(x, ROUTING_ARM_FIELDS), _select(y, ROUTING_ARM_FIELDS),
+               "detached historical routing group denominator differs")
+        qual.require(set(x["domains"]) == set(y["domains"]), "detached historical routing domain roster differs")
+        for domain in x["domains"]:
+            p, q = x["domains"][domain], y["domains"][domain]
+            _equal(p["known_task_count"], q["known_task_count"], "detached historical routing task denominator differs")
+            policies = bundle.handoff._named(p["policy_results"], "policy_id")
+            other = bundle.handoff._named(q["policy_results"], "policy_id")
+            qual.require(set(policies) == set(other), "detached historical routing policy roster differs")
+            for ident in policies:
+                _equal(_select(policies[ident], ROUTING_POLICY_FIELDS),
+                       _select(other[ident], ROUTING_POLICY_FIELDS),
+                       "detached historical group route counts differ")
+
+
+def _fixed_supplement_projections(scope, a, b):
+    for role, compare in (("group_integrity", _fixed_integrity), ("group_routing", _fixed_routing)):
+        if role not in a:
+            continue
+        left = _view_index(scope, a[role]["payload"])
+        right = _view_index(scope, b[role]["payload"])
+        qual.require(set(left) == set(right), "detached historical supplement partition roster differs")
+        for partition in left:
+            compare(left[partition], right[partition])
 
 
 def _fixed_cells(a, b):
@@ -67,6 +134,9 @@ def _fixed_cells(a, b):
         _equal({field: left[key][field] for field in FIXED_CELL_FIELDS},
                {field: right[key][field] for field in FIXED_CELL_FIELDS},
                "detached historical fixed response metadata differs")
+        if _select(left[key], REFERENCE_FIELDS) == _select(right[key], REFERENCE_FIELDS):
+            _equal(_select(left[key], CHILD_PINS), _select(right[key], CHILD_PINS),
+                   "unchanged detached reference has different child report pins")
     return len(left)
 
 
@@ -112,6 +182,7 @@ def _inspect_verified(previous_index, previous_files, current_index, current_fil
     """Internal composition after both complete transport inspections."""
     scope = _index_links(previous_index, current_index)
     _fixed_receipts(scope, previous_files, current_files)
+    _fixed_supplement_projections(scope, previous_files, current_files)
     a = _view_index(scope, previous_files["original_report"]["payload"])
     b = _view_index(scope, current_files["original_report"]["payload"])
     qual.require(set(a) == set(b), "detached historical partition roster differs")

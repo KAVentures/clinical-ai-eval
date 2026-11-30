@@ -127,13 +127,14 @@ def test_resealed_index_with_wrong_native_association_refused():
         export.inspect(changed,changed["sha256"],package["files"])
 
 
-def test_transport_inspection_does_not_establish_original_result_bundle_pin():
+def test_transport_inspection_reconstructs_result_bundle_pin_without_original_replay():
     args,package=fixture()
     payload=copy.deepcopy(package["index"]["payload"])
     payload["study_result_sha256"]="0"*64
     forged=qual.seal(export.INDEX,payload)
-    assert export.inspect(forged,forged["sha256"],package["files"])["detached_integrity_verified"]
-    with pytest.raises(ValueError,match="index does not replay"):
+    with pytest.raises(ValueError,match="reconstructed study result pin differs"):
+        export.inspect(forged,forged["sha256"],package["files"])
+    with pytest.raises(ValueError,match="reconstructed study result pin differs"):
         export.verify(*args,forged,forged["sha256"],package["files"])
 
 

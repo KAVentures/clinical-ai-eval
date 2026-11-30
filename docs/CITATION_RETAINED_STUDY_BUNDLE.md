@@ -257,10 +257,12 @@ Array inputs cannot claim native envelope pins.
 These checks detect inconsistencies even if an altered transport
 package has been internally rehashed. They do not authenticate the
 party who supplied the independently retained index. Nor do they
-reconstruct underlying inputs from hashes. In particular, inspection
-cannot establish that the original study result bundle matches the
-index's result pin when the result bundle and original inputs are
-absent. Full verify-export remains necessary.
+reconstruct underlying inputs from hashes. The prepared and result wrappers are deterministic projections of the
+native receipts. Inspection now reconstructs these wrappers and checks
+both commitments against the supplied index. This checks internal
+consistency, not independent retention of an earlier original pin or
+scientific replay of the underlying evidence. Full verify-export
+remains necessary.
 
 The detached receipt inspector is not a substitute for clinical
 review, approved custody, genuine prospective registration or
@@ -516,3 +518,52 @@ or deployment authorization. Full native replay from approved original
 inputs remains necessary for scientific verification. Synthetic native
 projections and isolated arithmetic oracles exercise the new checks;
 completed repository integration CI is required before promotion.
+
+
+## Canonical wrapper commitments and index preflight
+
+The prepared and final result envelope assembly is shared with the
+original bundle workflow. Detached inspection reconstructs the exact
+prepared wrapper from the manifest, pre-reference lock, handoff design
+and selected reference-free lineage. It reconstructs the final result
+wrapper from the same prepared commitment, reference attachment,
+original report, selected native supplements and handoff. Both pins
+must agree with the supplied index. Missing lineage is represented as
+the original explicit null, not an invented empty receipt.
+
+This is possible without accessing raw inputs because these particular
+wrappers contain the exported native envelopes and fixed research-only
+fields. A completely fabricated but internally consistent package is
+not thereby authenticated. External retention of trustworthy pins,
+approved evidence custody and full original scientific replay remain
+necessary.
+
+The metadata-only index parser is shared by the standalone inspector
+and descriptor-bound CLI reader. Before accessing other files it
+checks the fixed role roster and canonical order, scope-appropriate
+native schemas, digest syntax, native header links, per-artifact and
+aggregate canonical byte commitments, research classification and
+authority flags, and missing-component status. Declared sizes do not
+substitute for actual file-size and canonical-content checks. An
+export's claim of prior replay is not a new independent replay.
+
+Historical comparison additionally checks that identical reference
+attachment pins cannot correspond to different native receipts.
+When a cell's retained reference status and report commitment do not
+change, its comparison, paired and policy child report pins must
+remain identical. Selected group-integrity receipts must retain the
+same pre-reference plan pins and count metadata. Selected group-routing
+receipts must retain their reference-free group denominators and route
+count margins by arm, partition, domain and policy.
+
+Adverse-reference event ranges and other reference-dependent
+projections may legitimately change. Fixed group route counts do not
+reconstruct individual group assignments or task decisions. No claim
+of clinical qualification, prospective chronology or causal attribution
+is added.
+
+The new regressions exercise canonical wrapper equality for partial
+component selections, mismatched wrapper commitments, malformed
+index metadata before file access, and native matched and protected
+historical comparisons. Existing full integration tests remain the
+promotion gate.

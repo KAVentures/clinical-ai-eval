@@ -410,12 +410,38 @@ def _associations(index, files):
     return True
 
 
-def inspect(index, index_pin, files):
-    """Check exact detached file inventory against independently retained index.
+def _reconstruct_wrappers(index, files):
+    """Reconstruct exactly the deterministic original wrapper commitments.
 
-    This is transport integrity only. It cannot confirm original study
-    semantics without the original locked inputs. It does not trust
-    the index's claimed prior replay as a fresh replay result.
+    These wrappers contain no additional private inputs beyond the
+    native receipt projections and fixed research-only flags. Matching
+    the wrapper pins proves internal consistency, not independent
+    scientific replay or independent retention of an original pin.
+    """
+    p = index["payload"]
+    prepared = bundle._prepared_receipt(
+        p["scope"], files["input_manifest"]["sha256"], files["pre_reference_lock"],
+        files["handoff_design"], files.get("source_lineage"))
+    _same_pin(prepared["sha256"], p["prepared_sha256"],
+              "detached reconstructed prepared pin differs")
+    receipts = {name: {"receipt": files[name], "receipt_sha256": files[name]["sha256"]}
+                for name in bundle.COMPONENTS if name in files}
+    result = bundle._result_receipt(
+        p["scope"], files["input_manifest"]["sha256"], prepared["sha256"],
+        files["reference_attachment"]["sha256"], files["original_report"],
+        receipts, files["handoff"])
+    _same_pin(result["sha256"], p["study_result_sha256"],
+              "detached reconstructed study result pin differs")
+    return prepared, result
+
+
+def _index_header(index, index_pin):
+    """Validate metadata-only index structure before accessing members.
+
+    Role names are a fixed roster, not arbitrary paths. Native schema,
+    digest, byte commitments, status and authority are all decidable
+    from this independently pinned header. Native receipt content and
+    scientific evidence still require their separate checks.
     """
     p = qual.open_envelope(index, INDEX, index_pin)
     qual.fields(p, ("scope", "input_manifest_sha256", "prepared_sha256",
@@ -427,22 +453,66 @@ def inspect(index, index_pin, files):
                     "deployment_authorized", "classification", "limitations"))
     bundle._schemas(p["scope"])
     _authority(index)
-    qual.require(p["raw_inputs_included"] is False and p["anonymization_established"] is False and
-                 p["author_identity_authenticated"] is False and p["actual_provider_execution_verified"] is False,
-                 "invalid detached evidence authority or classification")
+    for field in ("raw_inputs_included", "anonymization_established",
+                  "author_identity_authenticated", "actual_provider_execution_verified"):
+        qual.require(p[field] is False, "invalid detached evidence authority or classification")
     qual.require(p["classification"] == "restricted_research_metadata", "invalid detached classification")
-    qual.require(isinstance(files, dict), "detached files must be indexed by role")
-    roles = set(BASE_ROLES) | set(SUPPLEMENT_ROLES.values())
+    qual.require(p["original_bundle_replayed_at_export"] is True,
+                 "detached index does not declare original export replay")
+    for field in ("input_manifest_sha256", "prepared_sha256", "reference_attachment_sha256",
+                  "study_result_sha256", "handoff_sha256"):
+        qual.digest(p[field])
+    allowed = set(BASE_ROLES) | set(SUPPLEMENT_ROLES.values())
     entries = {}
     total = 0
-    for row in qual.array(p["entries"], len(roles), len(BASE_ROLES)):
+    rows = qual.array(p["entries"], len(allowed), len(BASE_ROLES))
+    # Check the whole role roster before inspecting role-specific schemas.
+    for row in rows:
         qual.fields(row, ("role", "schema", "native_sha256", "canonical_bytes", "role_bound_sha256"))
         role = row["role"]
-        qual.require(isinstance(role, str) and role in roles and role not in entries,
+        qual.require(isinstance(role, str) and role in allowed and role not in entries,
                      "unknown or duplicate detached role")
         entries[role] = row
-    qual.require(set(BASE_ROLES) <= set(entries) and set(files) == set(entries),
-                 "detached receipt roster differs")
+    qual.require(set(BASE_ROLES) <= set(entries), "detached receipt roster incomplete")
+    qual.require(list(entries) == sorted(entries), "detached index role order differs")
+    expected = {"input_manifest": bundle.MANIFEST, "handoff_design": bundle.handoff.DESIGN,
+                "reference_attachment": bundle.ATTACHMENT, "handoff": bundle.handoff.REPORT,
+                **_expected_schemas(p["scope"])}
+    for role, row in entries.items():
+        qual.require(row["schema"] == expected[role], "detached native role schema differs")
+        qual.digest(row["native_sha256"])
+        qual.digest(row["role_bound_sha256"])
+        total += qual.integer(row["canonical_bytes"], 1, qual.MAX_JSON)
+        qual.require(total <= MAX_EXPORT_BYTES, "aggregate detached evidence budget exceeded")
+    qual.require(qual.integer(p["aggregate_canonical_receipt_bytes"], 1, MAX_EXPORT_BYTES) == total,
+                 "detached aggregate byte count differs")
+    for field, role in (("input_manifest_sha256", "input_manifest"),
+                        ("reference_attachment_sha256", "reference_attachment"),
+                        ("handoff_sha256", "handoff")):
+        qual.require(p[field] == entries[role]["native_sha256"], "detached index native association differs")
+    missing = qual.array(p["missing_required_components"], len(SUPPLEMENT_ROLES))
+    qual.require(all(isinstance(name, str) and name in SUPPLEMENT_ROLES for name in missing),
+                 "unknown detached required component")
+    qual.require(missing == sorted(set(missing)), "detached missing required component roster differs")
+    qual.require(not (set(missing) & set(entries)), "detached supplied component declared missing")
+    qual.require(p["all_required_components_replayed"] is (not missing),
+                 "detached handoff status differs")
+    for line in qual.array(p["limitations"], 32, 1):
+        qual.string(line, 2000)
+    return p, entries
+
+
+def inspect(index, index_pin, files):
+    """Check exact detached file inventory against independently retained index.
+
+    This is transport integrity only. It cannot confirm original study
+    semantics without the original locked inputs. It does not trust
+    the index's claimed prior replay as a fresh replay result.
+    """
+    p, entries = _index_header(index, index_pin)
+    qual.require(isinstance(files, dict), "detached files must be indexed by role")
+    qual.require(set(files) == set(entries), "detached receipt roster differs")
+    total = 0
     for role, value in sorted(files.items()):
         actual = _native(role, value)
         qual.require(qual.canonical(actual) == qual.canonical(entries[role]), "detached receipt differs from index")
@@ -465,6 +535,7 @@ def inspect(index, index_pin, files):
                  summary["all_required_components_replayed"] == p["all_required_components_replayed"],
                  "detached handoff status differs")
     _associations(index, files)
+    _reconstruct_wrappers(index, files)
     return {
         "index_sha256": index_pin, "exact_detached_receipt_count": len(files),
         "native_cross_receipt_associations_checked": True,

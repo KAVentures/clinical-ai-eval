@@ -128,17 +128,8 @@ def _same_projected_files(actual, expected):
 
 
 def _index_roles(index, pin):
-    p = qual.open_envelope(index, detached.INDEX, pin)
-    allowed = set(detached.BASE_ROLES) | set(detached.SUPPLEMENT_ROLES.values())
-    roles = set()
-    for row in qual.array(p["entries"], len(allowed), len(detached.BASE_ROLES)):
-        qual.fields(row, ("role", "schema", "native_sha256", "canonical_bytes", "role_bound_sha256"))
-        role = row["role"]
-        qual.require(isinstance(role, str) and role in allowed and role not in roles,
-                     "unknown or duplicate detached role")
-        roles.add(role)
-    qual.require(set(detached.BASE_ROLES) <= roles, "detached receipt roster incomplete")
-    return sorted(roles)
+    _, entries = detached._index_header(index, pin)
+    return list(entries)
 
 
 def _read_export(path, pin, *, expected=None, projected_index=None):

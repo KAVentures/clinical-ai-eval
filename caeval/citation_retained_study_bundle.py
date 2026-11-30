@@ -171,6 +171,11 @@ def prepare(inputs, manifest, manifest_pin):
     locked = (*args, lock, lock["sha256"])
     hd = freeze_handoff(*_design_arguments(scope, inputs, pins), spec["handoff_spec"])
     source = source_report(*locked) if "source_lineage" in spec["selected_components"] else None
+    return _prepared_receipt(scope, manifest_pin, lock, hd, source)
+
+
+def _prepared_receipt(scope, manifest_pin, lock, hd, source):
+    """Canonical assembly only; callers establish their own replay boundary."""
     return _bundle(PREPARED, {
         "scope": scope, "input_manifest_sha256": manifest_pin,
         "lock_receipt": lock, "handoff_design": hd, "source_lineage": source,
@@ -275,6 +280,11 @@ def report(inputs, manifest, manifest_pin, prepared, prepared_pin,
     supplements = _component_reports(scope, selected, refs, original, stage)
     hd = stage["handoff_design"]
     result = make_handoff(*refs, original, original["sha256"], hd, hd["sha256"], supplements)
+    return _result_receipt(scope, manifest_pin, prepared_pin, attachment_pin, original, supplements, result)
+
+
+def _result_receipt(scope, manifest_pin, prepared_pin, attachment_pin, original, supplements, result):
+    """Assemble native receipts without implying that their inputs were replayed."""
     return _bundle(RESULT, {
         "scope": scope, "input_manifest_sha256": manifest_pin,
         "prepared_sha256": prepared_pin, "reference_attachment_sha256": attachment_pin,
