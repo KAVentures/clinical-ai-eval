@@ -12,8 +12,6 @@ or clinical decision.
 """
 from __future__ import annotations
 
-import hashlib
-
 from . import citation_applicability as qual
 
 MANIFEST = "citation-review-batch-manifest/1"
@@ -65,6 +63,9 @@ def _projected_size(payload, packet_pin, start, stop, index, task_sizes):
 def _ranges(payload, packet_pin, max_tasks, max_bytes):
     tasks = payload["tasks"]
     sizes = [len(qual.canonical(row)) for row in tasks]
+    prefix = [0]
+    for size in sizes:
+        prefix.append(prefix[-1] + size)
     # Even an empty original task roster has one explicit empty batch.
     if not tasks:
         size = _projected_size(payload, packet_pin, 0, 0, 0, sizes)
@@ -76,9 +77,14 @@ def _ranges(payload, packet_pin, max_tasks, max_bytes):
         index = len(ranges)
         qual.require(index < MAX_BATCHES, "review roster exceeds maximum batch count")
         stop = start
+        # Encode fixed context once per batch; only integer width, task
+        # encodings and comma separators change as the end position grows.
+        base = _projected_size(payload,packet_pin,start,start,index,sizes)
         while stop < len(tasks) and stop-start < max_tasks:
             proposed = stop+1
-            if _projected_size(payload,packet_pin,start,proposed,index,sizes)>max_bytes:
+            size = (base + len(str(proposed)) - len(str(start)) +
+                    prefix[proposed] - prefix[start] + max(0, proposed-start-1))
+            if size > max_bytes:
                 break
             stop = proposed
         qual.require(stop>start, "single reviewer task exceeds batch budget")
