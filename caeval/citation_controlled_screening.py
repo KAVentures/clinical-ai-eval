@@ -30,26 +30,101 @@ MAX_POOLED_TASKS = ev.MAX_TASKS
 REFERENCE_STATES = ("response_unavailable", "reference_not_supplied", "reference_replayed")
 
 
-def freeze(native_plan, native_pin, bridge_design, bridge_pin, evaluator_spec, policy_spec):
+PRESENTATION = "controlled-citation-evaluator-presentation/1"
+
+
+def _presentation(rows, models):
+    """Prespecify one exact presentation contract per declared evaluator.
+
+    The presentation changes the evidence visible to the evaluator in a
+    single call. A full-packet result and a batched result are not
+    automatically interchangeable estimands. Legacy designs without this
+    optional roster remain descriptive and explicitly unlocked.
+    """
+    out = bridge._index(rows, ("evaluator_id", "mode", "max_tasks", "max_bytes",
+                               "presentation_basis_sha256"), "evaluator_id", ev.MAX_EVALUATORS)
+    qual.require(set(out) == set(models), "presentation must cover exact evaluator roster")
+    for row in out.values():
+        qual.digest(row["presentation_basis_sha256"])
+        qual.require(row["mode"] in ("full", "batched"), "unknown evaluator presentation")
+        if row["mode"] == "full":
+            qual.require(row["max_tasks"] is None and row["max_bytes"] is None,
+                         "full presentation cannot specify batch limits")
+        else:
+            batches.limits._limits(row["max_tasks"], row["max_bytes"])
+    return out
+
+
+def _presentation_plan(plan, comparison, roster):
+    """Derive exact expected packet or manifest pins, even for missing outputs."""
+    entries = []
+    for ident, row in sorted(roster.items()):
+        entry = {"evaluator_id": ident, "mode": row["mode"],
+                 "packet_sha256": None, "manifest_sha256": None,
+                 "planned_batch_count": None}
+        if row["mode"] == "full":
+            packet = ev.evaluator_packet(plan, plan["sha256"], comparison,
+                                         comparison["sha256"], ident)
+            entry["packet_sha256"] = packet["sha256"]
+        else:
+            manifest = batches.freeze(plan, plan["sha256"], comparison, comparison["sha256"],
+                                      ident, row["max_tasks"], row["max_bytes"])
+            entry.update(manifest_sha256=manifest["sha256"],
+                         packet_sha256=manifest["payload"]["canonical_packet_sha256"],
+                         planned_batch_count=len(manifest["payload"]["batches"]))
+        entries.append(entry)
+    return qual.seal(PRESENTATION, {
+        "plan_sha256": plan["sha256"], "comparison_sha256": comparison["sha256"],
+        "expected_presentations": entries, "actual_dispatch_verified": False,
+        "prospective_registration_independently_verified": False,
+        "clinical_validation": False, "decision_grade": False, "deployment_authorized": False,
+    })
+
+
+def _check_presentation(inventory, presentation):
+    if presentation is None:
+        return
+    expected = {r["evaluator_id"]: r for r in presentation["payload"]["expected_presentations"]}
+    for ident, row in inventory.items():
+        spec = expected[ident]
+        if spec["mode"] == "full":
+            qual.require("manifest" not in row, "evaluator presentation differs from locked full mode")
+            qual.require(row["packet_sha256"] == spec["packet_sha256"],
+                         "evaluator packet differs from locked presentation")
+        else:
+            qual.require("manifest" in row, "evaluator presentation differs from locked batch mode")
+            qual.require(row["manifest_sha256"] == spec["manifest_sha256"],
+                         "evaluator manifest differs from locked presentation")
+
+
+def freeze(native_plan, native_pin, bridge_design, bridge_pin, evaluator_spec, policy_spec,
+           presentation=None):
     """Lock a common evaluator roster and all candidate routing policies."""
     bridge._open(native_plan, native_pin, bridge_design, bridge_pin)
     models = ev._spec(evaluator_spec)
     routing._spec(policy_spec, models)
-    return qual.seal(DESIGN, {
+    payload = {
         "native_plan_hash": native_pin, "bridge_design_sha256": bridge_pin,
         "evaluator_spec": evaluator_spec, "policy_spec": policy_spec,
         "max_pooled_tasks_per_domain": MAX_POOLED_TASKS,
         "max_total_raw_bytes": MAX_TOTAL_RAW_BYTES, "research_only": True,
-    })
+    }
+    if presentation is not None:
+        _presentation(presentation, models)
+        payload["presentation"] = presentation
+    return qual.seal(DESIGN, payload)
 
 
 def _open(native_plan, native_pin, bridge_design, bridge_pin, design, design_pin):
     p = qual.open_envelope(design, DESIGN, design_pin)
-    qual.fields(p, ("native_plan_hash", "bridge_design_sha256", "evaluator_spec",
-                    "policy_spec", "max_pooled_tasks_per_domain", "max_total_raw_bytes",
-                    "research_only"))
+    names = ("native_plan_hash", "bridge_design_sha256", "evaluator_spec",
+             "policy_spec", "max_pooled_tasks_per_domain", "max_total_raw_bytes", "research_only")
+    if "presentation" in p:
+        names += ("presentation",)
+        qual.require(p["presentation"] is not None, "null presentation is not a locked roster")
+    qual.fields(p, names)
     rebuilt = freeze(native_plan, native_pin, bridge_design, bridge_pin,
-                     p["evaluator_spec"], p["policy_spec"])
+                     p["evaluator_spec"], p["policy_spec"], p.get("presentation"))
     qual.require(qual.canonical(rebuilt) == qual.canonical(design),
                  "controlled screening design does not replay")
     return p
@@ -69,7 +144,11 @@ def child_design(native_plan, native_pin, bridge_design, bridge_pin, design, des
     plan = bridge.child_plan(native_plan, native_pin, bridge_design, bridge_pin,
                              tracepack, trace_pin, inventory, inventory_pin, query_id)
     comparison, policy = _child(plan, spec)
-    return {"plan": plan, "comparison": comparison, "policy": policy}
+    result = {"plan": plan, "comparison": comparison, "policy": policy}
+    if "presentation" in spec:
+        models = ev._models(spec["evaluator_spec"]["evaluators"])
+        result["presentation"] = _presentation_plan(plan, comparison, _presentation(spec["presentation"], models))
+    return result
 
 
 def _attempt_inventory(rows, models):
@@ -95,9 +174,10 @@ def _attempt_bytes(rows):
     return total
 
 
-def _outputs(plan, comparison, rows, models, budget):
+def _outputs(plan, comparison, rows, models, budget, presentation=None):
     """Decode exact retained attempts through the existing canonical decoder."""
     by_model = _attempt_inventory(rows, models)
+    _check_presentation(by_model, presentation)
     outputs, receipts = [], []
     total_bytes = 0
     for ident, row in sorted(by_model.items()):
@@ -230,6 +310,7 @@ def report(native_plan, native_pin, bridge_design, bridge_pin, design, design_pi
     qual.require(set(attempts) <= set(plans), "evaluator attempts have no completed native response")
     models = ev._models(spec["evaluator_spec"]["evaluators"])
     policies = routing._spec(spec["policy_spec"], models)
+    presentations = _presentation(spec["presentation"], models) if "presentation" in spec else None
     query_map = {r["query_id"]: r for r in p["queries"]}
     totals = _bucket(models, policies)
     by_probe = {probe: _bucket(models, policies) for probe in bridge.native.PROBES}
@@ -248,17 +329,24 @@ def report(native_plan, native_pin, bridge_design, bridge_pin, design, design_pi
             "artifact_receipts": [],
         }
         comparison = policy_report = None
+        if presentations is not None:
+            child["presentation_sha256"] = None
+            child["expected_presentations"] = None
         if qid in plans:
             plan = plans[qid]
             pin = plan["sha256"]
             cd, pd = _child(plan, spec)
+            presentation = None if presentations is None else _presentation_plan(plan, cd, presentations)
+            if presentation is not None:
+                child["presentation_sha256"] = presentation["sha256"]
+                child["expected_presentations"] = presentation["payload"]["expected_presentations"]
             proof = references.get(qid)
             submissions = [] if proof is None else proof["submissions"]
             reference = qual.report(plan, pin, []) if proof is None else proof["report"]
             reference_pin = reference["sha256"]
             outputs, receipts, used = _outputs(
                 plan, cd, attempts[qid]["evaluators"] if qid in attempts else [],
-                models, MAX_TOTAL_RAW_BYTES - raw_bytes)
+                models, MAX_TOTAL_RAW_BYTES - raw_bytes, presentation)
             raw_bytes += used
             comparison = ev.compare(plan, pin, cd, cd["sha256"], outputs,
                                     submissions, reference, reference_pin)
@@ -280,7 +368,7 @@ def report(native_plan, native_pin, bridge_design, bridge_pin, design, design_pi
         _add(totals, child, comparison, policy_report, models, policies)
         _add(by_probe[query["probe"]], child, comparison, policy_report, models, policies)
         children.append(child)
-    return qual.seal(REPORT, {
+    payload = {
         "native_plan_hash": native_pin, "bridge_design_sha256": bridge_pin,
         "screening_design_sha256": design_pin, "native_tracepack_hash": trace_pin,
         "inventory_sha256": inventory_pin, "supplemental_reference_report_sha256": original["sha256"],
@@ -300,7 +388,12 @@ def report(native_plan, native_pin, bridge_design, bridge_pin, design, design_pi
             "Fixed-roster task and policy metrics do not establish clinical risk, repair or reviewer minutes.",
             "Controlled probes are descriptive; no policy or evaluator is selected or clinically qualified.",
         ],
-    })
+    }
+    if presentations is not None:
+        payload["presentation_locked_by_design"] = True
+        payload["presentation_roster_sha256"] = qual.hash_value(PRESENTATION, spec["presentation"])
+        payload["prospective_presentation_registration_independently_verified"] = False
+    return qual.seal(REPORT, payload)
 
 
 def verify(native_plan, native_pin, bridge_design, bridge_pin, design, design_pin,
