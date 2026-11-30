@@ -158,3 +158,54 @@ def test_resealed_partial_receipt_cannot_claim_completion():
     forged = qual.seal(batch.RECEIPT,q)
     with pytest.raises(ValueError,match="does not replay"):
         batch.verify(*args,[],forged,forged["sha256"],None,None)
+
+
+def test_offline_cli_roundtrip(tmp_path,capsys):
+    from caeval import citation_applicability_cli as io
+    from caeval import citation_third_reader_batches_cli as cli
+    tmp_path.chmod(0o700)
+    p,pin,z,zpin,m,mpin=fixture()
+    def put(name,value):
+        path=tmp_path/name
+        io.write(path,value)
+        return str(path)
+    def run(action,args,name=None):
+        path=tmp_path/(name or action+".json")
+        assert cli.main([action,*map(str,args),"--out",str(path)])==0
+        return str(path),io.read(path)
+    common=["--plan",put("plan.json",p),"--plan-pin",pin,
+            "--design",put("design.json",z),"--design-pin",zpin]
+    mp,actual=run("freeze",[*common,"--role","source","--max-tasks",1,"--max-bytes",4096])
+    assert actual==m
+    scoped=[*common,"--manifest",mp,"--manifest-pin",mpin]
+    items=[]
+    _,rows=rows_for(p,"s-one")
+    for row in m["payload"]["batches"]:
+        index=row["batch_index"]
+        _,packet=run("packet",[*scoped,"--index",index],f"packet-{index}.json")
+        keys={third._key("source",t) for t in packet["payload"]["tasks"]}
+        selected=[r for r in rows if third._key("source",r) in keys]
+        _,submission=run("submit",[*scoped,"--index",index,"--batch-pin",packet["sha256"],
+                        "--rows",put(f"rows-{index}.json",selected)],f"submission-{index}.json")
+        items.append({"submission":submission,"submission_sha256":submission["sha256"]})
+    scoped.extend(["--batch-submissions",put("items.json",items)])
+    dest,result=run("assemble",scoped)
+    r,s=result["receipt"],result["submission"]
+    _,verified=run("verify",[*scoped,"--receipt",put("receipt.json",r),"--receipt-pin",r["sha256"],
+                            "--submission",put("canonical.json",s),"--submission-pin",s["sha256"]])
+    assert verified==result
+    primary=all_submissions(p)
+    reference=qual.report(p,pin,primary)
+    assembly={"manifest":m,"manifest_sha256":mpin,"batch_submissions":items,
+              "receipt":r,"receipt_sha256":r["sha256"],"submission":s,"submission_sha256":s["sha256"]}
+    _,rep=run("replicate",[*common,"--primary",put("primary.json",primary),
+                           "--reference",put("reference.json",reference),
+                           "--reference-pin",reference["sha256"],
+                           "--assemblies",put("assemblies.json",[assembly])])
+    assert rep["report"]==third.report(p,pin,z,zpin,primary,reference,reference["sha256"],
+                                       [{"submission":s,"submission_sha256":s["sha256"]}])
+    assert cli.main(["assemble",*map(str,scoped),"--out",dest])==2
+    assert io.read(dest)==result
+    captured=capsys.readouterr()
+    assert "Synthetic" not in captured.out+captured.err
+    assert str(tmp_path) not in captured.out+captured.err
