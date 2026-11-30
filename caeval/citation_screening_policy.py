@@ -18,7 +18,7 @@ DESIGN = "citation-screening-policy-design/1"
 REPORT = "citation-screening-policy-report/1"
 MAX_POLICIES = 16
 ROUTES = ("review", "defer", "no_review")
-RULES = ("review_all", "single_evaluator", "any_flag", "all_clear_only",
+RULES = ("review_all", "single_evaluator", "any_flag",
          "disagreement", "quorum_flag")
 # Explicitly distinguish unavailable prediction from an actual abstention.
 MISSING = ("abstain", "unavailable")
@@ -88,15 +88,14 @@ def _route(policy, predictions):
         return "review"
     qual.require(len(predictions) == len(policy["evaluators"]) and
                  all(x in ev.PREDICTIONS for x in predictions), "policy prediction roster differs")
-    # Any explicitly available flag is honored under any_flag and
-    # all_clear_only, even if another evaluator did not return.
-    if rule in ("any_flag", "all_clear_only") and "flag" in predictions:
+    # Any explicitly available flag is honored under any_flag, even if another evaluator did not return.
+    if rule == "any_flag" and "flag" in predictions:
         return "review"
     if any(x in MISSING for x in predictions):
         return policy["missing_route"]
     if rule == "single_evaluator":
         return "review" if predictions[0] == "flag" else "no_review"
-    if rule in ("any_flag", "all_clear_only"):
+    if rule == "any_flag":
         return "no_review"
     if rule == "disagreement":
         return "review" if len(set(predictions)) > 1 else "no_review"
