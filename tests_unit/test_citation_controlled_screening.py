@@ -214,3 +214,44 @@ def test_resealed_design_and_report_cannot_add_authority(study):
     changed[5] = changed[4]["sha256"]
     with pytest.raises(ValueError, match="design does not replay"):
         run(changed, evidence, [])
+
+
+def test_screening_cli_roundtrip(study, tmp_path, capsys):
+    from caeval import citation_applicability_cli as io
+    from caeval import citation_controlled_bridge_cli as cli
+    tmp_path.chmod(0o700)
+    args, evidence = fixture(study)
+    p, np, bd, bp, sd, sp, traces, tp, inventory, ip = args
+    def put(name, value):
+        path = tmp_path/name
+        io.write(path, value)
+        return str(path)
+    def invoke(action, argv, name=None):
+        path = tmp_path/(name or action+".json")
+        assert cli.main([action, *map(str,argv), "--out", str(path)]) == 0
+        return str(path), io.read(path)
+    common = ["--native-plan", put("native.json",p), "--native-pin",np,
+              "--design",put("bridge.json",bd),"--design-pin",bp]
+    frozen_path, frozen = invoke("screening-freeze", [
+        *common,"--evaluator-spec",put("evaluator.json",sd["payload"]["evaluator_spec"]),
+        "--policy-spec",put("policy.json",sd["payload"]["policy_spec"])])
+    assert frozen == sd
+    common.extend(["--screening-design",frozen_path,"--screening-pin",sp,
+                   "--tracepack",put("trace.json",traces),"--trace-pin",tp,
+                   "--inventory",put("inventory.json",inventory),"--inventory-pin",ip])
+    qid = p["queries"][0]["query_id"]
+    _, child = invoke("screening-child",[*common,"--query",qid])
+    assert child == study_screen.child_design(*args,qid)
+    attempts = [{"query_id":qid,"evaluators":[make_attempts(args,qid)]}]
+    report_args = [*common,"--evidence",put("evidence.json",evidence),
+                   "--attempt-sets",put("attempts.json",attempts)]
+    receipt_path, receipt = invoke("screening-report",report_args)
+    assert receipt["payload"]["overall"]["planned_response_count"] == 4
+    _, verified = invoke("screening-verify",[*report_args,"--receipt",receipt_path,
+                                            "--receipt-pin",receipt["sha256"]])
+    assert verified == receipt
+    assert cli.main(["screening-report",*report_args,"--out",receipt_path]) == 2
+    assert io.read(receipt_path) == receipt
+    captured = capsys.readouterr()
+    assert "Fictional" not in captured.out+captured.err
+    assert str(tmp_path) not in captured.out+captured.err
