@@ -13,6 +13,7 @@ from . import citation_applicability as qual
 from . import citation_retained_study_bundle as bundle
 from . import citation_retained_detached_aggregates as aggregates
 from . import citation_retained_detached_supplements as supplements
+from . import citation_retained_detached_lock as lock_metadata
 
 INDEX = "citation-retained-study-detached-index/1"
 FILE_DIGEST = "citation-retained-study-detached-receipt/1"
@@ -27,7 +28,17 @@ SUPPLEMENT_ROLES = {
 
 def _authority(value):
     p = value["payload"]
-    for field in ("clinical_validation", "decision_grade", "deployment_authorized"):
+    for field in (
+        "clinical_validation", "decision_grade", "deployment_authorized",
+        "actual_provider_execution_verified", "output_frozen_before_reference_access_verified",
+        "prospective_registration_verified", "author_identity_authenticated",
+        "provider_training_contamination_excluded", "reviewer_blinding_verified",
+        "group_independence_verified", "independence_verified", "policy_selected",
+        "actual_review_effectiveness_measured", "actual_clinician_time_measured",
+        "clinical_outcomes_measured", "population_inference", "source_metadata_independently_verified",
+        "publisher_authenticity_verified", "actual_source_retrieval_verified", "actual_retrieval_verified",
+        "source_identity_authenticated", "contamination_excluded",
+    ):
         if field in p:
             qual.require(p[field] is False, "detached evidence claims clinical authority")
 
@@ -156,6 +167,7 @@ def _manifest_pins(manifest, scope):
         qual.require(isinstance(role, str) and role in roles and role not in entries,
                      "invalid detached manifest role")
         entries[role] = row
+    qual.require(list(entries) == sorted(entries), "detached manifest role order differs")
     # Validate the complete role roster before interpreting any role-specific schema.
     for role, row in entries.items():
         qual.require(row["native_schema"] == schemas.get(role), "detached manifest native schema differs")
@@ -164,9 +176,10 @@ def _manifest_pins(manifest, scope):
         else:
             qual.require(row["native_sha256"] is None, "array input has native envelope pin")
         qual.digest(row["role_bound_sha256"])
-        qual.integer(row["canonical_bytes"], 0, qual.MAX_JSON)
+        qual.integer(row["canonical_bytes"], 1, qual.MAX_JSON)
         total += row["canonical_bytes"]
-    qual.require(total == p["aggregate_canonical_input_bytes"], "detached manifest byte count differs")
+    qual.require(total == qual.integer(p["aggregate_canonical_input_bytes"], 1, bundle.MAX_INPUT_BYTES),
+                 "detached manifest byte count differs")
     return {role: entries[role]["native_sha256"] for role in schemas}
 
 
@@ -199,6 +212,8 @@ def _attachment_metadata(p, scope):
             qual.require(row["native_sha256"] is None, "detached non-envelope reference input has native pin")
         qual.digest(row["role_bound_sha256"])
         total += qual.integer(row["canonical_bytes"], 1, qual.MAX_JSON)
+    qual.require([row["role"] for row in p["entries"]] == sorted(roles),
+                 "detached attachment role order differs")
     qual.require(total == qual.integer(p["aggregate_canonical_input_bytes"], 1, bundle.MAX_INPUT_BYTES),
                  "detached attachment byte count differs")
 
@@ -318,6 +333,84 @@ def _handoff_projection(files, scope):
                  "detached handoff metadata projection differs")
 
 
+MEMBER_ORDER = ("input_manifest", "pre_reference_lock", "handoff_design", "source_lineage",
+                "reference_attachment", "original_report", "group_integrity", "group_routing", "handoff")
+
+
+def _member_associations(index, role, value, seen):
+    """Check links whose complete dependencies have already been loaded.
+
+    Called only after checking the member against the authenticated
+    index entry. This is an early-rejection path, not a verification
+    cache; full transport inspection still checks all native projections.
+    """
+    header = index["payload"]
+    scope = header["scope"]
+    p = value["payload"]
+    if role == "input_manifest":
+        _manifest_pins(value, scope)
+        selected = set(p["spec"]["selected_components"])
+        qual.require({row["role"] for row in header["entries"]} - set(BASE_ROLES) == selected,
+                     "detached selected component roster differs")
+        return
+    manifest = seen["input_manifest"]
+    pins = _manifest_pins(manifest, scope)
+    if role in ("pre_reference_lock", "original_report"):
+        expected = {
+            "cohort_design_sha256": pins["cohort_design"],
+            "cohort_inventory_sha256": pins["inventory"],
+            "evaluator_design_sha256": pins["evaluator_design"],
+            "retained_design_sha256": pins["design"] if scope == "matched" else pins["retained_design"],
+        }
+        if scope == "protected":
+            expected.update(split_design_sha256=pins["split"], policy_design_sha256=pins["policy_design"],
+                            protected_retained_design_sha256=pins["design"])
+        for field, pin in expected.items():
+            _same_pin(p[field], pin, "detached native study pin differs")
+        if role == "pre_reference_lock":
+            lock_metadata.check_lock(scope, p)
+            return
+        _same_pin(p["pre_reference_artifact_lock_sha256"], seen["pre_reference_lock"]["sha256"],
+                  "detached original report lock pin differs")
+        if scope == "protected":
+            _same_pin(p["separation_report_sha256"],
+                      seen["reference_attachment"]["payload"]["separation_receipt_sha256"],
+                      "detached separation report association differs")
+        return
+    if role == "handoff_design":
+        qual.require(p["scope"] == scope, "detached handoff design scope differs")
+        _same_pin(p["cohort_design_sha256"], pins["cohort_design"], "detached handoff design cohort pin differs")
+        _same_pin(p["study_design_sha256"], pins["design"], "detached handoff study design pin differs")
+        qual.require(qual.canonical(p["spec"]) == qual.canonical(manifest["payload"]["spec"]["handoff_spec"]),
+                     "detached handoff specification differs")
+        return
+    if role == "reference_attachment":
+        _attachment_metadata(p, scope)
+        _same_pin(p["prepared_sha256"], header["prepared_sha256"], "detached attachment prepared pin differs")
+        prepared = bundle._prepared_receipt(
+            scope, manifest["sha256"], seen["pre_reference_lock"],
+            seen["handoff_design"], seen.get("source_lineage"))
+        _same_pin(prepared["sha256"], header["prepared_sha256"], "detached reconstructed prepared pin differs")
+        return
+    if role in SUPPLEMENT_ROLES:
+        _same_pin(p["cohort_design_sha256"], pins["cohort_design"], "detached component cohort pin differs")
+        _same_pin(p["cohort_inventory_sha256"], pins["inventory"], "detached component inventory pin differs")
+        _same_pin(p["pre_reference_artifact_lock_sha256"], seen["pre_reference_lock"]["sha256"],
+                  "detached component lock pin differs")
+        if role != "source_lineage":
+            field = "retained_report_sha256" if scope == "matched" else "protected_report_sha256"
+            _same_pin(p[field], seen["original_report"]["sha256"], "detached component base report pin differs")
+        else:
+            qual.require(p["reference_labels_consumed"] is False, "detached lineage claims reference access")
+        return
+    qual.require(role == "handoff", "unknown detached member")
+    qual.require(p["scope"] == scope, "detached handoff scope differs")
+    for field, dependency in (("base_report_sha256", "original_report"),
+                              ("handoff_design_sha256", "handoff_design"),
+                              ("pre_reference_artifact_lock_sha256", "pre_reference_lock")):
+        _same_pin(p[field], seen[dependency]["sha256"], "detached handoff native association differs")
+
+
 def _associations(index, files):
     """Check native cross-receipt links without claiming underlying study replay.
 
@@ -404,6 +497,7 @@ def _associations(index, files):
                  summary["all_supported_components_replayed"] is (selected == set(SUPPLEMENT_ROLES)),
                  "detached handoff completeness differs")
     _lock_report_denominators(scope, lock, base)
+    lock_metadata.check_report(scope, lock, base)
     aggregates.check(scope, lock, base)
     supplements.check(scope, lock, base, files)
     _handoff_projection(files, scope)

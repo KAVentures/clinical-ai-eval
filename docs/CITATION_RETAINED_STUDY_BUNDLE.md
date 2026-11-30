@@ -567,3 +567,63 @@ component selections, mismatched wrapper commitments, malformed
 index metadata before file access, and native matched and protected
 historical comparisons. Existing full integration tests remain the
 promotion gate.
+
+
+## Ordered detached inspection and native lock roster checks
+
+The indexed directory reader supports an application-defined exact member
+order and a per-member validator. The independently pinned index is
+decoded once, and the complete fixed file roster and aggregate raw-byte
+budget are checked before opening any other member. The original index
+and directory identities are checked throughout the read and again at
+completion. The portable fallback retains path-based checks; it does not
+claim descriptor-relative race protection.
+
+The bundle CLI checks the manifest, pre-reference lock, handoff design
+and selected source lineage before the reference attachment and
+reference-dependent reports. Each member's exact canonical commitment,
+native schema and already available dependencies are checked immediately.
+If one member is invalid, later member contents are not read. Successful
+early checks are not a trusted cache or a substitute for the complete
+detached inspector, which still checks every native projection.
+
+The native detached lock verifier checks the disclosed unit-by-arm
+grid, unique plan commitments, group identity consistency in matched
+locks, and protected partition identity consistency. An unavailable
+response has no plan commitment; an available response with a missing
+plan still retains its original inventory plan pin. An unknown task
+roster cannot contain fabricated presentation or evaluator metadata.
+
+For matched locks, the disclosed full/batched presentation modes,
+packet and manifest commitments, batch counts and missing indexes must
+agree with the original task denominator. Empty-task presentations
+retain the native empty batch rather than inventing a missing task.
+Evaluator inventory and parse counts remain subject to the existing
+detached aggregate checks. Protected locks deliberately omit these
+per-evaluator details; the verifier does not reconstruct them.
+
+The report must retain the disclosed target-arm roster, including
+empty protected views, and preserve a consistent group identity for
+each unit across arms. Excluded protected-study cell counts must
+represent complete arm rosters. These checks do not recover omitted
+cohort-design, split or original inventory rows.
+
+The indexed descriptor writer now rechecks the completed directory and
+all member identities after synchronization. If an intervening change is
+detected, it refuses completion and attempts to remove only its own
+completion marker. It does not delete a substituted marker or claim
+atomic multi-file transactions, secure deletion, or protection against
+a privileged local process.
+
+Native envelopes cannot assert unestablished provider execution,
+chronology, reviewer blinding, source authenticity, independence,
+population inference, clinical outcomes or authorization. Manifest and
+attachment role order and canonical-byte commitments are checked as
+part of metadata preflight. These are consistency and custody checks
+only; approved original input access and full scientific replay are
+required for independent study verification.
+
+Regression coverage includes real filesystem mutations, bad member
+commitments and rehashed associations, missing batch indexes, malformed
+native lock rosters and post-sync file substitution. Full integration
+CI remains necessary before release.

@@ -284,13 +284,13 @@ def test_cli_second_index_conflict_rejected_before_member_reads(historical,tmp_p
     args.extend(("--current-export-dir",str(root),"--current-index-pin",changed["sha256"]))
     reads=[]
     original=private.read_indexed_directory
-    def track(path,callback,limit):
+    def track(path,callback,limit,**kwargs):
         if str(path)==str(root):
             def checked(index):
                 reads.append("index")
                 return callback(index)
-            return original(path,checked,limit)
-        return original(path,callback,limit)
+            return original(path,checked,limit,**kwargs)
+        return original(path,callback,limit,**kwargs)
     monkeypatch.setattr(private,"read_indexed_directory",track)
     out=tmp_path/"refused.json"
     assert cli.main(["inspect-export-pair",*args,"--out",str(out)])==2

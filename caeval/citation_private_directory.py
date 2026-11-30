@@ -162,53 +162,90 @@ def _read_descriptor(path, names, limit, *, order=None, validate=None):
         return _read_members(path, fd, initial, names, limit, order=order, validate=validate)
 
 
-def read_indexed_directory(path, roles_for_index, limit):
+def _indexed_plan(index, roles_for_index, order_for_index):
+    """Select a complete fixed roster and optional application read order."""
+    names = _names((*roles_for_index(index), "index"))
+    if order_for_index is None:
+        return names, None
+    order = order_for_index(index)
+    expected = set(names) - {"index"}
+    qual.require(isinstance(order, (tuple, list)) and len(order) == len(expected)
+                 and all(isinstance(role, str) for role in order)
+                 and set(order) == expected, "invalid indexed member read order")
+    return names, ("index", *order)
+
+
+def read_indexed_directory(path, roles_for_index, limit, *, order_for_index=None, validate_member=None):
     """Authenticate an index before opening other files, on the same descriptor.
 
-    The callback must validate the independently supplied index pin and
-    return only an application-allowlisted roster. Never treat an arbitrary
-    path in a supplied index as a filename.
+    The roster and order callbacks are application-defined allowlists.
+    The index is decoded once; its identity is checked again after
+    reading the entire roster. An optional validator receives the
+    authenticated index and each decoded member, never a path. A
+    failed validator aborts further content reads. All file metadata
+    and raw-byte budgets are still checked before any member read.
+    The portable path fallback cannot provide descriptor race protection.
     """
     qual.require(type(limit) is int and limit >= 0, "invalid aggregate input budget")
+    qual.require(callable(roles_for_index), "invalid index roster callback")
+    qual.require(order_for_index is None or callable(order_for_index), "invalid index order callback")
+    qual.require(validate_member is None or callable(validate_member), "invalid index member validator")
+
+    def validator(index):
+        if validate_member is None:
+            return None
+
+        def check(role, value):
+            if role != "index":
+                validate_member(index, role, value)
+        return check
+
     root = Path(path)
     if supported():
         with _open_directory(root) as (fd, initial):
             expected = _stat(fd, "index.json")
             _budget({"index": expected}, limit)
             index = _read_at(fd, "index.json", expected)
-            names = _names((*roles_for_index(index), "index"))
-            return _read_members(root, fd, initial, names, limit, ("index", index, expected))
+            names, order = _indexed_plan(index, roles_for_index, order_for_index)
+            return _read_members(root, fd, initial, names, limit, ("index", index, expected),
+                                 order=order, validate=validator(index))
     initial = root.lstat()
     _directory(initial)
     marker = root / "index.json"
     before = marker.lstat()
     _budget({"index": before}, limit)
     index = io.read(marker)
-    names = _names((*roles_for_index(index), "index"))
+    names, order = _indexed_plan(index, roles_for_index, order_for_index)
     qual.require(_stamp(root.lstat()) == _stamp(initial) and
                  _stamp(marker.lstat()) == _stamp(before), "study input index changed while loading")
-    values = _read_path(root, names, limit)
-    qual.require(_stamp(root.lstat()) == _stamp(initial) and
-                 _stamp(marker.lstat()) == _stamp(before) and
-                 qual.canonical(values["index"]) == qual.canonical(index),
-                 "study input index changed while loading")
-    return values
+    return _read_path(root, names, limit, order=order, validate=validator(index),
+                      prior=("index", index, before), initial=initial)
 
 
-def _read_path(path, names, limit, *, order=None, validate=None):
+def _read_path(path, names, limit, *, order=None, validate=None, prior=None, initial=None):
     # Portable fallback retains path-based checks. It is intentionally
     # not described as having the descriptor-bound race protection.
-    initial = path.lstat()
-    _directory(initial)
+    actual = path.lstat()
+    _directory(actual)
+    if initial is None:
+        initial = actual
+    else:
+        qual.require(_stamp(initial) == _stamp(actual), "study input directory changed while loading")
     _check_roster(os.listdir(path), names)
     records = {role: (path / name).lstat() for role, name in sorted(names.items())}
     _budget(records, limit)
     values = {}
+    if prior is not None:
+        role, value, expected = prior
+        qual.require(_stamp(records[role]) == _stamp(expected),
+                     "study input index changed while loading")
+        values[role] = value
     for role in (records if order is None else order):
         expected = records[role]
         file = path / names[role]
         qual.require(_stamp(file.lstat()) == _stamp(expected), "study input file changed while opening")
-        values[role] = io.read(file)
+        if role not in values:
+            values[role] = io.read(file)
         if validate is not None:
             validate(role, values[role])
     _check_roster(os.listdir(path), names)
@@ -321,6 +358,7 @@ def _publish_descriptor(root, raws):
                 _check_destination(root.parent, parent_fd, root.name, fd, members)
                 os.fsync(fd)
                 os.fsync(parent_fd)
+                _check_destination(root.parent, parent_fd, root.name, fd, members)
             except BaseException:
                 # Remove only the marker whose identity we actually wrote.
                 # If creation itself failed, leave the directory quarantined;

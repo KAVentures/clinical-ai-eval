@@ -133,14 +133,31 @@ def _index_roles(index, pin):
 
 
 def _read_export(path, pin, *, expected=None, projected_index=None):
+    entries = {}
+    seen = {}
+
     def roles(index):
         names = _index_roles(index, pin)
         if expected is not None:
             _links(index["payload"], expected, "detached index belongs to a different study snapshot")
         if projected_index is not None:
             bundle._same(index, projected_index, "detached index differs from selected native receipt projection")
+        entries.update((row["role"], row) for row in index["payload"]["entries"])
         return names
-    values = private_dir.read_indexed_directory(path, roles, MAX_DIRECTORY_BYTES)
+
+    def order(index):
+        # Check the manifest and frozen study commitments before
+        # opening reference-dependent reports.
+        return [role for role in detached.MEMBER_ORDER if role in entries]
+
+    def validate(index, role, value):
+        actual = detached._native(role, value)
+        bundle._same(actual, entries[role], "detached receipt differs from index")
+        detached._member_associations(index, role, value, seen)
+        seen[role] = value
+
+    values = private_dir.read_indexed_directory(path, roles, MAX_DIRECTORY_BYTES,
+                                                order_for_index=order, validate_member=validate)
     index = values.pop("index")
     detached.inspect(index, pin, values)
     return index, values
