@@ -148,7 +148,8 @@ def _validate_pack(pack):
     for row in sources.values():
         fields(row, ("source_id", "version", "status", "text"))
         string(row["version"], 256)
-        require(row["status"] in atomic.SOURCE_STATUSES, "invalid source status")
+        require(isinstance(row["status"], str) and row["status"] in atomic.SOURCE_STATUSES,
+                "invalid source status")
         total += len(string(row["text"]))
     for row in claims.values():
         fields(row, ("claim_id", "text", "cited_source_ids"))
@@ -314,7 +315,8 @@ def packet(plan, expected, reviewer):
 def _coverage_row(row, task):
     fields(row, ("segment_id", "verdict", "basis_sha256"))
     require(row["segment_id"] == task["segment_id"], "coverage task mismatch")
-    require(row["verdict"] in COVERAGE_LABELS, "invalid coverage label")
+    require(isinstance(row["verdict"], str) and row["verdict"] in COVERAGE_LABELS,
+            "invalid coverage label")
     digest(row["basis_sha256"])
     require(not (row["verdict"] == "not_clinical" and task["mapped_claims"]),
             "mapped claim cannot be classified nonclinical")
@@ -327,7 +329,8 @@ def _source_row(row, task):
                  "semantic_basis_sha256", "axes"))
     require((row["claim_id"], row["source_id"]) == (task["claim_id"], task["source_id"]),
             "source review task mismatch")
-    require(row["semantic"] in atomic.VERDICTS, "invalid semantic label")
+    require(isinstance(row["semantic"], str) and row["semantic"] in atomic.VERDICTS,
+            "invalid semantic label")
     digest(row["semantic_basis_sha256"])
     if row["semantic"] in ("supports", "contradicts"):
         require(bool(_span(row["quote_start"], row["quote_end"], task["source_text"]).strip()),
@@ -338,7 +341,8 @@ def _source_row(row, task):
     fields(row["axes"], AXES)
     for axis in AXES:
         cell = fields(row["axes"][axis], ("verdict", "basis_sha256"))
-        require(cell["verdict"] in AXIS_LABELS, "invalid applicability axis label")
+        require(isinstance(cell["verdict"], str) and cell["verdict"] in AXIS_LABELS,
+                "invalid applicability axis label")
         digest(cell["basis_sha256"])
 
 
