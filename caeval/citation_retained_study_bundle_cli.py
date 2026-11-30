@@ -18,6 +18,7 @@ from . import citation_applicability as qual
 from . import citation_applicability_cli as io
 from . import citation_retained_study_bundle as bundle
 from . import citation_retained_study_export as detached
+from . import citation_retained_detached_pair as detached_pair
 from . import citation_private_directory as private_dir
 
 MAX_DIRECTORY_BYTES = bundle.MAX_INPUT_BYTES
@@ -199,6 +200,13 @@ def parser():
     _required(export, ("result", "result-pin", "out-dir"))
     inspect = sub.add_parser("inspect-export")
     _required(inspect, ("export-dir", "index-pin", "out"))
+    for action in ("inspect-export-pair", "verify-export-pair"):
+        cmd = sub.add_parser(action)
+        for prefix in ("previous", "current"):
+            _required(cmd, (prefix + "-export-dir", prefix + "-index-pin"))
+        if action == "verify-export-pair":
+            _required(cmd, ("receipt", "receipt-pin"))
+        _required(cmd, ("out",))
     verify_export = sub.add_parser("verify-export")
     _stage(verify_export)
     _reference(verify_export)
@@ -434,8 +442,33 @@ def _snapshot(args, prefix, scope):
     return _snapshot_inputs(args, prefix, scope, _snapshot_header(args, prefix, scope))
 
 
+def _inspect_pair(a):
+    prior = None
+    if a.action == "verify-export-pair":
+        prior, p = _pinned(a.receipt, detached_pair.SCHEMA, a.receipt_pin)
+        _authority(p)
+        _links(p, {"previous_index_sha256": a.previous_index_pin,
+                   "current_index_sha256": a.current_index_pin},
+               "detached historical inspection belongs to different indexes")
+    # Each directory is loaded and inspected by the descriptor-bound
+    # native export reader. The second index must bind the same frozen
+    # study before its other transport members can be opened.
+    left, left_files = _read_export(a.previous_export_dir, a.previous_index_pin)
+    p = left["payload"]
+    right, right_files = _read_export(a.current_export_dir, a.current_index_pin, expected={
+        "scope": p["scope"], "input_manifest_sha256": p["input_manifest_sha256"],
+        "prepared_sha256": p["prepared_sha256"],
+    })
+    result = detached_pair._inspect_verified(left, left_files, right, right_files)
+    if prior is not None:
+        bundle._same(result, prior, "detached historical inspection does not replay")
+    return result
+
+
 def _execute(a):
     action = a.action
+    if action in ("inspect-export-pair", "verify-export-pair"):
+        return _inspect_pair(a)
     if action == "inspect-export":
         index, files = _read_export(a.export_dir, a.index_pin)
         return qual.seal("citation-retained-study-detached-inspection/1",

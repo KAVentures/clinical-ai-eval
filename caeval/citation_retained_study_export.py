@@ -11,6 +11,7 @@ from collections import Counter
 
 from . import citation_applicability as qual
 from . import citation_retained_study_bundle as bundle
+from . import citation_retained_detached_aggregates as aggregates
 
 INDEX = "citation-retained-study-detached-index/1"
 FILE_DIGEST = "citation-retained-study-detached-receipt/1"
@@ -400,6 +401,7 @@ def _associations(index, files):
                  summary["all_supported_components_replayed"] is (selected == set(SUPPLEMENT_ROLES)),
                  "detached handoff completeness differs")
     _lock_report_denominators(scope, lock, base)
+    aggregates.check(scope, lock, base)
     _handoff_projection(files, scope)
     return True
 
