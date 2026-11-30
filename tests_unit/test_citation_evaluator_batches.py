@@ -244,3 +244,40 @@ def test_resealed_receipt_cannot_claim_authority():
     forged = qual.seal(batch.RECEIPT,p)
     with pytest.raises(ValueError,match="do not replay"):
         batch.verify(*args,rows,output,output["sha256"],forged,forged["sha256"])
+
+
+def test_offline_cli_roundtrip(tmp_path,capsys):
+    from caeval import citation_applicability_cli as io
+    from caeval import citation_evaluator_batches_cli as cli
+    tmp_path.chmod(0o700)
+    p,pin,z,zpin,m,mpin=fixture()
+    def put(name,value):
+        path=tmp_path/name
+        io.write(path,value)
+        return str(path)
+    def run(action,args,name=None):
+        path=tmp_path/(name or action+".json")
+        assert cli.main([action,*map(str,args),"--out",str(path)])==0
+        return str(path),io.read(path)
+    common=["--plan",put("plan.json",p),"--plan-pin",pin,
+            "--design",put("comparison.json",z),"--design-pin",zpin]
+    mp,actual=run("freeze",[*common,"--evaluator","one","--max-tasks",1,"--max-bytes",4096])
+    assert actual==m
+    common.extend(["--manifest",mp,"--manifest-pin",mpin])
+    _,packet=run("packet",[*common,"--index",0])
+    assert packet==batch.packet(p,pin,z,zpin,m,mpin,0)
+    rows=attempts((p,pin,z,zpin,m,mpin))
+    rows.pop()
+    common.extend(["--batch-attempts",put("attempts.json",rows)])
+    dest,result=run("replay",common)
+    receipt,output=result["receipt"],result["output"]
+    assert not receipt["payload"]["complete_batch_attempt_roster"]
+    _,verified=run("verify",[*common,"--receipt",put("receipt.json",receipt),
+                            "--receipt-pin",receipt["sha256"],
+                            "--output",put("output.json",output),"--output-pin",output["sha256"]])
+    assert verified==result
+    assert cli.main(["replay",*map(str,common),"--out",dest])==2
+    assert io.read(dest)==result
+    captured=capsys.readouterr()
+    assert "Synthetic" not in captured.out+captured.err
+    assert str(tmp_path) not in captured.out+captured.err
