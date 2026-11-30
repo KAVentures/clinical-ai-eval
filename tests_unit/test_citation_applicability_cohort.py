@@ -109,8 +109,8 @@ def test_bad_design(mutate):
     lambda rows: rows.append(copy.deepcopy(rows[0])),
     lambda rows: rows[0].update(plan_sha256=rows[1]["plan_sha256"]),
     lambda rows: rows[0].update(reason="response_not_returned"),
-    lambda rows: rows[-1].update(plan_sha256=d("fake plan")),
-    lambda rows: rows[-1].update(reason="success"),
+    lambda rows: next(row for row in rows if row["status"]=="unavailable").update(plan_sha256=d("fake plan")),
+    lambda rows: next(row for row in rows if row["status"]=="unavailable").update(reason="success"),
     lambda rows: rows[0].update(unit_id="unexpected"),
 ])
 def test_bad_inventory(mutate):
@@ -172,3 +172,28 @@ def test_no_evidence_does_not_turn_into_no_errors():
 def test_evidence_order_does_not_change_cohort_receipt():
     design, inventory, evidence = fixture()
     assert run(design, inventory, evidence) == run(design, inventory, list(reversed(evidence)))
+
+
+def test_available_plan_commitment_replacement_refused_when_original_evidence_replayed():
+    # An available cell may declare a new syntactically valid plan hash
+    # at inventory construction. Only replay of the retained original
+    # response plan establishes whether the commitment is consistent.
+    design, inventory, evidence = fixture()
+    rows = copy.deepcopy(inventory["payload"]["cells"])
+    row = next(r for r in rows if r["status"] == "available")
+    row["plan_sha256"] = d("different available plan")
+    changed = cohort.freeze_inventory(design, design["sha256"], rows)
+    assert changed["sha256"] != inventory["sha256"]
+    with pytest.raises(ValueError):
+        run(design, changed, evidence)
+
+
+def test_unavailable_cell_cannot_declare_plan_regardless_of_sort_position():
+    design, inventory, evidence = fixture()
+    rows = copy.deepcopy(inventory["payload"]["cells"])
+    unavailable = next(r for r in rows if r["status"] == "unavailable")
+    assert cohort._key(unavailable) == ("three", "b")
+    assert rows[-1]["status"] == "available"
+    unavailable["plan_sha256"] = d("invented plan for unavailable cell")
+    with pytest.raises(ValueError):
+        cohort.freeze_inventory(design, design["sha256"], rows)

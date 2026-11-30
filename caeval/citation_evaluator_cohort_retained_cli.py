@@ -10,6 +10,8 @@ from . import citation_applicability_cli as io
 from . import citation_evaluator_cohort_retained as retained
 from . import citation_protected_retained_cohort as protected
 from . import citation_retained_group_routing as grouped
+from . import citation_retained_group_integrity as integrity
+from . import citation_retained_source_lineage as lineage
 
 
 def _required(parser, names):
@@ -22,7 +24,8 @@ def parser():
     sub = p.add_subparsers(dest="action", required=True)
     for prefix in ("", "protected-"):
         for action in ("freeze", "child-design", "lock", "verify-lock", "report", "verify",
-                       "group-report", "group-verify"):
+                       "group-report", "group-verify", "integrity-report", "integrity-verify",
+                       "lineage-report", "lineage-verify"):
             cmd = sub.add_parser(prefix+action)
             _required(cmd, ("cohort-design", "cohort-pin", "evaluator-design", "evaluator-pin", "out"))
             if prefix:
@@ -37,16 +40,18 @@ def parser():
                 _required(cmd, ("unit", "arm", "plan"))
                 continue
             _required(cmd, ("plans", "attempt-sets"))
-            if action in ("verify-lock", "report", "verify", "group-report", "group-verify"):
+            if action in ("verify-lock", "report", "verify", "group-report", "group-verify",
+                          "integrity-report", "integrity-verify", "lineage-report", "lineage-verify"):
                 _required(cmd, ("lock-receipt", "lock-pin"))
-            if action in ("report", "verify", "group-report", "group-verify"):
+            if action in ("report", "verify", "group-report", "group-verify",
+                          "integrity-report", "integrity-verify"):
                 _required(cmd, ("evidence",))
                 if prefix:
                     _required(cmd, ("access", "attestations", "as-of",
                                     "separation-receipt", "separation-pin"))
-            if action in ("group-report", "group-verify"):
+            if action in ("group-report", "group-verify", "integrity-report", "integrity-verify"):
                 _required(cmd, ("base-report", "base-report-pin"))
-            if action in ("verify", "group-verify"):
+            if action in ("verify", "group-verify", "integrity-verify", "lineage-verify"):
                 _required(cmd, ("receipt", "receipt-pin"))
     for action in ("compare-locks", "verify-change"):
         cmd = sub.add_parser(action)
@@ -91,15 +96,21 @@ def _execute(a):
     args = (*args, io.read(a.lock_receipt), a.lock_pin)
     if action == "verify-lock":
         return module.verify_lock(*args)
+    if action == "lineage-report":
+        return (lineage.protected_report if scoped else lineage.report)(*args)
+    if action == "lineage-verify":
+        return (lineage.verify_protected if scoped else lineage.verify)(
+            *args, io.read(a.receipt), a.receipt_pin)
     args = (*args, io.read(a.evidence))
     if scoped:
         args = (*args, io.read(a.access), io.read(a.attestations), a.as_of,
                 io.read(a.separation_receipt), a.separation_pin)
-    if action in ("group-report", "group-verify"):
+    if action in ("group-report", "group-verify", "integrity-report", "integrity-verify"):
         args = (*args, io.read(a.base_report), a.base_report_pin)
-        if action == "group-report":
-            return (grouped.protected_report if scoped else grouped.report)(*args)
-        return (grouped.verify_protected if scoped else grouped.verify)(
+        diagnostic = integrity if action.startswith("integrity-") else grouped
+        if action.endswith("-report"):
+            return (diagnostic.protected_report if scoped else diagnostic.report)(*args)
+        return (diagnostic.verify_protected if scoped else diagnostic.verify)(
             *args, io.read(a.receipt), a.receipt_pin)
     if action == "report":
         return module.report(*args)
