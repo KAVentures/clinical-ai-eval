@@ -135,8 +135,10 @@ def report(plan,plan_pin,submissions):
     semantic_left,semantic_right=_source_map(s_left),_source_map(s_right)
     semantic=_matrix(source_tasks,semantic_left,semantic_right,SEMANTIC_LABELS)
     axes={}
+    axis_maps={}
     for axis in qual.AXES:
         left,right=_source_map(s_left,axis),_source_map(s_right,axis)
+        axis_maps[axis]=(left,right)
         axes[axis]=_matrix(source_tasks,left,right,AXIS_LABELS)
     # A disputed or missing semantic/applicability label is a review gap,
     # not an inferred clinical hazard or proof that a review would fix harm.
@@ -150,7 +152,8 @@ def report(plan,plan_pin,submissions):
             disagreements.append("semantic")
         uncertain=[]
         for axis in qual.AXES:
-            x,y=_source_map(s_left,axis).get(key),_source_map(s_right,axis).get(key)
+            left,right=axis_maps[axis]
+            x,y=left.get(key),right.get(key)
             if x is None or y is None:
                 missing=True
             elif x!=y:
