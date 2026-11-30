@@ -152,3 +152,42 @@ def test_resealed_report_and_substituted_component_refused(study):
     args[-1]["attempt_sets"].pop()
     with pytest.raises(ValueError):
         run(args)
+
+
+def test_full_handoff_cli_roundtrip(study, tmp_path, capsys):
+    from caeval import citation_applicability_cli as io
+    from caeval import citation_controlled_bridge_cli as cli
+    tmp_path.chmod(0o700)
+    (package, pp, bd, bp, design, dp, inventory, ip, evidence, reference, rp,
+     comparison, cp, p_proof, s_proof) = fixture(study, failed=True)
+    def put(name, value):
+        path = tmp_path/name
+        io.write(path, value)
+        return str(path)
+    def invoke(action, argv, name=None):
+        path = tmp_path/(name or action+".json")
+        assert cli.main([action, *map(str,argv), "--out", str(path)]) == 0
+        return str(path), io.read(path)
+    common = ["--design",put("bridge-design.json",bd),"--design-pin",bp]
+    frozen_path, frozen = invoke("handoff-freeze", [
+        "--native-plan",put("plan.json",package["plan"]),"--native-pin",package["plan"]["plan_hash"],
+        *common,"--spec",put("spec.json",design["payload"]["spec"])])
+    assert frozen == design
+    args = ["--native-package",put("package.json",package),"--package-pin",pp,*common,
+            "--handoff-design",frozen_path,"--handoff-pin",dp,
+            "--inventory",put("inventory.json",inventory),"--inventory-pin",ip,
+            "--evidence",put("evidence.json",evidence),
+            "--bridge-receipt",put("reference.json",reference),"--bridge-receipt-pin",rp,
+            "--native-comparison",put("comparison.json",comparison),"--native-comparison-pin",cp,
+            "--provenance-proof",put("provenance.json",p_proof),
+            "--screening-proof",put("screening.json",s_proof)]
+    receipt_path, receipt = invoke("handoff-report",args)
+    assert receipt["payload"]["required_artifact_rosters_complete_for_completed_responses"]
+    assert not receipt["payload"]["required_artifact_rosters_complete_for_all_planned_responses"]
+    _, verified = invoke("handoff-verify",[*args,"--receipt",receipt_path,"--receipt-pin",receipt["sha256"]])
+    assert verified == receipt
+    assert cli.main(["handoff-report",*args,"--out",receipt_path]) == 2
+    assert io.read(receipt_path) == receipt
+    captured = capsys.readouterr()
+    assert "Fictional" not in captured.out+captured.err
+    assert str(tmp_path) not in captured.out+captured.err
