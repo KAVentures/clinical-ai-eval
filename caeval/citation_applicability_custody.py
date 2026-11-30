@@ -342,6 +342,16 @@ def register(path, plan, pin, head, actor, at, submission):
         state, actor, at, "register", data))
 
 
+def register_batches(path, plan, pin, head, actor, at, manifest, manifest_pin, items):
+    """Replay complete batch submissions before canonical custody registration."""
+    from . import citation_review_batches as batches
+    assembled = batches.assemble(plan, pin, manifest, manifest_pin, items)
+    submission = assembled["submission"]
+    qual.require(submission is not None, "incomplete review batches cannot be registered")
+    result = register(path, plan, pin, head, actor, at, submission)
+    return dict(result, assembly_receipt=assembled["receipt"], submission=submission)
+
+
 def withdraw(path, plan, pin, head, actor, reviewer, at, reason, basis_sha256):
     return _append(path, plan, pin, head, lambda state: _new_event(
         state, actor, at, "withdraw", {"reviewer": reviewer, "reason": reason,
