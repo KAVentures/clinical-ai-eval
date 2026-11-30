@@ -83,13 +83,26 @@ def string(value, limit=MAX_TEXT, empty=False):
 
 
 def canonical(value):
+    """Preserve canonical bytes while enforcing the total budget incrementally.
+
+    A source excerpt can occur in thousands of citation tasks. A post-hoc
+    check after json.dumps can allocate gigabytes before rejecting such a
+    packet. iterencode keeps the accumulator bounded by MAX_JSON; a single
+    encoder chunk can still allocate its own escaped representation.
+    """
+    encoder = json.JSONEncoder(ensure_ascii=True, sort_keys=True,
+                               separators=(",", ":"), allow_nan=False)
+    buffer = bytearray()
     try:
-        raw = json.dumps(value, ensure_ascii=True, sort_keys=True,
-                         separators=(",", ":"), allow_nan=False).encode("ascii")
+        for chunk in encoder.iterencode(value):
+            if len(chunk) > MAX_JSON - len(buffer):
+                raise QualificationError("canonical JSON exceeds limit")
+            buffer.extend(chunk.encode("ascii"))
+    except QualificationError:
+        raise
     except (ValueError, TypeError, RecursionError, UnicodeError) as exc:
         raise QualificationError("invalid canonical JSON") from exc
-    require(len(raw) <= MAX_JSON, "canonical JSON exceeds limit")
-    return raw
+    return bytes(buffer)
 
 
 def hash_value(schema, value):
@@ -97,7 +110,10 @@ def hash_value(schema, value):
 
 
 def seal(schema, payload):
-    payload = copy.deepcopy(payload)
+    try:
+        payload = copy.deepcopy(payload)
+    except (ValueError, TypeError, RecursionError) as exc:
+        raise QualificationError("invalid research payload") from exc
     return {"schema": schema, "payload": payload, "sha256": hash_value(schema, payload)}
 
 
