@@ -330,7 +330,7 @@ def _packet_payload(plan, expected, reviewer):
             "research_only": True}
 
 
-def _packet_pin(payload):
+def _packet_pin(payload, schema=PACKET):
     """Hash the unchanged canonical packet schema without an oversized buffer.
 
     The logical packet has its own hard byte budget. It is not a publishable
@@ -339,7 +339,7 @@ def _packet_pin(payload):
     """
     encoder = json.JSONEncoder(ensure_ascii=True, sort_keys=True,
                                separators=(",", ":"), allow_nan=False)
-    hasher = hashlib.sha256(PACKET.encode("ascii") + b"\x00")
+    hasher = hashlib.sha256(schema.encode("ascii") + b"\x00")
     total = 0
     try:
         for chunk in encoder.iterencode(payload):
