@@ -137,8 +137,8 @@ def _grant(root,owner,*,calls=3,scopes=None):
 
 def test_protected_live_grants_are_explicit_and_redacted(native):
     root,actors,plan=native
-    # The fixture workspace is module-shared. Compare before/after rather
-    # than assuming this test is the only association in the workspace.
+    # Compare before/after so the assertion does not depend on the fixture
+    # starting with an empty association inventory.
     owner_before=metadata.aggregate(root,"owner")
     other_before=metadata.aggregate(root,"other")
     result,package,_,_=attach(native)
@@ -227,11 +227,10 @@ def test_aggregate_allowlist_rejects_bad_metadata(mutate):
         metadata.validate(raw)
 
 
-def test_inventory_retention_and_backup_roundtrip(native,tmp_path):
-    root,actors,plan=native
-    # This test uses a separate fresh native workspace, because other
-    # adversarial tests intentionally corrupt their own metadata.
-    fresh=tmp_path/"workspace"
+def test_inventory_retention_and_backup_roundtrip(tmp_path):
+    # This test provisions its own isolated native workspace. Do not request
+    # the native fixture as well: it already initializes tmp_path/workspace.
+    fresh=tmp_path/"inventory-workspace"
     buyer.init(fresh,"Synthetic inventory","Decision support","ED","SE")
     buyer.add_vendor(fresh,"fixture","Synthetic candidate")
     for user,role in (("owner","operator"),("admin","admin")):
