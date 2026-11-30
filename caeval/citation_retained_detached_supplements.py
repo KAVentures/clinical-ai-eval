@@ -154,7 +154,11 @@ def _lineage_cell(row, original, lock, partition):
            "detached lineage cell association differs")
     _equal(row["plan_sha256"], lock["plan_sha256"], "detached lineage plan pin differs from lock")
     _equal(row["partition"], partition, "detached lineage partition differs")
-    if original["planned_task_counts"] is None:
+    _lineage_counts(row, original["planned_task_counts"])
+
+
+def _lineage_counts(row, tasks):
+    if tasks is None:
         qual.require(all(row[k] is None for k in LINEAGE_COUNTS), "unknown detached lineage cell claims counts")
         return
     n = qual.integer(row["catalog_occurrence_count"], 0, qual.MAX_SOURCES)
@@ -164,7 +168,7 @@ def _lineage_cell(row, original, lock, partition):
     cited = _counts(row["citation_currency_state_counts"], lineage.STATES, pairs)
     qual.require(sum(catalog.values()) == n and sum(cited.values()) + missing == pairs,
                  "detached lineage cell currency denominator differs")
-    qual.require(cited["current_declared"] == original["planned_task_counts"]["source"],
+    qual.require(cited["current_declared"] == tasks["source"],
                  "detached lineage cell current task count differs")
     for state in lineage.STATES:
         qual.require(catalog[state] > 0 or cited[state] == 0,
@@ -258,6 +262,11 @@ def check_lineage(view, base, lock_rows, partition):
     qual.require(set(original) == set(rows) == set(locks), "detached lineage cell roster differs")
     for key, row in rows.items():
         _lineage_cell(row, original[key], locks[key], partition)
+    _lineage_view_counts(view, rows, partition)
+
+
+def _lineage_view_counts(view, rows, partition):
+    """Shared exact count arithmetic independent of reference labels."""
     known = [row for row in rows.values() if row["catalog_occurrence_count"] is not None]
     states = Counter(row["response_plan_status"] for row in rows.values())
     _equal(view["response_plan_status_counts"], {s: states[s] for s in retained.STATES},
@@ -288,6 +297,58 @@ def check_lineage(view, base, lock_rows, partition):
             "distinct_target_arm_count": len({row["arm_id"] for row in nonempty}),
             "distinct_partition_count": int(partition is not None and bool(nonempty))},
            "detached lineage distinct scope denominator differs")
+
+
+def check_lineage_lock(scope, lock, payload):
+    """Validate a reference-free lineage receipt against the frozen lock.
+
+    The protected lock omits group IDs; the lineage projection must
+    consistently name a group for each unit, but those names cannot
+    be authenticated until original inputs are replayed. Do not invent
+    a report, reference labels or a protected evaluator inventory.
+    """
+    from . import citation_retained_detached_lock as metadata
+    from . import citation_retained_cohort_handoff as handoff
+    locked, arms, _ = metadata.check_lock(scope, lock)
+    matched = scope == "matched"
+    views = {None: payload} if matched else handoff._partitions(payload)
+    qual.require(set(views) == ({None} if matched else set(metadata.separation.PROTECTED)),
+                 "detached reference-free lineage partition roster differs")
+    groups = {}
+    seen = set()
+    for part, view in views.items():
+        rows = _cells(view["cells"])
+        expected = {key for key, row in locked.items() if matched or row["partition"] == part}
+        qual.require(set(rows) == expected and not seen.intersection(rows),
+                     "detached reference-free lineage cell roster differs")
+        seen.update(rows)
+        qual.require(list(rows) == sorted(rows), "detached reference-free lineage cell order differs")
+        for key, row in rows.items():
+            qual.fields(row, (*BASE_FIELDS, "partition", "plan_sha256", *LINEAGE_COUNTS))
+            prior = locked[key]
+            state = prior["status"] if matched else prior["response_plan_status"]
+            qual.require(row["response_plan_status"] == state and row["partition"] == part,
+                         "detached reference-free lineage scope or response status differs")
+            _equal(row["plan_sha256"], prior["plan_sha256"], "detached lineage plan pin differs from lock")
+            unit, group = key[0], qual.token(row["group_id"])
+            qual.require(unit not in groups or groups[unit] == group,
+                         "detached reference-free lineage unit group differs across arms")
+            groups[unit] = group
+            if matched:
+                qual.require(group == prior["group_id"], "detached lineage group pin differs from lock")
+            _lineage_counts(row, prior["planned_task_counts"])
+        _lineage_view_counts(view, rows, part)
+        # When the lock discloses a nonempty grid, its exact arm roster
+        # can also verify each native overlap and difference table.
+        if arms:
+            lineage_details.check_view(view, sorted(arms))
+    qual.require(seen == set(locked), "detached reference-free lineage omitted locked cells")
+    if not matched:
+        qual.require(payload["protected_planned_response_count"] == len(locked),
+                     "detached reference-free lineage protected denominator differs")
+        _equal(payload["nonprotected_cells_excluded"], lock["nonprotected_cells_excluded"],
+               "detached reference-free lineage excluded cells differ")
+        lineage_details.check_protected(payload)
 
 
 def _cross_check(integrity_view, lineage_view):

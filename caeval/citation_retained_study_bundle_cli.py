@@ -243,11 +243,7 @@ def _links(payload, expected, message):
 
 
 def _authority(payload):
-    qual.require(isinstance(payload, dict), "pinned artifact payload must be an object")
-    for field in ("clinical_validation", "decision_grade", "deployment_authorized",
-                  "actual_provider_execution_verified", "prospective_registration_verified"):
-        if field in payload:
-            qual.require(payload[field] is False, "pinned artifact claims unestablished authority")
+    detached._authority_payload(payload, "pinned artifact claims unestablished authority")
 
 
 def _manifest_header(path, pin):
@@ -282,12 +278,16 @@ def _prepared_payload(value, scope, manifest=None):
                     "study_design_sha256": lock["protected_retained_design_sha256"] if scope == "protected"
                     else lock["retained_design_sha256"]}, "prepared native design differs from lock")
     qual.require(lock["reference_labels_consumed"] is False, "prepared lock consumes reference labels")
+    detached.lock_metadata.check_lock(scope, lock)
     if p["source_lineage"] is not None:
         lineage = _native_header(p["source_lineage"], schemas["source_lineage"])
         _links(lineage, {"cohort_design_sha256": lock["cohort_design_sha256"],
                          "cohort_inventory_sha256": lock["cohort_inventory_sha256"],
                          "pre_reference_artifact_lock_sha256": p["lock_receipt"]["sha256"]},
                "prepared source lineage differs from lock")
+        qual.require(lineage["reference_labels_consumed"] is False,
+                     "prepared source lineage consumes reference labels")
+        detached.supplements.check_lineage_lock(scope, lock, lineage)
     if manifest is not None:
         pins = detached._manifest_pins(manifest, scope)
         spec = manifest["payload"]["spec"]
@@ -385,6 +385,9 @@ def _result_header(path, pin, scope, manifest_pin, prepared_pin, attachment_pin,
         elif name != "source_lineage":
             field = "retained_report_sha256" if scope == "matched" else "protected_report_sha256"
             _links(component, {field: p["original_report"]["sha256"]}, "study result component differs from original report")
+    if prepared is not None and attachment is not None and manifest is not None:
+        detached.check_wrapped_projection(manifest, manifest_pin, prepared, prepared_pin,
+                                          attachment, attachment_pin, value, pin)
     return value
 
 

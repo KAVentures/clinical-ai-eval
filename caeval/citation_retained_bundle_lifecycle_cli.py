@@ -13,6 +13,7 @@ from . import citation_retained_bundle_investigation_cli as inputs
 from . import citation_retained_bundle_lifecycle as lifecycle
 from . import citation_retained_cohort_monitor as impact
 from . import citation_retained_monitor_history as history
+from . import citation_retained_monitor_preflight as preflight
 
 ROSTER = "citation-retained-bundle-monitor-roster/1"
 
@@ -117,6 +118,7 @@ def _execute(a):
         args = (*inputs._base_inputs(a, scope, header), inputs.files._snapshot_inputs(a, "", scope, snap))
         return lifecycle.freeze(*args, settings, partition=a.partition)
     design = _monitor_design(a, scope, snap)
+    context = preflight.context(snap, design, a.design_pin)
     prior = None
     if action in ("verify", "verify-history"):
         schema = lifecycle.MONITOR if action == "verify" else lifecycle.HISTORY
@@ -128,8 +130,12 @@ def _execute(a):
     if action in ("report", "verify"):
         qual._day(a.as_of)
         rows = private_dir.read_private_file(a.observations)
+        preflight.check_report(context, a.manifest_pin, a.prepared_pin, snap, a.design_pin,
+                               rows, a.as_of, prior)
     else:
         rows = _checkpoints(a, scope, snap, design)
+        preflight.check_history(context, a.manifest_pin, a.prepared_pin, snap, a.design_pin, rows,
+                                expected_prior=a.expected_prior, prior=prior)
     args = (*inputs._base_inputs(a, scope, header), inputs.files._snapshot_inputs(a, "", scope, snap),
             design, a.design_pin, rows)
     if action == "report":

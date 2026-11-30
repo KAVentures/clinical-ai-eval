@@ -28,8 +28,9 @@ SUPPLEMENT_ROLES = {
 }
 
 
-def _authority(value):
-    p = value["payload"]
+def _authority_payload(p, message="detached evidence claims clinical authority"):
+    """Common negative-authority boundary for native metadata readers."""
+    qual.require(isinstance(p, dict), "pinned artifact payload must be an object")
     for field in (
         "clinical_validation", "decision_grade", "deployment_authorized",
         "actual_provider_execution_verified", "output_frozen_before_reference_access_verified",
@@ -42,7 +43,11 @@ def _authority(value):
         "source_identity_authenticated", "contamination_excluded",
     ):
         if field in p:
-            qual.require(p[field] is False, "detached evidence claims clinical authority")
+            qual.require(p[field] is False, message)
+
+
+def _authority(value):
+    _authority_payload(value["payload"])
 
 
 def _native(role, value):
@@ -438,6 +443,8 @@ def _member_associations(index, role, value, seen):
         return
     if role in SUPPLEMENT_ROLES:
         _supplement_links(scope, role, p, pins, seen["pre_reference_lock"], seen.get("original_report"))
+        if role == "source_lineage":
+            supplements.check_lineage_lock(scope, seen["pre_reference_lock"]["payload"], p)
         return
     qual.require(role == "handoff", "unknown detached member")
     qual.require(p["scope"] == scope, "detached handoff scope differs")
@@ -448,13 +455,16 @@ def _member_associations(index, role, value, seen):
 
 
 def _associations(index, files):
+    return _check_associations(index["payload"], files)
+
+
+def _check_associations(p, files):
     """Check native cross-receipt links without claiming underlying study replay.
 
     Every association below is already present in an existing native
     receipt. This verifies consistency of the detached commitments only;
     it is not an alternate evidence graph or a scientific verifier.
     """
-    p = index["payload"]
     scope = p["scope"]
     expected = {"input_manifest": bundle.MANIFEST, "handoff_design": bundle.handoff.DESIGN,
                 "reference_attachment": bundle.ATTACHMENT, "handoff": bundle.handoff.REPORT,
@@ -538,6 +548,10 @@ def _associations(index, files):
 
 
 def _reconstruct_wrappers(index, files):
+    return _wrapper_commitments(index["payload"], files)
+
+
+def _wrapper_commitments(p, files):
     """Reconstruct exactly the deterministic original wrapper commitments.
 
     These wrappers contain no additional private inputs beyond the
@@ -545,7 +559,6 @@ def _reconstruct_wrappers(index, files):
     the wrapper pins proves internal consistency, not independent
     scientific replay or independent retention of an original pin.
     """
-    p = index["payload"]
     prepared = bundle._prepared_receipt(
         p["scope"], files["input_manifest"]["sha256"], files["pre_reference_lock"],
         files["handoff_design"], files.get("source_lineage"))
@@ -560,6 +573,54 @@ def _reconstruct_wrappers(index, files):
     _same_pin(result["sha256"], p["study_result_sha256"],
               "detached reconstructed study result pin differs")
     return prepared, result
+
+
+def check_wrapped_projection(manifest, manifest_pin, prepared, prepared_pin,
+                             attachment, attachment_pin, result, result_pin):
+    """Check existing wrapped metadata without claiming scientific replay.
+
+    Unlike export(), this does not accept or access original study inputs
+    and does not create an index claiming that replay occurred. Reuse
+    the exact native projection and its detached consistency checks.
+    Independently supplied pins are still required for all four wrappers.
+    This is suitable as a refusal gate before loading restricted inputs;
+    success is not a trusted replay cache, a validation receipt, or an
+    authorization to use clinical AI.
+    """
+    mp = qual.open_envelope(manifest, bundle.MANIFEST, manifest_pin)
+    pp = qual.open_envelope(prepared, bundle.PREPARED, prepared_pin)
+    ap = qual.open_envelope(attachment, bundle.ATTACHMENT, attachment_pin)
+    rp = qual.open_envelope(result, bundle.RESULT, result_pin)
+    scope = mp["scope"]
+    bundle._schemas(scope)
+    for payload in (mp, pp, ap, rp):
+        _authority_payload(payload)
+        qual.require(payload["scope"] == scope, "wrapped study scope differs")
+    for payload, links in (
+        (pp, {"input_manifest_sha256": manifest_pin}),
+        (ap, {"prepared_sha256": prepared_pin}),
+        (rp, {"input_manifest_sha256": manifest_pin, "prepared_sha256": prepared_pin,
+              "reference_attachment_sha256": attachment_pin}),
+    ):
+        for field, pin in links.items():
+            _same_pin(payload[field], pin, "wrapped study association differs")
+    files = _project(manifest, prepared, attachment, result)
+    # Check every native envelope even if its association is not required
+    # until later in the projection. No role-bound transport hashes or
+    # artificial aggregate receipt are needed for this metadata-only gate.
+    expected = {"input_manifest": bundle.MANIFEST, "handoff_design": bundle.handoff.DESIGN,
+                "reference_attachment": bundle.ATTACHMENT, "handoff": bundle.handoff.REPORT,
+                **_expected_schemas(scope)}
+    for role, value in files.items():
+        qual.require(role in expected, "unknown wrapped native role")
+        qual.open_envelope(value, expected[role], value["sha256"])
+        _authority(value)
+    header = {"scope": scope, "prepared_sha256": prepared_pin, "study_result_sha256": result_pin}
+    # Exact canonical wrappers enforce the fixed flags, role roster and
+    # all immutable native receipt links. No invented index is created.
+    _wrapper_commitments(header, files)
+    _check_associations(header, files)
+    return None
 
 
 def _index_header(index, index_pin):

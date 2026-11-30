@@ -19,6 +19,7 @@ from . import citation_retained_bundle_investigation as adapter
 from . import citation_retained_investigation_worklist as work
 from . import citation_retained_investigation as investigation
 from . import citation_retained_investigation_inspection as inspection
+from . import citation_retained_investigation_preflight as preflight
 
 
 def _required(parser, *names):
@@ -99,9 +100,7 @@ def _links(payload, expected):
 
 
 def _authority(payload):
-    for field in ("clinical_validation", "decision_grade", "deployment_authorized"):
-        if field in payload:
-            qual.require(payload[field] is False, "pinned artifact claims clinical authority")
+    files._authority(payload)
 
 
 def _bound(a, path, schema, pin, links):
@@ -121,7 +120,7 @@ def _snapshot_links(a, scope, header):
             "reference_attachment_sha256": header["attachment_sha256"]}
 
 
-def _inventory_header(a, scope, snapshot, path, pin):
+def _inventory_header(a, scope, snapshot, path, pin, prepared=None):
     value = _bound(a, path, adapter.INVENTORY, pin, _snapshot_links(a, scope, snapshot))
     native = value["payload"]["native_inventory"]
     schema = investigation.REPORT if scope == "matched" else investigation.PROTECTED_REPORT
@@ -129,6 +128,8 @@ def _inventory_header(a, scope, snapshot, path, pin):
     _authority(p)
     original = snapshot["result"]["payload"]["original_report"]
     _links(p, {"base_report_sha256": original["sha256"]})
+    if prepared is not None:
+        preflight.check_inventory(scope, a.manifest_pin, a.prepared_pin, snapshot, prepared, value)
     return value
 
 
@@ -139,21 +140,24 @@ def _worklist_header(a, scope, snapshot, inventory, inventory_pin, path, pin):
     p = qual.open_envelope(native, work.WORKLIST, native["sha256"])
     _authority(p)
     _links(p, {"inventory_sha256": inventory["payload"]["native_inventory"]["sha256"]})
+    preflight.check_worklist(scope, a.manifest_pin, a.prepared_pin, snapshot, inventory, inventory_pin, value)
     return value
 
 
 def _inspection_header(a, inventory, worklist):
-    return _bound(a, a.design, inspection.DESIGN, a.design_pin, {
+    value = _bound(a, a.design, inspection.DESIGN, a.design_pin, {
         "inventory_sha256": inventory["payload"]["native_inventory"]["sha256"],
         "worklist_sha256": worklist["payload"]["native_worklist"]["sha256"],
     })
+    inspection._open(inventory["payload"]["native_inventory"], worklist["payload"]["native_worklist"], value, a.design_pin)
+    return value
 
 
 def _comparison_inputs(a, scope, header):
     snapshots = [files._snapshot_header(a, prefix, scope, header[2], header[0])
                  for prefix in ("previous_", "current_")]
     files._comparison_header(scope, *snapshots)
-    inv = [_inventory_header(a, scope, snap, getattr(a, prefix+"inventory"), getattr(a, prefix+"inventory_pin"))
+    inv = [_inventory_header(a, scope, snap, getattr(a, prefix+"inventory"), getattr(a, prefix+"inventory_pin"), header[2])
            for prefix, snap in zip(("previous_", "current_"), snapshots)]
     prior = None
     if a.action == "verify-change":
@@ -182,9 +186,9 @@ def _execute(a):
     inventory = worklist = design = prior = None
     settings = rows = None
     if action == "verify-inventory":
-        prior = _inventory_header(a, scope, snap, a.receipt, a.receipt_pin)
+        prior = _inventory_header(a, scope, snap, a.receipt, a.receipt_pin, header[2])
     elif action != "inventory":
-        inventory = _inventory_header(a, scope, snap, a.inventory, a.inventory_pin)
+        inventory = _inventory_header(a, scope, snap, a.inventory, a.inventory_pin, header[2])
         if action == "verify-worklist":
             prior = _worklist_header(a, scope, snap, inventory, a.inventory_pin, a.receipt, a.receipt_pin)
         elif action != "worklist":
@@ -210,6 +214,25 @@ def _execute(a):
         settings = private_dir.read_private_file(a.spec)
     if action in ("report-inspection", "verify-inspection"):
         rows = private_dir.read_private_file(a.records)
+    # Reuse the native selection, paging and inspection calculations
+    # against the disclosed inventory. The underlying findings remain
+    # unverified until the original study and inventory are replayed.
+    if action == "worklist":
+        work._selection(settings, work._views(inventory["payload"]["native_inventory"]))
+    if action in ("page", "verify-page", "packet", "freeze-inspection"):
+        original = inventory["payload"]["native_inventory"]
+        native_worklist = worklist["payload"]["native_worklist"]
+        if action == "freeze-inspection":
+            inspection._spec(settings, native_worklist)
+        elif action == "packet":
+            inspection._packet(original, native_worklist, design, a.design_pin, a.actor_id, a.page_index)
+        else:
+            page = work._page(original, native_worklist, native_worklist["sha256"], a.page_index)
+            if prior is not None:
+                bundle._same(page, prior, "investigation disclosed page differs")
+    if action in ("report-inspection", "verify-inspection"):
+        preflight.check_inspection(scope, a.manifest_pin, a.prepared_pin, snap, inventory, a.inventory_pin,
+                                   worklist, a.worklist_pin, design, a.design_pin, rows, prior)
     # These are early metadata checks, not a substitute for native replay.
     # Open the raw directories only after all supplied pinned headers agree.
     common = _base_inputs(a, scope, header)
