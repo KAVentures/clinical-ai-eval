@@ -8,12 +8,12 @@ from caeval import citation_assessment as native
 from caeval import citation_controlled_bridge as bridge
 from caeval.rag import vendor_trace
 from tests_unit.test_citation_applicability import d
-from tests_unit.test_citation_assessment import CitationAssessmentTests as NativeFixture
+from tests_unit import test_citation_assessment as native_fixture
 
 
 @pytest.fixture
 def study():
-    fixture = NativeFixture()
+    fixture = native_fixture.CitationAssessmentTests()
     fixture.setUp()
     try:
         p = fixture.plan
@@ -267,7 +267,7 @@ def native_package(study):
     from caeval import experimental_evidence as portable
     from caeval import formal_review as formal
     p, traces, _ = study
-    fixture = NativeFixture()
+    fixture = native_fixture.CitationAssessmentTests()
     fixture.setUp()
     try:
         # Use the exact same native inputs, not a separately generated trace.
