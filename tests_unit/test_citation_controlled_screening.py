@@ -255,3 +255,64 @@ def test_screening_cli_roundtrip(study, tmp_path, capsys):
     captured = capsys.readouterr()
     assert "Fictional" not in captured.out+captured.err
     assert str(tmp_path) not in captured.out+captured.err
+
+
+def make_batch_attempts(args, qid, evaluator="one", predict=None, omit=()):
+    from caeval import citation_evaluator_batches as batch
+    from tests_unit.test_citation_evaluator_batches import attempts as build_attempts
+    child = study_screen.child_design(*args,qid)
+    p,z=child["plan"],child["comparison"]
+    manifest=batch.freeze(p,p["sha256"],z,z["sha256"],evaluator,1,4096)
+    params=(p,p["sha256"],z,z["sha256"],manifest,manifest["sha256"])
+    rows=[row for row in build_attempts(params,predict) if row["batch_index"] not in omit]
+    return {"evaluator_id":evaluator,"manifest":manifest,"manifest_sha256":manifest["sha256"],
+            "batch_attempts":rows}
+
+
+def test_mixed_direct_and_batch_inventories_preserve_missing_denominator(study):
+    args,evidence=fixture(study)
+    qid=args[0]["queries"][0]["query_id"]
+    # Omit the coverage batch while retaining one returned source attempt.
+    one=make_batch_attempts(args,qid,omit=(0,))
+    two=make_attempts(args,qid,"two")
+    result=run(args,evidence,[{"query_id":qid,"evaluators":[one,two]}])
+    v=probe(result,"baseline")
+    rows={r["evaluator_id"]:r for r in v["retained_attempt_inventory_by_evaluator"]}
+    assert rows["one"]["completed_responses_with_attempt_inventory"]==1
+    assert rows["one"]["completed_responses_with_incomplete_batched_inventory"]==1
+    assert rows["one"]["tasks_without_attempt_inventory"]==1
+    assert rows["one"]["retained_attempt_parse_state_counts"]["decoded"]==1
+    assert rows["two"]["tasks_without_attempt_inventory"]==0
+    assert model(v,"one","coverage")["prediction_counts"]["unavailable"]==1
+    assert model(v,"one","source")["prediction_counts"]["clear"]==1
+    assert policy(v,"single","coverage")["route_counts"]["defer"]==1
+    assert policy(v,"single","source")["route_counts"]["no_review"]==1
+    row=next(row for row in result["queries"] if row["query_id"]==qid)
+    receipt=row["artifact_receipts"][0]
+    assert receipt["manifest_sha256"]==one["manifest_sha256"]
+    assert receipt["missing_batch_indices"]==[0]
+    assert not receipt["complete_batch_attempt_roster"]
+
+
+def test_batch_manifest_evaluator_identity_cannot_be_substituted(study):
+    args,evidence=fixture(study)
+    qid=args[0]["queries"][0]["query_id"]
+    one=make_batch_attempts(args,qid)
+    one["evaluator_id"]="two"
+    with pytest.raises(ValueError,match="batch evaluator differs"):
+        run(args,evidence,[{"query_id":qid,"evaluators":[one]}])
+
+
+def test_batch_manifest_from_other_query_refused(study):
+    args,evidence=fixture(study)
+    first,second=[row["query_id"] for row in args[0]["queries"][:2]]
+    one=make_batch_attempts(args,first)
+    with pytest.raises(ValueError):
+        run(args,evidence,[{"query_id":second,"evaluators":[one]}])
+
+
+def test_batch_and_direct_duplicate_evaluator_refused(study):
+    args,evidence=fixture(study)
+    qid=args[0]["queries"][0]["query_id"]
+    with pytest.raises(ValueError,match="duplicate controlled evaluator"):
+        run(args,evidence,[{"query_id":qid,"evaluators":[make_batch_attempts(args,qid),make_attempts(args,qid)]}])
