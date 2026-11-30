@@ -323,7 +323,7 @@ def test_native_currency_variant_comparison_accepts_all_relation_shapes(a_states
 
 @pytest.fixture(scope="module",params=["matched","protected"])
 def actual(request):
-    _,package=fixture(request.param,selected=["source_lineage","group_routing"])
+    _,package=fixture(request.param,selected=["source_lineage","group_routing","group_integrity"])
     return request.param,package
 
 
@@ -355,3 +355,58 @@ def test_real_transport_missing_supplement_never_dispatches_it(actual,monkeypatc
     monkeypatch.setattr(supplement.routing,"check",lambda *a,**kw:pytest.fail("unselected routing dispatched"))
     supplement.check(scope,files["pre_reference_lock"]["payload"],
                      files["original_report"]["payload"],{"source_lineage":files["source_lineage"]})
+
+
+@pytest.mark.parametrize("selected",[
+    (),("source_lineage",),("group_integrity",),("group_routing",),
+    ("source_lineage","group_integrity"),("source_lineage","group_routing"),
+    ("group_integrity","group_routing"),("source_lineage","group_integrity","group_routing"),
+])
+def test_exact_selected_supplement_dispatch_matrix(actual,monkeypatch,selected):
+    scope,package=actual
+    files=package["files"]
+    calls=Counter()
+    def record(name):
+        def track(*args,**kwargs):
+            calls[name]+=1
+        return track
+    # Isolate dispatch from native arithmetic. The independent native
+    # round-trip tests above still call the real validators.
+    monkeypatch.setattr(supplement,"check_integrity",record("integrity"))
+    monkeypatch.setattr(supplement,"check_lineage",record("lineage"))
+    monkeypatch.setattr(check,"check_view",record("lineage-diagnostics"))
+    monkeypatch.setattr(check,"check_protected",record("protected-lineage"))
+    monkeypatch.setattr(supplement.routing,"check",record("routing"))
+    monkeypatch.setattr(supplement,"_cross_check",record("cross"))
+    supplement.check(scope,files["pre_reference_lock"]["payload"],
+                     files["original_report"]["payload"],{role:files[role] for role in selected})
+    n=1 if scope=="matched" else 2
+    expected=Counter()
+    if "group_integrity" in selected:
+        expected["integrity"]=n
+    if "source_lineage" in selected:
+        expected["lineage"]=n
+        expected["lineage-diagnostics"]=n
+        if scope=="protected":
+            expected["protected-lineage"]=1
+    if "group_routing" in selected:
+        expected["routing"]=n
+    if {"group_integrity","source_lineage"} <= set(selected):
+        expected["cross"]=n
+    assert calls==expected
+
+
+@pytest.mark.parametrize("role",["source_lineage","group_integrity","group_routing"])
+def test_protected_supplement_partition_roster_checked_before_any_projection(actual,monkeypatch,role):
+    scope,package=actual
+    if scope!="protected":
+        pytest.skip("protected partition roster only")
+    files=package["files"]
+    value=copy.deepcopy(files[role])
+    value["payload"]["by_partition"].pop()
+    for module,name in ((supplement,"check_integrity"),(supplement,"check_lineage"),
+                        (supplement.routing,"check"),(check,"check_view")):
+        monkeypatch.setattr(module,name,lambda *a,**kw:pytest.fail("unexpected projection"))
+    with pytest.raises(ValueError):
+        supplement.check(scope,files["pre_reference_lock"]["payload"],
+                         files["original_report"]["payload"],{role:value})

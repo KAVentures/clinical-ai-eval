@@ -463,3 +463,61 @@ aggregate projections and native mask distributions. An isolated
 exhaustive check of the outer-closure allocation rule against explicit
 enumeration covered 1,893,251 cases with up to three groups; this is
 not a completed integration test of the branch.
+
+
+## Detached source-lineage and routing consistency
+
+The detached transport inspector checks selected group-integrity,
+source-lineage and group-routing receipts in their original matched or
+protected views. A missing supplement remains missing: the inspector
+does not fabricate an empty favorable projection. Protected
+qualification and external partitions remain separate.
+
+Source-lineage diagnostics disclose version-level occurrence counts
+and explicit conflict sets. The inspector checks that the seven
+native issue classes are present with unique keys, exact count rosters,
+and sorted, distinct values. The first four issue classes are checked
+against disclosed version variant cardinalities and currency states.
+Identity-to-version conflict membership is checked against the
+disclosed version identities and additive occurrence counts. Shared
+text conflicts are checked against the disclosed versions and
+identities; singleton text digests omitted from the native projection
+are not inferred.
+
+Pairwise arm overlap counts must have consistent per-arm margins
+across comparison partners. Their shared, first-only and second-only
+counts must reconcile with the disclosed universe. Every catalog
+version occurring in k arms contributes k to the sum of distinct
+arm margins and k(k-1)/2 to the sum of shared pair margins.
+Cited memberships are bounded by cited and uncited occurrences;
+identity memberships are unions across versions, not sums of
+version identities. The same source identity may be shared across
+arms even if no declared version is shared.
+
+For the protected partition comparison the disclosed version and
+identity memberships determine exact catalog and cited overlap
+counts. Exact catalog text counts are checked against each partition's
+summary; cited text counts are bounded, not reconstructed. A shared
+declared version must retain the same declared identity. Differences
+between disclosed variant sets are checked for their exact relation,
+scope cardinality, and consistency across comparison partners.
+Where the original projection does not disclose a singleton digest,
+the inspector cannot prove that two sets agree.
+
+Group-routing verification now dispatches the existing native
+state-distribution checker for each selected routing supplement.
+For a fixed arm, policy and route, the combined-domain group count
+must lie between the larger of the coverage/source margins and their
+sum capped by the group denominator. The analogous union bounds
+apply separately to established and possible event counts on known
+and conservative outer rosters. These are cardinality constraints,
+not reconstructed group-level intersections.
+
+These checks refuse internally inconsistent disclosed metadata.
+They do not infer missing source text, hidden group assignments,
+individual reference labels, actual provider identity, retrieval
+behavior, contamination, clinical effectiveness or deployment
+authorization. Full scientific verification still requires the
+original locked inputs and native replay. The synthetic and native
+fixture regressions exercise both accepted projections and
+rehashed inconsistent metadata; they are not clinical validation.

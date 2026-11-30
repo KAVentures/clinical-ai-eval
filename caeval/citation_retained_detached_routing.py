@@ -121,8 +121,8 @@ def _event(row, n, missing, table):
     established = qual.integer(row["groups_with_event_established_on_known_tasks"], 0, n)
     excluded = qual.integer(row["groups_with_event_excluded_on_complete_task_rosters"], 0, n)
     uncertain = qual.integer(row["groups_with_uncertain_event_on_known_tasks"], 0, n)
-    qual.require(row["groups_with_unknown_response_task_roster"] == missing and
-                 established == known[0] and uncertain == known[1]-known[0] and
+    _equal(row["groups_with_unknown_response_task_roster"], missing, "detached routing event missing group count differs")
+    qual.require(established == known[0] and uncertain == known[1]-known[0] and
                  outer[0] == known[0] and outer[1] == n-excluded and
                  known[1] <= outer[1] <= min(n, known[1]+missing),
                  "detached routing event group denominator differs")
@@ -154,6 +154,44 @@ def _policy_tables(base):
             for ident in summary["policies"]}
 
 
+def _union_count(first, second, combined, n):
+    """Bound a union of two disclosed group-count margins.
+
+    Group identifiers are not present in the routing projection. The
+    combined count cannot identify the intersection, but it must lie
+    between the largest marginal and their sum capped by the roster.
+    """
+    for count in (first, second, combined):
+        qual.integer(count, 0, n)
+    qual.require(max(first, second) <= combined <= min(n, first+second),
+                 "detached routing combined domain group union differs")
+
+
+def _combined_groups(n, policies, route_groups, bounds):
+    """Reconcile coverage/source group existence with the combined view.
+
+    For a fixed policy and route, a group has a routed task in the
+    combined domain iff at least one original domain has that route.
+    The same union relationship holds for established or possible
+    event existence, separately on known and conservative outer
+    rosters. We compare only cardinalities: no hidden group assignments
+    or reference-label intersections are reconstructed.
+    """
+    for ident in policies:
+        for route in routing.ROUTES:
+            _union_count(route_groups["coverage",ident][route],
+                         route_groups["source",ident][route],
+                         route_groups["combined",ident][route], n)
+        for event in native.EVENTS:
+            a = bounds["coverage",ident,event]
+            b = bounds["source",ident,event]
+            c = bounds["combined",ident,event]
+            for roster in range(2):
+                for endpoint in range(2):
+                    _union_count(a[roster][endpoint], b[roster][endpoint],
+                                 c[roster][endpoint], n)
+
+
 def _arm(view, base, cells):
     groups = _group_roster(cells)
     n = len(groups)
@@ -170,6 +208,7 @@ def _arm(view, base, cells):
     expected_ids = {(ident,) for ident in tables}
     expected_pairs = set(combinations(sorted(tables), 2))
     bounds = {}
+    route_groups = {}
     qual.fields(view["domains"], native.DOMAINS)
     for domain in native.DOMAINS:
         value = view["domains"][domain]
@@ -180,12 +219,13 @@ def _arm(view, base, cells):
         for (ident,), row in rows.items():
             table = tables[ident][domain]
             total = aggregates._outcomes(table, routing.ROUTES)
-            qual.require(value["known_task_count"] == sum(total.values()), "detached routing task denominator differs")
+            _equal(value["known_task_count"], sum(total.values()), "detached routing task denominator differs")
             _equal(row["known_task_route_counts"], dict(total), "detached routing route counts differ")
-            qual.require(row["groups_with_unknown_response_task_roster"] == missing and
-                         row["actual_clinician_minutes_measured"] is False,
+            _equal(row["groups_with_unknown_response_task_roster"], missing, "detached routing missing group count differs")
+            qual.require(row["actual_clinician_minutes_measured"] is False,
                          "detached routing group missingness or authority differs")
             counts = aggregates._counts(row["groups_with_at_least_one_known_task_routed"], routing.ROUTES, n)
+            route_groups[domain,ident] = counts
             for route in routing.ROUTES:
                 qual.require(counts[route] <= total[route] and bool(counts[route]) == bool(total[route]),
                              "detached routing group route count differs")
@@ -199,6 +239,7 @@ def _arm(view, base, cells):
             for (event,), record in events.items():
                 qual.require(record["direction_is_not_policy_ranking"] is True, "detached routing claims policy ranking")
                 _paired(record, n, bounds[domain,a,event], bounds[domain,b,event], missing=missing)
+    _combined_groups(n, tables, route_groups, bounds)
     return groups, bounds, set(tables)
 
 
@@ -220,7 +261,8 @@ def check(view, base):
         n = len(x)
         complete = sum(x[g][0] == x[g][1] and y[g][0] == y[g][1] for g in x)
         empty = sum(x[g][1] == y[g][1] == 0 for g in x)
-        qual.require(row["planned_matched_group_count"] == n and row["causal_comparison_established"] is False,
+        _equal(row["planned_matched_group_count"], n, "detached routing matched group count differs")
+        qual.require(row["causal_comparison_established"] is False,
                      "detached matched-arm comparison denominator or authority differs")
         qual.fields(row["domains"], native.DOMAINS)
         for domain, records in row["domains"].items():
@@ -230,10 +272,14 @@ def check(view, base):
                 events = _index(record["events"], ("event",), len(native.EVENTS))
                 qual.require(set(events) == {(e,) for e in native.EVENTS}, "detached matched-arm event roster differs")
                 for (event,), item in events.items():
-                    qual.require(item["planned_matched_group_count"] == n and
-                                 item["matched_groups_with_complete_both_arm_task_rosters"] == complete and
-                                 item["matched_groups_with_no_known_task_roster_in_either_arm"] == empty and
-                                 item["shared_reference_labels_assumed_across_arms"] is False and
+                    _equal({key: item[key] for key in ("planned_matched_group_count",
+                                                       "matched_groups_with_complete_both_arm_task_rosters",
+                                                       "matched_groups_with_no_known_task_roster_in_either_arm")},
+                           {"planned_matched_group_count": n,
+                            "matched_groups_with_complete_both_arm_task_rosters": complete,
+                            "matched_groups_with_no_known_task_roster_in_either_arm": empty},
+                           "detached matched-arm event group counts differ")
+                    qual.require(item["shared_reference_labels_assumed_across_arms"] is False and
                                  item["direction_is_not_model_ranking"] is True,
                                  "detached matched-arm event denominator or authority differs")
                     _paired(item,n,xb[domain,ident,event],yb[domain,ident,event],cartesian=True)

@@ -179,3 +179,142 @@ def test_paired_margins_cannot_be_substituted_by_consistent_but_different_mask()
     # per-policy event margin is still required.
     with pytest.raises(ValueError,match="marginal event bounds"):
         check._paired(row,n,((0,0),(0,0)),((0,0),(0,0)),missing=0)
+
+
+def test_union_count_matches_explicit_finite_set_oracle():
+    # Exhaustive finite group rosters, including the zero denominator.
+    # This verifies the arithmetic bound, not a clinical estimator.
+    for n in range(6):
+        masks=range(1<<n)
+        attainable={}
+        for a in masks:
+            for b in masks:
+                first=sum(bool(a & (1<<i)) for i in range(n))
+                second=sum(bool(b & (1<<i)) for i in range(n))
+                combined=sum(bool((a|b) & (1<<i)) for i in range(n))
+                attainable.setdefault((first,second),set()).add(combined)
+        for first in range(n+1):
+            for second in range(n+1):
+                for combined in range(n+1):
+                    try:
+                        check._union_count(first,second,combined,n)
+                        accepted=True
+                    except ValueError:
+                        accepted=False
+                    assert accepted == (combined in attainable[first,second])
+
+
+@pytest.mark.parametrize("values",[
+    (True,0,1,1),(0,True,1,1),(1,0,True,1),
+    (-1,0,0,1),(0,-1,0,1),(0,0,-1,1),
+    (2,0,1,1),(0,2,1,1),(1,1,2,1),
+    (0,0,1,1),(1,0,0,1),
+])
+def test_union_count_refuses_invalid_or_incompatible_margins(values):
+    with pytest.raises(ValueError):
+        check._union_count(*values)
+
+
+def combined_fixture():
+    # Each domain has an explicitly constructed group membership set.
+    # Only the cardinalities, not the sets, are supplied to the checker.
+    groups=set(range(5))
+    policy_ids=("first","second")
+    route_groups={}
+    bounds={}
+    for i,ident in enumerate(policy_ids):
+        for route_index,route in enumerate(check.routing.ROUTES):
+            coverage={(i+route_index)%5,(i+route_index+1)%5}
+            source={(i+route_index+1)%5,(i+route_index+3)%5}
+            for domain,items in (("coverage",coverage),("source",source),
+                                 ("combined",coverage|source)):
+                route_groups.setdefault((domain,ident),{})[route]=len(items)
+        for event_index,event in enumerate(native.EVENTS):
+            coverage_low={(event_index+i)%5}
+            source_low={(event_index+i+1)%5}
+            coverage_high=coverage_low|{(event_index+i+2)%5}
+            source_high=source_low|{(event_index+i+3)%5}
+            # Missing roster closure only expands possible event sets.
+            missing={4}
+            for domain,lo,hi in (
+                ("coverage",coverage_low,coverage_high),
+                ("source",source_low,source_high),
+                ("combined",coverage_low|source_low,coverage_high|source_high),
+            ):
+                bounds[domain,ident,event]=((len(lo),len(hi)),
+                                             (len(lo),len(hi|missing)))
+    return len(groups),policy_ids,route_groups,bounds
+
+
+def test_combined_group_margins_accept_exact_set_construction():
+    check._combined_groups(*combined_fixture())
+
+
+@pytest.mark.parametrize("ident",["first","second"])
+@pytest.mark.parametrize("route",check.routing.ROUTES)
+@pytest.mark.parametrize("value",[1,5])
+def test_combined_route_group_counts_refuse_impossible_overlap(ident,route,value):
+    n,policies,groups,bounds=combined_fixture()
+    groups["combined",ident][route]=value
+    with pytest.raises(ValueError,match="combined domain group union"):
+        check._combined_groups(n,policies,groups,bounds)
+
+
+@pytest.mark.parametrize("event",native.EVENTS)
+@pytest.mark.parametrize("roster",range(2))
+def test_combined_event_established_count_cannot_drop_known_group(event,roster):
+    n,policies,groups,bounds=combined_fixture()
+    values=[list(row) for row in bounds["combined","first",event]]
+    values[roster][0]=0
+    bounds["combined","first",event]=tuple(tuple(row) for row in values)
+    with pytest.raises(ValueError,match="combined domain group union"):
+        check._combined_groups(n,policies,groups,bounds)
+
+
+@pytest.mark.parametrize("event",native.EVENTS)
+def test_combined_event_possible_count_cannot_invent_groups(event):
+    n,policies,groups,bounds=combined_fixture()
+    values=[list(row) for row in bounds["combined","first",event]]
+    values[0][1]=5  # two original domains each permit only two groups
+    bounds["combined","first",event]=tuple(tuple(row) for row in values)
+    with pytest.raises(ValueError,match="combined domain group union"):
+        check._combined_groups(n,policies,groups,bounds)
+
+
+def test_combined_zero_known_domain_does_not_discard_outer_missing_roster():
+    n=3
+    policies=["first"]
+    route_groups={}
+    bounds={}
+    for domain in native.DOMAINS:
+        route_groups[domain,"first"]={route:0 for route in check.routing.ROUTES}
+        for event in native.EVENTS:
+            bounds[domain,"first",event]=((0,0),(0,2))
+    check._combined_groups(n,policies,route_groups,bounds)
+    for event in native.EVENTS:
+        bounds["combined","first",event]=((0,0),(0,1))
+    with pytest.raises(ValueError,match="combined domain group union"):
+        check._combined_groups(n,policies,route_groups,bounds)
+
+
+def test_combined_empty_group_roster_is_exact():
+    policies=["first"]
+    route_groups={(domain,"first"):{route:0 for route in check.routing.ROUTES}
+                  for domain in native.DOMAINS}
+    bounds={(domain,"first",event):((0,0),(0,0))
+            for domain in native.DOMAINS for event in native.EVENTS}
+    check._combined_groups(0,policies,route_groups,bounds)
+
+
+@pytest.mark.parametrize("domain",native.DOMAINS)
+def test_routing_task_denominator_rejects_boolean_even_when_equal(actual,domain):
+    v,b=views(actual)
+    changed=copy.deepcopy(v)
+    # Locate a count that would otherwise compare equal to a boolean.
+    target=next((row["domains"][domain] for row in changed["by_target_arm"]
+                 if row["domains"][domain]["known_task_count"] in (0,1)),None)
+    if target is None:
+        pytest.skip("fixture has no zero/one task domain")
+    target["known_task_count"]=bool(target["known_task_count"])
+    with pytest.raises(ValueError,match="task denominator"):
+        check.check(changed,b)
