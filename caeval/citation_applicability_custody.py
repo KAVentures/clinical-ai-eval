@@ -145,8 +145,8 @@ def replay(plan, plan_pin, events, expected_head):
         _advance(state, event)
         if event["payload"]["kind"] == "issue":
             data = event["payload"]["data"]
-            packet = qual.packet(plan, plan_pin, data["reviewer"])
-            qual.require(packet["sha256"] == data["packet_sha256"],
+            packet_pin = qual._packet_pin(qual._packet_payload(plan, plan_pin, data["reviewer"]))
+            qual.require(packet_pin == data["packet_sha256"],
                          "issued packet does not replay")
     qual.require(state["head"] == qual.digest(expected_head), "custody differs from retained head")
     return state
@@ -315,6 +315,22 @@ def issue(path, plan, pin, head, actor, reviewer, at):
     result = _append(path, plan, pin, head, lambda state: _new_event(
         state, actor, at, "issue", {"reviewer": reviewer, "packet_sha256": packet["sha256"]}))
     return dict(result, packet=packet)
+
+
+def issue_batches(path, plan, pin, head, actor, reviewer, at,
+                  max_tasks=64, max_bytes=8*1024*1024):
+    """Issue a logical canonical packet commitment via bounded batch manifest.
+
+    The ledger remains compatible with its existing issue event schema.
+    Retain the manifest pin and batch submission receipts outside the
+    ledger alongside the assembled canonical review.
+    """
+    from . import citation_review_batches as batches
+    manifest = batches.freeze(plan, pin, reviewer, max_tasks, max_bytes)
+    packet_pin = manifest["payload"]["canonical_packet_sha256"]
+    result = _append(path, plan, pin, head, lambda state: _new_event(
+        state, actor, at, "issue", {"reviewer": reviewer, "packet_sha256": packet_pin}))
+    return dict(result, manifest=manifest)
 
 
 def register(path, plan, pin, head, actor, at, submission):
