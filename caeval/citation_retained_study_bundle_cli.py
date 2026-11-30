@@ -132,7 +132,7 @@ def _index_roles(index, pin):
     return list(entries)
 
 
-def _read_export(path, pin, *, expected=None, projected_index=None):
+def _read_export(path, pin, *, expected=None, projected_index=None, validate_index=None):
     entries = {}
     seen = {}
 
@@ -142,6 +142,8 @@ def _read_export(path, pin, *, expected=None, projected_index=None):
             _links(index["payload"], expected, "detached index belongs to a different study snapshot")
         if projected_index is not None:
             bundle._same(index, projected_index, "detached index differs from selected native receipt projection")
+        if validate_index is not None:
+            validate_index(index)
         entries.update((row["role"], row) for row in index["payload"]["entries"])
         return names
 
@@ -474,7 +476,8 @@ def _inspect_pair(a):
     right, right_files = _read_export(a.current_export_dir, a.current_index_pin, expected={
         "scope": p["scope"], "input_manifest_sha256": p["input_manifest_sha256"],
         "prepared_sha256": p["prepared_sha256"],
-    })
+    }, validate_index=lambda index: detached_pair.preflight_indexes(
+        left, a.previous_index_pin, index, a.current_index_pin))
     result = detached_pair._inspect_verified(left, left_files, right, right_files)
     if prior is not None:
         bundle._same(result, prior, "detached historical inspection does not replay")

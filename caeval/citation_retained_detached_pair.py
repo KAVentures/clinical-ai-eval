@@ -38,6 +38,37 @@ def _index_links(previous, current):
     return a["scope"]
 
 
+def preflight_indexes(previous, previous_pin, current, current_pin):
+    """Reject inconsistent pinned historical commitments before member reads.
+
+    Index integrity is not evidence of original study execution. The caller
+    must still verify both complete transports and compare their native
+    receipts. This check is intentionally limited to commitments already
+    present in the two indexes and never opens a member.
+    """
+    left, first = export._index_header(previous, previous_pin)
+    right, second = export._index_header(current, current_pin)
+    scope = _index_links(previous, current)
+    qual.require(set(first) == set(second), "detached selected component rosters differ")
+    for role in (*IMMUTABLE_ROLES, "source_lineage"):
+        if role in first:
+            _equal(first[role], second[role], "detached frozen native commitment differs")
+    # The required-component selection and status belong to the frozen
+    # handoff design, not to the evolving reference attachment.
+    for field in ("missing_required_components", "all_required_components_replayed"):
+        _equal(left[field], right[field], "detached historical component status differs")
+    same_attachment = left["reference_attachment_sha256"] == right["reference_attachment_sha256"]
+    same_result = left["study_result_sha256"] == right["study_result_sha256"]
+    # A canonical result binds its attachment and the complete fixed
+    # preparation. Equal attachment inputs must replay deterministically.
+    qual.require(same_attachment == same_result,
+                 "detached historical attachment and result commitments disagree")
+    if same_attachment:
+        for role in sorted(first):
+            _equal(first[role], second[role], "identical detached attachment has different member commitment")
+    return scope
+
+
 def _attachment_links(scope, previous, current):
     """Only the evidence commitment may change between reference snapshots."""
     a, b = previous["payload"], current["payload"]
@@ -226,6 +257,7 @@ def _inspect_verified(previous_index, previous_files, current_index, current_fil
 
 def inspect(previous_index, previous_pin, previous_files, current_index, current_pin, current_files):
     """Check two pinned detached transports without loading raw study inputs."""
+    preflight_indexes(previous_index, previous_pin, current_index, current_pin)
     export.inspect(previous_index, previous_pin, previous_files)
     export.inspect(current_index, current_pin, current_files)
     return _inspect_verified(previous_index, previous_files, current_index, current_files)
