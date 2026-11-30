@@ -73,13 +73,26 @@ def _third(plan,plan_pin,spec,primary,reference,reference_pin,proof):
         return {"status":"not_supplied","receipt_sha256":None,"third_roles_supplied":None,
                 "source_pairs_with_challenged_primary_agreement":None}
     qual.require(expected is not None,"third-reader design not prespecified")
-    qual.fields(proof,("design","submissions","receipt","receipt_sha256"))
+    details=None
+    if isinstance(proof,dict) and "assemblies" in proof:
+        from . import citation_third_reader_batches as third_batches
+        qual.fields(proof,("design","assemblies","receipt","receipt_sha256"))
+        result=third_batches.replication(plan,plan_pin,proof["design"],expected,primary,
+                                         reference,reference_pin,proof["assemblies"])
+        submissions=result["submissions"]
+        details=result["batch_details"]
+    else:
+        qual.fields(proof,("design","submissions","receipt","receipt_sha256"))
+        submissions=proof["submissions"]
     r=third.verify(plan,plan_pin,proof["design"],expected,primary,reference,reference_pin,
-                   proof["submissions"],proof["receipt"],proof["receipt_sha256"])
+                   submissions,proof["receipt"],proof["receipt_sha256"])
     p=r["payload"]
-    return {"status":"replayed" if len(p["third_roles_supplied"])==2 else "partial_replay",
+    result={"status":"replayed" if len(p["third_roles_supplied"])==2 else "partial_replay",
             "receipt_sha256":r["sha256"],"third_roles_supplied":len(p["third_roles_supplied"]),
             "source_pairs_with_challenged_primary_agreement":p["source_pairs_with_challenged_primary_agreement"]}
+    if details is not None:
+        result["batch_assembly_details"]=details
+    return result
 
 
 def _evaluator(plan,plan_pin,spec,primary,reference,reference_pin,proof):
