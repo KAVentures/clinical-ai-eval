@@ -1,0 +1,269 @@
+# Offline retained study bundle and detached receipts
+
+The retained study bundle is an operator convenience layer over the
+existing matched/protected citation evaluation engines. It is not a
+second scoring engine or a safety-case decision service. It commits
+the exact original inputs, runs the existing pre-reference lock and
+subsequent report calculations, and retains original native receipts.
+Clinical validation, actual provider execution, prospective registration
+and deployment authorization remain unestablished.
+
+## Private directory layout
+
+Run the following module on approved offline infrastructure:
+
+    python -m caeval.citation_retained_study_bundle_cli
+
+Create a private pre-reference directory with exactly the following
+fixed filenames for a matched study:
+
+    cohort_design.json
+    inventory.json
+    evaluator_design.json
+    design.json
+    plans.json
+    attempt_sets.json
+
+For a protected study, design.json contains the protected retained
+design. Include these additional exact files:
+
+    split.json
+    policy_design.json
+    retained_design.json
+
+The other files contain the native artifacts and roster arrays already
+required by the existing retained study commands. Do not put physician
+reference evidence, separation access logs, credentials, or unrelated
+files in this directory.
+
+On POSIX, the directory and its files must not have group or other
+permission bits set. The reader rejects nonregular or linked files,
+missing files, unexpected files and aggregate size violations. The
+fixed role names, not artifact content, determine which files are read.
+File metadata is checked before and after each read. These checks do
+not replace filesystem authorization, approved storage, protection
+against a malicious administrator, or a governed custody system.
+
+## Freeze the input manifest and prepare
+
+Maintain a separate pins.json file mapping each envelope role to its
+independently retained native SHA-256 pin. Do not obtain an alleged
+independent pin solely by reading an untrusted artifact. The arrays
+plans and attempt_sets do not carry separate native envelope pins.
+
+The spec file contains exactly:
+
+- handoff_spec: the existing handoff design specification.
+- selected_components: a distinct subset of group_routing,
+  group_integrity, and source_lineage.
+- research_only: true.
+
+The selected component roster is frozen, not silently changed at
+report time. It may intentionally omit a required component, in which
+case the original handoff marks that requirement missing. Such a
+partial handoff is not evidence that the missing diagnostics found no
+defects.
+
+Freeze the role-bound input manifest:
+
+    freeze --scope matched --input-dir PRIVATE_PRE       --pins pins.json --spec spec.json --out manifest.json
+
+For protected studies use --scope protected. All native envelopes
+are checked against their independently supplied pins. The manifest
+also records canonical input bytes and a role-bound digest for each
+input. Array order is committed exactly; whitespace in input JSON
+files is not part of the canonical commitment. The manifest is a
+collection artifact, not proof of actual prospective registration.
+
+Retain the manifest digest independently, then run:
+
+    prepare --input-dir PRIVATE_PRE --manifest manifest.json       --manifest-pin PIN --out prepared.json
+
+Prepare replays the original native inputs and creates the existing
+reference-free artifact lock, frozen handoff design, and the original
+source lineage report if selected. It never accepts a reference
+evidence directory. The prepared receipt contains these exact original
+artifacts and does not embed raw response plans or attempt sets.
+
+Verify-prepared additionally requires --prepared and --prepared-pin,
+and replays the same preparation from the original directory. Outputs
+are exclusive files in an existing private parent directory.
+
+## Attach physician reference evidence
+
+Create a distinct private reference directory. Matched studies contain
+only evidence.json, the original cohort reference evidence array.
+An empty array is an explicit absent-reference snapshot, not a
+negative clinical label.
+
+Protected studies require the following exact files:
+
+    evidence.json
+    access.json
+    attestations.json
+    as_of.json
+    separation_receipt.json
+
+As_of.json is the original cutoff as a JSON string. Preserve the
+independently retained separation report pin.
+
+Run freeze-attachment with --prepared, --prepared-pin, --reference-dir,
+and --out. Add --separation-pin for protected studies. This binds the
+exact reference inputs to the independently pinned prepared stage. It
+does not replace the original pre-reference manifest or lock.
+
+Freeze-attachment validates the prepared envelope pin, not the
+underlying original inputs; full preparation replay is mandatory in
+the following report and verification commands.
+
+Report requires --input-dir, --manifest, --manifest-pin, --prepared,
+--prepared-pin, --reference-dir, --attachment, --attachment-pin and
+--out. The report independently reconstructs preparation and reference
+attachment, runs the existing retained report, runs the selected
+supplemental diagnostics, and independently replays the consolidated
+handoff. Every output is the original native artifact from that engine.
+It does not synthesize reference labels, route metrics, or clinical
+authority.
+
+Verify additionally requires --receipt and --receipt-pin and recreates
+the entire original result. All required components can replay even
+when physician labels are missing, source defects exist, or declared
+separation metadata is not clear. Component completeness is not a
+favorable clinical result.
+
+## Historical snapshots
+
+Preserve the original pre-reference directory, manifest, and prepared
+stage. For each new or withdrawn reference snapshot, create a distinct
+reference directory, attachment and result, with independently retained
+pins. Never edit a previously retained snapshot.
+
+Compare-references requires the original input directory, manifest and
+prepared stage arguments plus two complete sets of:
+
+    --previous-reference-dir
+    --previous-attachment
+    --previous-attachment-pin
+    --previous-result
+    --previous-result-pin
+
+Use the corresponding current-prefixed options for the second snapshot.
+Verify-change additionally requires the change receipt and its pin.
+Both complete bundle results independently replay on the same
+pre-reference stage. The existing reference revision engine computes
+all label and fixed-outcome transitions. For protected snapshots the
+separation evidence must be identical; a changed audit must be
+reviewed separately. No prior reference is automatically superseded.
+
+## Detach original native receipts
+
+Use export with the original report inputs, --result, --result-pin,
+and --out-dir. The destination directory must not already exist, and
+its parent must be private. The original bundle is independently
+replayed before any export publication.
+
+The fixed base receipt files are:
+
+    input_manifest.json
+    pre_reference_lock.json
+    handoff_design.json
+    reference_attachment.json
+    original_report.json
+    handoff.json
+
+Selected supplemental components add their corresponding native
+receipt files. The index is published last as index.json. It preserves
+native schema, native pin, role-bound digest and canonical byte
+count for every detached receipt. Raw input arrays, source text and
+raw evaluator responses are not exported. The files remain sensitive:
+small counts, opaque identifiers and digest commitments are not
+anonymization.
+
+A publication failure can leave a partial directory without an index.
+Such a directory is not a complete export. Do not resume over it or
+reuse its path; an approved operator may quarantine it. Exclusive
+publication does not claim crash-atomic directory durability.
+
+Inspect-export takes --export-dir, --index-pin and --out. It checks the
+independently retained index and exact detached file inventory. Its
+inspection receipt explicitly says the original bundle was not
+independently replayed. A valid detached index is not proof of author
+identity or scientific validity.
+
+Verify-export also requires the original report inputs, result and
+result-pin. It replays the original bundle, reconstructs the detached
+index and every original receipt and compares them exactly. This is
+the stronger verification path, which requires access to the
+approved original evidence.
+
+## Resource and operational limits
+
+Individual JSON artifacts retain the existing canonical and raw size
+limits. The operator layer additionally caps aggregate input
+canonical bytes and raw directory bytes at 48 MiB, and each prepared,
+attached, result or change bundle at 24 MiB. Detached receipt exports
+are bounded at 48 MiB including the publication index. Excess inputs
+fail closed instead of silently truncating study denominators. Large
+studies may use the existing individual native receipt commands
+rather than the convenience bundle.
+
+The CLI prints only schema, pin and research-only status on successful
+publication. Errors are sanitized and do not echo raw inputs or local
+paths. Output artifacts still require approved private custody.
+The convenience layer does not implement hospital authentication,
+role authorization, signing, protected custody, or a browser service.
+
+## Verification boundary
+
+The synthetic regression modules check native receipt parity,
+matched/protected scopes, incomplete reference and component
+rosters, tampered independent pins, reference revisions, directory
+limits, linked and nonregular inputs, exclusive publication,
+detached export and independent replay.
+
+The preceding branch's Python 3.11 run completed with 3,313 passed,
+2 skipped and 148 passing subtests. Its Python 3.9 and 3.12 jobs were
+cancelled after a concurrent nonoverlapping branch advance.
+These results do not verify the new bundle or detached export tests.
+New integration CI is necessary before considering release.
+
+
+## Detached native association inspection
+
+Transport inspection checks more than independent file hashes.
+It reconciles the native links already present in the existing
+receipts, without creating an alternate evidence graph:
+
+| Association | Checked against |
+| --- | --- |
+| Frozen cohort and inventory pins | Input manifest, lock, original report and handoff |
+| Evaluator and retained design pins | Input manifest, lock and original report |
+| Handoff study and cohort design pins | Input manifest |
+| Handoff specification | Frozen selected study specification |
+| Reference attachment prepared pin | Independently retained detached index |
+| Original report lock pin | Detached native lock |
+| Handoff report and design pins | Detached native original report and handoff design |
+| Selected component roster | Input manifest and handoff |
+| Required component roster | Frozen handoff design |
+| Supplemental component native pins | Handoff and original lock/report |
+| Protected separation report pin | Reference attachment, original report and handoff |
+| Excluded nonprotected roster | Protected lock, original report and handoff |
+
+Each receipt must occupy the native schema appropriate to its role
+and matched or protected scope. The manifest's exact role roster,
+native envelope schema and native pin presence are also checked.
+Array inputs cannot claim native envelope pins.
+
+These checks detect inconsistencies even if an altered transport
+package has been internally rehashed. They do not authenticate the
+party who supplied the independently retained index. Nor do they
+reconstruct underlying inputs from hashes. In particular, inspection
+cannot establish that the original study result bundle matches the
+index's result pin when the result bundle and original inputs are
+absent. Full verify-export remains necessary.
+
+The detached receipt inspector is not a substitute for clinical
+review, approved custody, genuine prospective registration or
+authorized release. Its positive transport-integrity result means
+only that the supplied native receipt files and their checked links
+agree with the supplied independently retained index.

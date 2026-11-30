@@ -1,0 +1,332 @@
+"""Detached native receipts from an independently replayed study bundle.
+
+This is a transport projection of existing evidence artifacts, not a
+second evidence store, signature scheme or safety-case decision engine.
+No raw study inputs are exported. Digest commitments, group identities
+and small counts are still sensitive restricted research metadata.
+"""
+from __future__ import annotations
+
+from . import citation_applicability as qual
+from . import citation_retained_study_bundle as bundle
+
+INDEX = "citation-retained-study-detached-index/1"
+FILE_DIGEST = "citation-retained-study-detached-receipt/1"
+MAX_EXPORT_BYTES = 48 * 1024 * 1024
+BASE_ROLES = ("input_manifest", "pre_reference_lock", "handoff_design",
+              "reference_attachment", "original_report", "handoff")
+SUPPLEMENT_ROLES = {
+    "group_routing": "group_routing", "group_integrity": "group_integrity",
+    "source_lineage": "source_lineage",
+}
+
+
+def _authority(value):
+    p = value["payload"]
+    for field in ("clinical_validation", "decision_grade", "deployment_authorized"):
+        if field in p:
+            qual.require(p[field] is False, "detached evidence claims clinical authority")
+
+
+def _native(role, value):
+    qual.fields(value, ("schema", "payload", "sha256"))
+    schema = qual.string(value["schema"], 200)
+    pin = qual.digest(value["sha256"])
+    qual.open_envelope(value, schema, pin)
+    _authority(value)
+    return {
+        "role": role, "schema": schema, "native_sha256": pin,
+        "canonical_bytes": len(qual.canonical(value)),
+        "role_bound_sha256": qual.hash_value(FILE_DIGEST, [role, value]),
+    }
+
+
+def _project(manifest, prepared, attachment, result):
+    stage, final = prepared["payload"], result["payload"]
+    files = {
+        "input_manifest": manifest,
+        "pre_reference_lock": stage["lock_receipt"],
+        "handoff_design": stage["handoff_design"],
+        "reference_attachment": attachment,
+        "original_report": final["original_report"],
+        "handoff": final["handoff"],
+    }
+    for name, row in final["supplements"].items():
+        qual.require(name in SUPPLEMENT_ROLES, "unknown detached supplement")
+        qual.fields(row, ("receipt", "receipt_sha256"))
+        receipt = row["receipt"]
+        qual.require(receipt["sha256"] == row["receipt_sha256"], "detached supplement pin differs")
+        files[SUPPLEMENT_ROLES[name]] = receipt
+    if "source_lineage" in files:
+        qual.require(qual.canonical(files["source_lineage"]) ==
+                     qual.canonical(stage["source_lineage"]), "detached lineage differs from pre-reference stage")
+    else:
+        qual.require(stage["source_lineage"] is None, "detached lineage omitted from selected study")
+    return files
+
+
+def _index(manifest, prepared, attachment, result, files):
+    p = result["payload"]
+    entries = []
+    total = 0
+    for role, value in sorted(files.items()):
+        row = _native(role, value)
+        total += row["canonical_bytes"]
+        qual.require(total <= MAX_EXPORT_BYTES, "aggregate detached evidence budget exceeded")
+        entries.append(row)
+    summary = files["handoff"]["payload"]
+    missing = summary["missing_required_components"]
+    qual.require(summary["all_required_components_replayed"] == p["all_required_components_replayed"],
+                 "detached handoff component status differs")
+    for record in summary["components"]:
+        name = record["component"]
+        qual.require(name in SUPPLEMENT_ROLES, "unknown detached handoff component")
+        role = SUPPLEMENT_ROLES[name]
+        if role in files:
+            qual.require(record["status"] == "replayed" and
+                         record["receipt_sha256"] == files[role]["sha256"], "detached component association differs")
+        else:
+            qual.require(record["status"] == "not_supplied" and record["receipt_sha256"] is None,
+                         "missing detached component has claimed replay")
+    return qual.seal(INDEX, {
+        "scope": p["scope"], "input_manifest_sha256": manifest["sha256"],
+        "prepared_sha256": prepared["sha256"], "reference_attachment_sha256": attachment["sha256"],
+        "study_result_sha256": result["sha256"], "handoff_sha256": files["handoff"]["sha256"],
+        "entries": entries, "aggregate_canonical_receipt_bytes": total,
+        "missing_required_components": missing,
+        "all_required_components_replayed": p["all_required_components_replayed"],
+        "original_bundle_replayed_at_export": True,
+        "raw_inputs_included": False, "anonymization_established": False,
+        "author_identity_authenticated": False, "actual_provider_execution_verified": False,
+        "clinical_validation": False, "decision_grade": False, "deployment_authorized": False,
+        "classification": "restricted_research_metadata",
+        "limitations": [
+            "The original bundle and all supplied components were replayed before extraction.",
+            "The detached files preserve existing native schemas and pins; no scientific results are recomputed.",
+            "Standalone index integrity does not prove independent replay or authorship.",
+            "Original input custody and independent retained pins remain necessary for full verification.",
+            "Digests and small counts may be sensitive; no anonymization or clinical authorization is established.",
+        ],
+    })
+
+
+def export(inputs, manifest, manifest_pin, prepared, prepared_pin, reference_inputs,
+           attachment, attachment_pin, result, result_pin):
+    """Return exact native artifacts and an index after original bundle replay."""
+    verified = bundle.verify(inputs, manifest, manifest_pin, prepared, prepared_pin,
+                             reference_inputs, attachment, attachment_pin, result, result_pin)
+    files = _project(manifest, prepared, attachment, verified)
+    index = _index(manifest, prepared, attachment, verified, files)
+    return {"index": index, "files": files}
+
+
+def _same_pin(left, right, message):
+    qual.require(qual.digest(left) == qual.digest(right), message)
+
+
+def _expected_schemas(scope):
+    if scope == "matched":
+        return {"pre_reference_lock": bundle.retained.STAGE, "original_report": bundle.retained.REPORT,
+                "group_routing": bundle.routing.REPORT, "group_integrity": bundle.integrity.REPORT,
+                "source_lineage": bundle.lineage.REPORT}
+    return {"pre_reference_lock": bundle.protected.STAGE, "original_report": bundle.protected.REPORT,
+            "group_routing": bundle.routing.PROTECTED_REPORT, "group_integrity": bundle.integrity.PROTECTED_REPORT,
+            "source_lineage": bundle.lineage.PROTECTED_REPORT}
+
+
+def _manifest_pins(manifest, scope):
+    schemas = bundle._schemas(scope)
+    p = manifest["payload"]
+    qual.fields(p, ("scope", "spec", "entries", "aggregate_canonical_input_bytes",
+                    "reference_labels_consumed", "prospective_registration_verified", "research_only"))
+    qual.require(p["scope"] == scope and p["reference_labels_consumed"] is False and
+                 p["prospective_registration_verified"] is False and p["research_only"] is True,
+                 "detached manifest scope or authority differs")
+    bundle._selection(p["spec"])
+    roles = set(schemas) | set(bundle.PRE_ARRAYS)
+    entries = {}
+    total = 0
+    for row in qual.array(p["entries"], len(roles), len(roles)):
+        qual.fields(row, ("role", "native_schema", "native_sha256", "canonical_bytes", "role_bound_sha256"))
+        role = row["role"]
+        qual.require(isinstance(role, str) and role in roles and role not in entries,
+                     "invalid detached manifest role")
+        qual.require(row["native_schema"] == schemas.get(role), "detached manifest native schema differs")
+        if role in schemas:
+            qual.digest(row["native_sha256"])
+        else:
+            qual.require(row["native_sha256"] is None, "array input has native envelope pin")
+        qual.digest(row["role_bound_sha256"])
+        qual.integer(row["canonical_bytes"], 0, qual.MAX_JSON)
+        total += row["canonical_bytes"]
+        entries[role] = row
+    qual.require(total == p["aggregate_canonical_input_bytes"], "detached manifest byte count differs")
+    return {role: entries[role]["native_sha256"] for role in schemas}
+
+
+def _associations(index, files):
+    """Check native cross-receipt links without claiming underlying study replay.
+
+    Every association below is already present in an existing native
+    receipt. This verifies consistency of the detached commitments only;
+    it is not an alternate evidence graph or a scientific verifier.
+    """
+    p = index["payload"]
+    scope = p["scope"]
+    expected = {"input_manifest": bundle.MANIFEST, "handoff_design": bundle.handoff.DESIGN,
+                "reference_attachment": bundle.ATTACHMENT, "handoff": bundle.handoff.REPORT,
+                **_expected_schemas(scope)}
+    for role, value in files.items():
+        qual.require(value["schema"] == expected[role], "detached native role schema differs")
+    manifest = files["input_manifest"]
+    pins = _manifest_pins(manifest, scope)
+    attachment = files["reference_attachment"]["payload"]
+    lock = files["pre_reference_lock"]["payload"]
+    design = files["handoff_design"]["payload"]
+    base = files["original_report"]["payload"]
+    summary = files["handoff"]["payload"]
+    qual.require(attachment["scope"] == scope and design["scope"] == scope and summary["scope"] == scope,
+                 "detached study scope differs")
+    _same_pin(attachment["prepared_sha256"], p["prepared_sha256"], "detached attachment prepared pin differs")
+    _same_pin(design["cohort_design_sha256"], pins["cohort_design"], "detached handoff design cohort pin differs")
+    _same_pin(design["study_design_sha256"], pins["design"], "detached handoff study design pin differs")
+    qual.require(qual.canonical(design["spec"]) == qual.canonical(manifest["payload"]["spec"]["handoff_spec"]),
+                 "detached handoff specification differs")
+    associations = {
+        "cohort_design_sha256": pins["cohort_design"],
+        "cohort_inventory_sha256": pins["inventory"],
+        "evaluator_design_sha256": pins["evaluator_design"],
+        "retained_design_sha256": pins["design"] if scope == "matched" else pins["retained_design"],
+    }
+    if scope == "protected":
+        associations.update(split_design_sha256=pins["split"], policy_design_sha256=pins["policy_design"],
+                            protected_retained_design_sha256=pins["design"])
+        _same_pin(attachment["separation_receipt_sha256"], base["separation_report_sha256"],
+                  "detached separation report association differs")
+        _same_pin(summary["separation_report_sha256"], base["separation_report_sha256"],
+                  "detached handoff separation report differs")
+        qual.require(summary["nonprotected_cells_excluded"] == base["nonprotected_cells_excluded"] ==
+                     lock["nonprotected_cells_excluded"], "detached protected excluded roster differs")
+        qual.require(summary["declared_split_metadata_checks_clear"] == base["declared_split_metadata_checks_clear"],
+                     "detached separation diagnostic differs")
+    else:
+        qual.require(attachment["separation_receipt_sha256"] is None and summary["separation_report_sha256"] is None,
+                     "matched detached study has separation association")
+    for field, pin in associations.items():
+        _same_pin(lock[field], pin, "detached lock input pin differs")
+        _same_pin(base[field], pin, "detached original report input pin differs")
+    _same_pin(base["pre_reference_artifact_lock_sha256"], files["pre_reference_lock"]["sha256"],
+              "detached original report lock pin differs")
+    _same_pin(summary["cohort_design_sha256"], pins["cohort_design"], "detached handoff cohort pin differs")
+    _same_pin(summary["cohort_inventory_sha256"], pins["inventory"], "detached handoff inventory pin differs")
+    selected = set(manifest["payload"]["spec"]["selected_components"])
+    qual.require(set(files) - set(BASE_ROLES) == selected, "detached selected component roster differs")
+    required = set(design["spec"]["required_components"])
+    seen = set()
+    for row in qual.array(summary["components"], len(SUPPLEMENT_ROLES), len(SUPPLEMENT_ROLES)):
+        name = row["component"]
+        qual.require(isinstance(name, str) and name in SUPPLEMENT_ROLES and name not in seen,
+                     "invalid detached handoff component roster")
+        seen.add(name)
+        qual.require(row["required"] is (name in required), "detached component requirement differs")
+        if name in selected:
+            qual.require(row["status"] == "replayed", "detached supplied component status differs")
+            _same_pin(row["receipt_sha256"], files[name]["sha256"], "detached component pin differs")
+            data = files[name]["payload"]
+            _same_pin(data["cohort_design_sha256"], pins["cohort_design"], "detached component cohort pin differs")
+            _same_pin(data["cohort_inventory_sha256"], pins["inventory"], "detached component inventory pin differs")
+            _same_pin(data["pre_reference_artifact_lock_sha256"], files["pre_reference_lock"]["sha256"],
+                      "detached component lock pin differs")
+            if name != "source_lineage":
+                field = "retained_report_sha256" if scope == "matched" else "protected_report_sha256"
+                _same_pin(data[field], files["original_report"]["sha256"], "detached component base report pin differs")
+        else:
+            qual.require(row["status"] == "not_supplied" and row["receipt_sha256"] is None,
+                         "detached omitted component status differs")
+    missing = sorted(required - selected)
+    qual.require(summary["missing_required_components"] == missing and
+                 summary["all_required_components_replayed"] is (not missing) and
+                 summary["all_supported_components_replayed"] is (selected == set(SUPPLEMENT_ROLES)),
+                 "detached handoff completeness differs")
+    return True
+
+
+def inspect(index, index_pin, files):
+    """Check exact detached file inventory against independently retained index.
+
+    This is transport integrity only. It cannot confirm original study
+    semantics without the original locked inputs. It does not trust
+    the index's claimed prior replay as a fresh replay result.
+    """
+    p = qual.open_envelope(index, INDEX, index_pin)
+    qual.fields(p, ("scope", "input_manifest_sha256", "prepared_sha256",
+                    "reference_attachment_sha256", "study_result_sha256", "handoff_sha256",
+                    "entries", "aggregate_canonical_receipt_bytes", "missing_required_components",
+                    "all_required_components_replayed", "original_bundle_replayed_at_export",
+                    "raw_inputs_included", "anonymization_established", "author_identity_authenticated",
+                    "actual_provider_execution_verified", "clinical_validation", "decision_grade",
+                    "deployment_authorized", "classification", "limitations"))
+    bundle._schemas(p["scope"])
+    _authority(index)
+    qual.require(p["raw_inputs_included"] is False and p["anonymization_established"] is False and
+                 p["author_identity_authenticated"] is False and p["actual_provider_execution_verified"] is False,
+                 "invalid detached evidence authority or classification")
+    qual.require(p["classification"] == "restricted_research_metadata", "invalid detached classification")
+    qual.require(isinstance(files, dict), "detached files must be indexed by role")
+    roles = set(BASE_ROLES) | set(SUPPLEMENT_ROLES.values())
+    entries = {}
+    total = 0
+    for row in qual.array(p["entries"], len(roles), len(BASE_ROLES)):
+        qual.fields(row, ("role", "schema", "native_sha256", "canonical_bytes", "role_bound_sha256"))
+        role = row["role"]
+        qual.require(isinstance(role, str) and role in roles and role not in entries,
+                     "unknown or duplicate detached role")
+        entries[role] = row
+    qual.require(set(BASE_ROLES) <= set(entries) and set(files) == set(entries),
+                 "detached receipt roster differs")
+    for role, value in sorted(files.items()):
+        actual = _native(role, value)
+        qual.require(qual.canonical(actual) == qual.canonical(entries[role]), "detached receipt differs from index")
+        total += actual["canonical_bytes"]
+        qual.require(total <= MAX_EXPORT_BYTES, "aggregate detached evidence budget exceeded")
+    qual.require(total == p["aggregate_canonical_receipt_bytes"], "detached aggregate byte count differs")
+    for key, role in (("input_manifest_sha256", "input_manifest"),
+                      ("reference_attachment_sha256", "reference_attachment"),
+                      ("handoff_sha256", "handoff")):
+        qual.require(qual.digest(p[key]) == files[role]["sha256"], "detached index native association differs")
+    qual.digest(p["prepared_sha256"])
+    qual.digest(p["study_result_sha256"])
+    summary = files["handoff"]["payload"]
+    qual.require(summary["scope"] == p["scope"] and
+                 summary["base_report_sha256"] == files["original_report"]["sha256"] and
+                 summary["handoff_design_sha256"] == files["handoff_design"]["sha256"] and
+                 summary["pre_reference_artifact_lock_sha256"] == files["pre_reference_lock"]["sha256"],
+                 "detached handoff native association differs")
+    qual.require(summary["missing_required_components"] == p["missing_required_components"] and
+                 summary["all_required_components_replayed"] == p["all_required_components_replayed"],
+                 "detached handoff status differs")
+    _associations(index, files)
+    return {
+        "index_sha256": index_pin, "exact_detached_receipt_count": len(files),
+        "native_cross_receipt_associations_checked": True,
+        "aggregate_canonical_receipt_bytes": total,
+        "detached_integrity_verified": True,
+        "original_bundle_independently_replayed": False,
+        "author_identity_authenticated": False, "clinical_validation": False,
+        "decision_grade": False, "deployment_authorized": False,
+    }
+
+
+def verify(inputs, manifest, manifest_pin, prepared, prepared_pin, reference_inputs,
+           attachment, attachment_pin, result, result_pin, index, index_pin, files):
+    """Full detached verification: replay original bundle, then compare files."""
+    inspect(index, index_pin, files)
+    expected = export(inputs, manifest, manifest_pin, prepared, prepared_pin, reference_inputs,
+                      attachment, attachment_pin, result, result_pin)
+    qual.require(qual.canonical(expected["index"]) == qual.canonical(index),
+                 "detached index does not replay")
+    qual.require(set(expected["files"]) == set(files), "detached replay roster differs")
+    for role, value in expected["files"].items():
+        qual.require(qual.canonical(value) == qual.canonical(files[role]),
+                     "detached receipt does not replay")
+    return expected["index"]
