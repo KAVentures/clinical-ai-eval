@@ -13,6 +13,7 @@ from . import citation_source_catalog as catalog
 from . import citation_third_reader as third
 from . import citation_evaluator_comparison as ev
 from . import citation_evaluator_artifacts as artifacts
+from . import citation_evaluator_batches as batches
 from . import citation_evaluator_paired as paired
 from . import citation_reviewer_agreement as agreement
 
@@ -96,15 +97,31 @@ def _evaluator(plan,plan_pin,spec,primary,reference,reference_pin,proof):
     seen=set()
     unavailable=0
     receipt_pins=[]
+    batch_details=[]
     for row in qual.array(proof["artifacts"],ev.MAX_EVALUATORS):
-        qual.fields(row,("evaluator_id","packet_sha256","attempts","output","output_sha256",
-                         "receipt","receipt_sha256"))
+        qual.require(isinstance(row,dict),"invalid evaluator artifact")
+        common=("evaluator_id","output","output_sha256","receipt","receipt_sha256")
+        if "manifest" in row:
+            qual.fields(row,common+("manifest","manifest_sha256","batch_attempts"))
+        else:
+            qual.fields(row,common+("packet_sha256","attempts"))
         ident=qual.token(row["evaluator_id"])
         qual.require(ident in models and ident not in seen,"unexpected or duplicate evaluator artifact")
         seen.add(ident)
-        rebuilt=artifacts.verify(plan,plan_pin,design,expected,ident,row["packet_sha256"],
-                                 row["attempts"],row["output"],row["output_sha256"],
-                                 row["receipt"],row["receipt_sha256"])
+        if "manifest" in row:
+            rebuilt=batches.verify(plan,plan_pin,design,expected,row["manifest"],row["manifest_sha256"],
+                                   row["batch_attempts"],row["output"],row["output_sha256"],
+                                   row["receipt"],row["receipt_sha256"])
+            p=rebuilt["receipt"]["payload"]
+            qual.require(p["evaluator_id"]==ident,"batch evaluator differs from artifact roster")
+            batch_details.append({"evaluator_id":ident,"manifest_sha256":row["manifest_sha256"],
+                                  "complete_batch_attempt_roster":p["complete_batch_attempt_roster"],
+                                  "missing_batch_indices":p["missing_batch_indices"],
+                                  "missing_batch_task_count":p["parse_state_counts"]["batch_not_supplied"]})
+        else:
+            rebuilt=artifacts.verify(plan,plan_pin,design,expected,ident,row["packet_sha256"],
+                                     row["attempts"],row["output"],row["output_sha256"],
+                                     row["receipt"],row["receipt_sha256"])
         outputs.append({"output":rebuilt["output"],"output_sha256":row["output_sha256"]})
         receipt_pins.append(row["receipt_sha256"])
         unavailable+=sum(r["prediction"]=="unavailable" for r in rebuilt["output"]["payload"]["rows"])
@@ -115,10 +132,14 @@ def _evaluator(plan,plan_pin,spec,primary,reference,reference_pin,proof):
     # Entire omitted evaluator artifacts are counted as unavailable across
     # their frozen task roster; a missing artifact is never a clean run.
     unavailable+=(len(models)-len(seen))*sum(comparison["payload"]["planned_task_counts"].values())
-    return {"status":"replayed" if len(seen)==len(models) else "partial_replay",
+    complete=len(seen)==len(models) and all(row["complete_batch_attempt_roster"] for row in batch_details)
+    result={"status":"replayed" if complete else "partial_replay",
             "comparison_sha256":comparison["sha256"],"paired_sha256":pairs["sha256"],
             "expected_evaluator_count":len(models),"replayed_artifact_evaluator_count":len(seen),
             "unavailable_task_count":unavailable,"artifact_receipt_sha256s":sorted(receipt_pins)}
+    if batch_details:
+        result["batch_artifact_details"]=sorted(batch_details,key=lambda row:row["evaluator_id"])
+    return result
 
 
 def report(design,design_pin,package,package_pin,*,plan_pin,reference_pin,head,supplements):
