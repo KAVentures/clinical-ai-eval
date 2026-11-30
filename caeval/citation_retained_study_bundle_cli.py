@@ -94,9 +94,15 @@ def _index_roles(index, pin):
     return sorted(roles)
 
 
-def _read_export(path, pin):
-    values = private_dir.read_indexed_directory(path, lambda index: _index_roles(index, pin),
-                                                 MAX_DIRECTORY_BYTES)
+def _read_export(path, pin, *, expected=None, projected_index=None):
+    def roles(index):
+        names = _index_roles(index, pin)
+        if expected is not None:
+            _links(index["payload"], expected, "detached index belongs to a different study snapshot")
+        if projected_index is not None:
+            bundle._same(index, projected_index, "detached index differs from selected native receipt projection")
+        return names
+    values = private_dir.read_indexed_directory(path, roles, MAX_DIRECTORY_BYTES)
     index = values.pop("index")
     detached.inspect(index, pin, values)
     return index, values
@@ -168,37 +174,209 @@ def _pinned(path, schema, pin):
     return value, payload
 
 
-def _stage_header(path, pin, scope, manifest_pin):
+def _links(payload, expected, message):
+    qual.require(isinstance(payload, dict), message)
+    for field, value in expected.items():
+        qual.require(field in payload and payload[field] == value, message)
+
+
+def _authority(payload):
+    qual.require(isinstance(payload, dict), "pinned artifact payload must be an object")
+    for field in ("clinical_validation", "decision_grade", "deployment_authorized",
+                  "actual_provider_execution_verified", "prospective_registration_verified"):
+        if field in payload:
+            qual.require(payload[field] is False, "pinned artifact claims unestablished authority")
+
+
+def _manifest_header(path, pin):
+    value, p = _pinned(path, bundle.MANIFEST, pin)
+    scope = p["scope"]
+    bundle._schemas(scope)
+    detached._manifest_pins(value, scope)
+    qual.integer(p["aggregate_canonical_input_bytes"], 1, bundle.MAX_INPUT_BYTES)
+    return value, p
+
+
+def _native_header(value, schema):
+    p = qual.open_envelope(value, schema, value["sha256"])
+    _authority(p)
+    return p
+
+
+def _prepared_payload(value, scope, manifest=None):
+    p = value["payload"]
+    qual.fields(p, ("scope", "input_manifest_sha256", "lock_receipt", "handoff_design", "source_lineage",
+                    "reference_labels_consumed", "actual_provider_execution_verified",
+                    "prospective_registration_verified", "clinical_validation", "decision_grade",
+                    "deployment_authorized"))
+    qual.require(p["scope"] == scope and p["reference_labels_consumed"] is False,
+                 "prepared study has wrong scope or reference state")
+    _authority(p)
+    qual.digest(p["input_manifest_sha256"])
+    schemas = detached._expected_schemas(scope)
+    lock = _native_header(p["lock_receipt"], schemas["pre_reference_lock"])
+    design = _native_header(p["handoff_design"], bundle.handoff.DESIGN)
+    _links(design, {"scope": scope, "cohort_design_sha256": lock["cohort_design_sha256"],
+                    "study_design_sha256": lock["protected_retained_design_sha256"] if scope == "protected"
+                    else lock["retained_design_sha256"]}, "prepared native design differs from lock")
+    qual.require(lock["reference_labels_consumed"] is False, "prepared lock consumes reference labels")
+    if p["source_lineage"] is not None:
+        lineage = _native_header(p["source_lineage"], schemas["source_lineage"])
+        _links(lineage, {"cohort_design_sha256": lock["cohort_design_sha256"],
+                         "cohort_inventory_sha256": lock["cohort_inventory_sha256"],
+                         "pre_reference_artifact_lock_sha256": p["lock_receipt"]["sha256"]},
+               "prepared source lineage differs from lock")
+    if manifest is not None:
+        pins = detached._manifest_pins(manifest, scope)
+        spec = manifest["payload"]["spec"]
+        associations = {"cohort_design_sha256": pins["cohort_design"],
+                        "cohort_inventory_sha256": pins["inventory"],
+                        "evaluator_design_sha256": pins["evaluator_design"],
+                        "retained_design_sha256": pins["design"] if scope == "matched" else pins["retained_design"]}
+        if scope == "protected":
+            associations.update(split_design_sha256=pins["split"], policy_design_sha256=pins["policy_design"],
+                                protected_retained_design_sha256=pins["design"])
+        _links(lock, associations, "prepared lock differs from manifest native pins")
+        bundle._same(design["spec"], spec["handoff_spec"], "prepared handoff specification differs from manifest")
+        qual.require((p["source_lineage"] is not None) == ("source_lineage" in spec["selected_components"]),
+                     "prepared source lineage selection differs from manifest")
+    return p
+
+
+def _stage_header(path, pin, scope, manifest_pin, manifest=None):
     value, p = _pinned(path, bundle.PREPARED, pin)
-    qual.require(p["scope"] == scope and p["input_manifest_sha256"] == manifest_pin,
-                 "prepared study manifest association differs")
+    _links(p, {"scope": scope, "input_manifest_sha256": manifest_pin},
+           "prepared study manifest association differs")
+    _prepared_payload(value, scope, manifest)
     return value
 
 
 def _attachment_header(path, pin, scope, prepared_pin):
     value, p = _pinned(path, bundle.ATTACHMENT, pin)
-    qual.require(p["scope"] == scope and p["prepared_sha256"] == prepared_pin,
-                 "reference attachment prepared association differs")
+    _links(p, {"scope": scope, "prepared_sha256": prepared_pin},
+           "reference attachment prepared association differs")
+    detached._attachment_metadata(p, scope)
     return value
 
 
-def _result_header(path, pin, scope, manifest_pin, prepared_pin, attachment_pin):
+def _result_header(path, pin, scope, manifest_pin, prepared_pin, attachment_pin,
+                   prepared=None, attachment=None, manifest=None):
     value, p = _pinned(path, bundle.RESULT, pin)
-    qual.require(p["scope"] == scope and p["input_manifest_sha256"] == manifest_pin and
-                 p["prepared_sha256"] == prepared_pin and p["reference_attachment_sha256"] == attachment_pin,
-                 "study result snapshot association differs")
+    _links(p, {"scope": scope, "input_manifest_sha256": manifest_pin, "prepared_sha256": prepared_pin,
+               "reference_attachment_sha256": attachment_pin}, "study result snapshot association differs")
+    _authority(p)
+    qual.fields(p, ("scope", "input_manifest_sha256", "prepared_sha256", "reference_attachment_sha256",
+                    "original_report", "supplements", "handoff", "all_required_components_replayed",
+                    "clinical_validation", "decision_grade", "deployment_authorized",
+                    "prospective_registration_verified", "actual_provider_execution_verified",
+                    "previous_reference_superseded"))
+    qual.require(p["previous_reference_superseded"] is False, "study result supersedes reference")
+    schemas = detached._expected_schemas(scope)
+    base = _native_header(p["original_report"], schemas["original_report"])
+    handoff = _native_header(p["handoff"], bundle.handoff.REPORT)
+    _links(handoff, {"scope": scope, "base_report_sha256": p["original_report"]["sha256"],
+                     "pre_reference_artifact_lock_sha256": base["pre_reference_artifact_lock_sha256"],
+                     "cohort_design_sha256": base["cohort_design_sha256"],
+                     "cohort_inventory_sha256": base["cohort_inventory_sha256"]},
+           "study result native handoff differs from original report")
+    if prepared is not None:
+        stage = prepared["payload"]
+        _links(base, {"pre_reference_artifact_lock_sha256": stage["lock_receipt"]["sha256"]},
+               "study result native report differs from prepared lock")
+        _links(handoff, {"handoff_design_sha256": stage["handoff_design"]["sha256"]},
+               "study result native handoff differs from prepared design")
+    if scope == "protected" and attachment is not None:
+        separation = attachment["payload"]["separation_receipt_sha256"]
+        _links(base, {"separation_report_sha256": separation}, "study result separation association differs")
+        _links(handoff, {"separation_report_sha256": separation}, "study result handoff separation association differs")
+    supplements = p["supplements"]
+    qual.require(isinstance(supplements, dict) and set(supplements) <= set(bundle.COMPONENTS),
+                 "unknown study result component")
+    if manifest is not None:
+        qual.require(set(supplements) == set(manifest["payload"]["spec"]["selected_components"]),
+                     "study result component selection differs from manifest")
+    records = {}
+    for row in qual.array(handoff["components"], len(bundle.COMPONENTS), len(bundle.COMPONENTS)):
+        name = row["component"]
+        qual.require(isinstance(name, str) and name in bundle.COMPONENTS and name not in records,
+                     "invalid study result component roster")
+        records[name] = row
+    for name in bundle.COMPONENTS:
+        row = records[name]
+        if name not in supplements:
+            _links(row, {"status": "not_supplied", "receipt_sha256": None},
+                   "missing study result component claims replay")
+            continue
+        supplied = qual.fields(supplements[name], ("receipt", "receipt_sha256"))
+        native = supplied["receipt"]
+        qual.require(native["sha256"] == qual.digest(supplied["receipt_sha256"]),
+                     "study result component native pin differs")
+        component = _native_header(native, schemas[name])
+        _links(row, {"status": "replayed", "receipt_sha256": native["sha256"]},
+               "study result component differs from handoff")
+        _links(component, {"cohort_design_sha256": base["cohort_design_sha256"],
+                           "cohort_inventory_sha256": base["cohort_inventory_sha256"],
+                           "pre_reference_artifact_lock_sha256": base["pre_reference_artifact_lock_sha256"]},
+               "study result component differs from original study")
+        if name == "source_lineage" and prepared is not None:
+            bundle._same(native, prepared["payload"]["source_lineage"], "study result lineage differs from preparation")
+        elif name != "source_lineage":
+            field = "retained_report_sha256" if scope == "matched" else "protected_report_sha256"
+            _links(component, {field: p["original_report"]["sha256"]}, "study result component differs from original report")
     return value
 
 
-def _snapshot_header(args, prefix, scope):
+def _snapshot_header(args, prefix, scope, prepared=None, manifest=None):
     def value(name):
         return getattr(args, prefix + name)
     attachment = _attachment_header(value("attachment"), value("attachment_pin"), scope,
                                     args.prepared_pin)
     result = _result_header(value("result"), value("result_pin"), scope, args.manifest_pin,
-                            args.prepared_pin, value("attachment_pin"))
+                            args.prepared_pin, value("attachment_pin"), prepared, attachment, manifest)
     return {"attachment": attachment, "attachment_sha256": value("attachment_pin"),
             "result": result, "result_sha256": value("result_pin")}
+
+
+def _comparison_header(scope, previous, current):
+    if scope == "protected":
+        # The canonical revision and dependency engines hold the entire
+        # separation audit fixed. Compare the already pinned commitments
+        # first; actual input equality is still checked during replay.
+        def audit(snapshot):
+            p = snapshot["attachment"]["payload"]
+            return p["separation_receipt_sha256"], [r for r in p["entries"] if r["role"] != "evidence"]
+        bundle._same(audit(previous), audit(current), "protected snapshot separation commitments differ")
+
+
+def _change_header(a, scope, previous, current, prepared):
+    value, p = _pinned(a.receipt, bundle.CHANGE, a.receipt_pin)
+    _authority(p)
+    _links(p, {"scope": scope, "input_manifest_sha256": a.manifest_pin,
+               "prepared_sha256": a.prepared_pin, "previous_result_sha256": previous["result_sha256"],
+               "current_result_sha256": current["result_sha256"]}, "study change belongs to different snapshots")
+    qual.require(p["previous_reference_superseded"] is False and p["current_reference_selected_as_truth"] is False,
+                 "study change claims reference replacement")
+    schema = bundle.revision.PROTECTED_REPORT if scope == "protected" else bundle.revision.REPORT
+    native = _native_header(p["revision_report"], schema)
+    lock = prepared["payload"]["lock_receipt"]
+    left = previous["result"]["payload"]["original_report"]["sha256"]
+    right = current["result"]["payload"]["original_report"]["sha256"]
+    links = {"cohort_design_sha256": lock["payload"]["cohort_design_sha256"],
+             "cohort_inventory_sha256": lock["payload"]["cohort_inventory_sha256"],
+             "pre_reference_artifact_lock_sha256": lock["sha256"],
+             "previous_report_sha256": left, "current_report_sha256": right,
+             "same_report": left == right}
+    if scope == "protected":
+        links.update(split_design_sha256=lock["payload"]["split_design_sha256"],
+                     protected_retained_design_sha256=lock["payload"]["protected_retained_design_sha256"],
+                     separation_report_sha256=previous["attachment"]["payload"]["separation_receipt_sha256"])
+    else:
+        links["retained_design_sha256"] = lock["payload"]["retained_design_sha256"]
+    _links(native, links, "native revision belongs to different locked reports")
+    qual.require(native["previous_reference_superseded"] is False and
+                 native["current_reference_selected_as_truth"] is False,
+                 "native revision claims reference replacement")
+    return value
 
 
 def _snapshot_inputs(args, prefix, scope, header):
@@ -228,27 +406,29 @@ def _execute(a):
         prepared, p = _pinned(a.prepared, bundle.PREPARED, a.prepared_pin)
         scope = p["scope"]
         bundle._schemas(scope)
+        _prepared_payload(prepared, scope)
         if scope == "protected":
             qual.digest(a.separation_pin)
         else:
             qual.require(a.separation_pin is None, "matched study cannot contain separation pin")
         return bundle.freeze_attachment(prepared, a.prepared_pin,
                                         _reference_inputs(a.reference_dir, scope), a.separation_pin)
-    manifest, p = _pinned(a.manifest, bundle.MANIFEST, a.manifest_pin)
+    manifest, p = _manifest_header(a.manifest, a.manifest_pin)
     scope = p["scope"]
     bundle._schemas(scope)
     if action == "prepare":
         return bundle.prepare(_pre_inputs(a.input_dir, scope), manifest, a.manifest_pin)
-    prepared = _stage_header(a.prepared, a.prepared_pin, scope, a.manifest_pin)
+    prepared = _stage_header(a.prepared, a.prepared_pin, scope, a.manifest_pin, manifest)
     # Before opening the raw study inputs, reject independently pinned
     # artifacts from a different study or snapshot. Full native replay
     # remains mandatory after this early metadata check.
     if action in ("compare-references", "verify-change"):
-        previous = _snapshot_header(a, "previous_", scope)
-        current = _snapshot_header(a, "current_", scope)
+        previous = _snapshot_header(a, "previous_", scope, prepared, manifest)
+        current = _snapshot_header(a, "current_", scope, prepared, manifest)
+        _comparison_header(scope, previous, current)
         prior = None
         if action == "verify-change":
-            prior, _ = _pinned(a.receipt, bundle.CHANGE, a.receipt_pin)
+            prior = _change_header(a, scope, previous, current, prepared)
         common = (_pre_inputs(a.input_dir, scope), manifest, a.manifest_pin, prepared, a.prepared_pin)
         args = (*common, _snapshot_inputs(a, "previous_", scope, previous),
                 _snapshot_inputs(a, "current_", scope, current))
@@ -261,10 +441,21 @@ def _execute(a):
     attachment = _attachment_header(a.attachment, a.attachment_pin, scope, a.prepared_pin)
     result = prior = None
     if action in ("export", "verify-export"):
-        result = _result_header(a.result, a.result_pin, scope, a.manifest_pin, a.prepared_pin, a.attachment_pin)
+        result = _result_header(a.result, a.result_pin, scope, a.manifest_pin, a.prepared_pin, a.attachment_pin, prepared, attachment, manifest)
     if action == "verify":
-        prior = _result_header(a.receipt, a.receipt_pin, scope, a.manifest_pin, a.prepared_pin, a.attachment_pin)
-    export = _read_export(a.export_dir, a.index_pin) if action == "verify-export" else None
+        prior = _result_header(a.receipt, a.receipt_pin, scope, a.manifest_pin, a.prepared_pin, a.attachment_pin, prepared, attachment, manifest)
+    export = None
+    if action == "verify-export":
+        projected = detached._project(manifest, prepared, attachment, result)
+        # Derive only the expected metadata projection from the already
+        # pinned result. This is not scientific replay, which follows.
+        expected_index = detached._index(manifest, prepared, attachment, result, projected)
+        export = _read_export(a.export_dir, a.index_pin, expected={
+            "scope": scope, "input_manifest_sha256": a.manifest_pin, "prepared_sha256": a.prepared_pin,
+            "reference_attachment_sha256": a.attachment_pin, "study_result_sha256": a.result_pin,
+            "handoff_sha256": result["payload"]["handoff"]["sha256"],
+        }, projected_index=expected_index)
+        bundle._same(export[1], projected, "detached receipt roster differs from selected study snapshot")
     common = (_pre_inputs(a.input_dir, scope), manifest, a.manifest_pin, prepared, a.prepared_pin)
     args = (*common, _reference_inputs(a.reference_dir, scope), attachment, a.attachment_pin)
     if action == "export":

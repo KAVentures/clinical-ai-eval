@@ -76,10 +76,10 @@ def _snapshot(a, scope, prefix=""):
 
 
 def _base_header(a):
-    manifest, p = files._pinned(a.manifest, bundle.MANIFEST, a.manifest_pin)
+    manifest, p = files._manifest_header(a.manifest, a.manifest_pin)
     scope = p["scope"]
     bundle._schemas(scope)
-    prepared = files._stage_header(a.prepared, a.prepared_pin, scope, a.manifest_pin)
+    prepared = files._stage_header(a.prepared, a.prepared_pin, scope, a.manifest_pin, manifest)
     return scope, (manifest, a.manifest_pin, prepared, a.prepared_pin)
 
 
@@ -150,7 +150,9 @@ def _inspection_header(a, inventory, worklist):
 
 
 def _comparison_inputs(a, scope, header):
-    snapshots = [files._snapshot_header(a, prefix, scope) for prefix in ("previous_", "current_")]
+    snapshots = [files._snapshot_header(a, prefix, scope, header[2], header[0])
+                 for prefix in ("previous_", "current_")]
+    files._comparison_header(scope, *snapshots)
     inv = [_inventory_header(a, scope, snap, getattr(a, prefix+"inventory"), getattr(a, prefix+"inventory_pin"))
            for prefix, snap in zip(("previous_", "current_"), snapshots)]
     prior = None
@@ -176,7 +178,7 @@ def _execute(a):
     action = a.action
     if action in ("compare", "verify-change"):
         return _comparison_inputs(a, scope, header)
-    snap = files._snapshot_header(a, "", scope)
+    snap = files._snapshot_header(a, "", scope, header[2], header[0])
     inventory = worklist = design = prior = None
     settings = rows = None
     if action == "verify-inventory":

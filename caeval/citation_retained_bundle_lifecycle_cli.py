@@ -97,7 +97,9 @@ def _execute(a):
         })
     if action in ("dependencies", "verify-dependencies"):
         prior = None
-        snaps = [inputs.files._snapshot_header(a, prefix, scope) for prefix in ("previous_", "current_")]
+        snaps = [inputs.files._snapshot_header(a, prefix, scope, header[2], header[0])
+                 for prefix in ("previous_", "current_")]
+        inputs.files._comparison_header(scope, *snaps)
         if action == "verify-dependencies":
             prior = inputs._bound(a, a.receipt, lifecycle.DEPENDENCY, a.receipt_pin, {
                 **inputs._study_links(a, scope), "previous_result_sha256": snaps[0]["result_sha256"],
@@ -109,7 +111,7 @@ def _execute(a):
         if action == "dependencies":
             return lifecycle.compare_dependencies(*args)
         return lifecycle.verify_dependencies(*args, prior, a.receipt_pin)
-    snap = inputs.files._snapshot_header(a, "", scope)
+    snap = inputs.files._snapshot_header(a, "", scope, header[2], header[0])
     if action == "freeze":
         settings = private_dir.read_private_file(a.spec)
         args = (*inputs._base_inputs(a, scope, header), inputs.files._snapshot_inputs(a, "", scope, snap))

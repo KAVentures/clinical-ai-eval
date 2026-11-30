@@ -267,3 +267,59 @@ review, approved custody, genuine prospective registration or
 authorized release. Its positive transport-integrity result means
 only that the supplied native receipt files and their checked links
 agree with the supplied independently retained index.
+
+
+## Core metadata preflight
+
+All offline bundle, investigation and lifecycle commands that consume
+a pinned manifest now validate its exact declared native role roster,
+schemas, native pins, canonical byte commitments, study selection and
+research-only state before opening the original input directory.
+
+A prepared stage must contain the correct native lock and handoff
+design schemas. Their study and cohort commitments must agree with the
+manifest. A selected reference-free lineage receipt must be present
+and bind that same lock; an unselected lineage receipt is refused.
+Preparing or freezing a reference attachment does not establish that
+the lock was actually created before reference access.
+
+The reference attachment header must contain the exact committed
+reference input roster for its scope. The native separation report pin
+in a protected attachment must agree with the corresponding entry.
+Neither a matched nor a protected reference may claim to supersede
+a previously retained reference.
+
+When a pinned result is supplied for verification, export or a
+downstream adapter, the original report must bind the prepared lock,
+the native handoff must bind the report and prepared design, and the
+selected supplements must bind the same original study. The component
+roster and native supplement commitments must agree with the frozen
+manifest and handoff. This is a header consistency check, not a
+recalculation of scientific count fields.
+
+For a protected historical comparison, the committed access inventory,
+attestations, cutoff and separation report must be identical across
+the two attachment headers before either raw reference directory is
+opened. The physician evidence entry may differ. The native comparison
+engine still verifies actual audit equality after loading the inputs.
+
+A historical change receipt must bind the selected previous and
+current results. Its original revision report must also bind both
+native original report pins, the original lock, and the correct
+matched or protected design and separation commitments. The wrapper
+and original revision must not select one reference as truth or claim
+clinical authority.
+
+Verify-export derives the exact expected detached index from the
+already pinned study result and prepared stage. The descriptor-bound
+index callback refuses mismatched study associations or native role
+commitments before opening the other export members. It then verifies
+the supplied files and compares the complete projected native roster.
+Standalone inspect-export still checks transport integrity only.
+
+These checks reduce avoidable input access, especially for invalid
+requests containing internally rehashed but inconsistent metadata.
+Every scientific verification command still requires full original
+replay, and metadata that is consistent but scientifically altered
+must be refused during that replay. These checks do not prove
+authorship, clinical safety, provider identity or authorization.
