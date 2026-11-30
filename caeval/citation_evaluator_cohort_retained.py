@@ -372,3 +372,129 @@ def verify(cohort_design, cohort_pin, inventory, inventory_pin, evaluator_design
     qual.require(qual.canonical(rebuilt) == qual.canonical(receipt),
                  "retained evaluator cohort report does not replay")
     return rebuilt
+
+
+CHANGE = "citation-cohort-artifact-lock-change/1"
+CHANGE_STATES = ("unchanged", "newly_retained", "no_longer_retained", "changed")
+
+
+def _change(first, second):
+    if first is None and second is None:
+        return "unchanged"
+    if first is None:
+        return "newly_retained"
+    if second is None:
+        return "no_longer_retained"
+    return "unchanged" if first == second else "changed"
+
+
+def _changes(first, second):
+    """Compare two independently replayed locks on the same immutable design.
+
+    A change receipt is diagnostic, not permission to replace the earlier
+    commitment. Even a raw-artifact edit that leaves all predictions
+    unchanged must remain detectable via the exact replay digest.
+    """
+    a, b = first["payload"], second["payload"]
+    fields = ("cohort_design_sha256", "cohort_inventory_sha256",
+              "evaluator_design_sha256", "retained_design_sha256",
+              "presentation_roster_sha256")
+    qual.require(all(a[k] == b[k] for k in fields),
+                 "cannot compare locks across different frozen designs or inventories")
+    old = {cohort._key(row): row for row in a["cells"]}
+    new = {cohort._key(row): row for row in b["cells"]}
+    qual.require(set(old) == set(new), "lock response roster differs")
+    cells = []
+    counts = Counter()
+    task_delta = Counter()
+    evaluator_counts = Counter()
+    for key in sorted(old):
+        x, y = old[key], new[key]
+        qual.require(x["plan_sha256"] == y["plan_sha256"] and
+                     x["group_id"] == y["group_id"] and
+                     x["inventory_reason"] == y["inventory_reason"],
+                     "lock response inventory differs")
+        state = _change(x["presentation_sha256"], y["presentation_sha256"])
+        qual.require(state != "changed", "same response plan has different presentation")
+        counts[state] += 1
+        rows = []
+        old_models = {row["evaluator_id"]: row for row in (x["evaluators"] or [])}
+        new_models = {row["evaluator_id"]: row for row in (y["evaluators"] or [])}
+        if old_models and new_models:
+            qual.require(set(old_models) == set(new_models), "lock evaluator roster differs")
+        for ident in sorted(set(old_models) | set(new_models)):
+            previous, current = old_models.get(ident), new_models.get(ident)
+            before = None if previous is None else previous["artifact_receipt_sha256"]
+            after = None if current is None else current["artifact_receipt_sha256"]
+            change = _change(before, after)
+            evaluator_counts[ident, change] += 1
+            if previous is not None and current is not None:
+                qual.require(previous["packet_sha256"] == current["packet_sha256"] and
+                             previous["manifest_sha256"] == current["manifest_sha256"],
+                             "locked evaluator presentation changed")
+            row = {
+                "evaluator_id": ident, "artifact_change": change,
+                "previous_artifact_receipt_sha256": before, "current_artifact_receipt_sha256": after,
+                "previous_output_sha256": None if previous is None else previous["output_sha256"],
+                "current_output_sha256": None if current is None else current["output_sha256"],
+                "previous_attempt_inventory_status": None if previous is None else previous["attempt_inventory_status"],
+                "current_attempt_inventory_status": None if current is None else current["attempt_inventory_status"],
+                "previous_missing_attempt_task_count": None if previous is None else previous["missing_attempt_task_count"],
+                "current_missing_attempt_task_count": None if current is None else current["missing_attempt_task_count"],
+            }
+            row["output_commitment_changed"] = row["previous_output_sha256"] != row["current_output_sha256"]
+            rows.append(row)
+        for domain in ev.DOMAINS:
+            task_delta[domain] += (y["planned_task_counts"] or {}).get(domain, 0)
+            task_delta[domain] -= (x["planned_task_counts"] or {}).get(domain, 0)
+        cells.append({
+            "unit_id": key[0], "arm_id": key[1], "group_id": x["group_id"],
+            "response_plan_change": state,
+            "previous_response_plan_status": x["status"], "current_response_plan_status": y["status"],
+            "previous_task_counts": x["planned_task_counts"], "current_task_counts": y["planned_task_counts"],
+            "evaluators": rows,
+        })
+    return qual.seal(CHANGE, {
+        **{k: a[k] for k in fields},
+        "previous_lock_sha256": first["sha256"], "current_lock_sha256": second["sha256"],
+        "same_lock": first["sha256"] == second["sha256"],
+        "response_plan_change_counts": {s: counts[s] for s in CHANGE_STATES},
+        "known_task_count_delta": {d: task_delta[d] for d in ev.DOMAINS},
+        "evaluator_artifact_change_counts": [
+            {"evaluator_id": ident, "counts": {s: evaluator_counts[ident, s] for s in CHANGE_STATES}}
+            for ident in sorted({k[0] for k in evaluator_counts})
+        ],
+        "cells": cells, "previous_lock_superseded": False,
+        "chronological_order_independently_verified": False,
+        "output_frozen_before_reference_access_verified": False,
+        "clinical_validation": False, "decision_grade": False, "deployment_authorized": False,
+        "limitations": [
+            "Both original locks must independently replay against the same frozen response inventory.",
+            "Changed artifact commitments do not establish changed clinical behavior.",
+            "A new receipt cannot retrospectively replace a previously retained pre-reference lock.",
+            "Chronological order and actual reference access require external custody evidence.",
+        ],
+    })
+
+
+def compare_locks(cohort_design, cohort_pin, inventory, inventory_pin, evaluator_design,
+                  evaluator_pin, design, design_pin, previous, current):
+    """Replay two retained locks; report exact evidence changes without promotion."""
+    common = (cohort_design, cohort_pin, inventory, inventory_pin, evaluator_design,
+              evaluator_pin, design, design_pin)
+    results = []
+    for item in (previous, current):
+        qual.fields(item, ("plans", "attempt_sets", "receipt", "receipt_sha256"))
+        results.append(verify_lock(*common, item["plans"], item["attempt_sets"],
+                                   item["receipt"], item["receipt_sha256"]))
+    return _changes(*results)
+
+
+def verify_change(cohort_design, cohort_pin, inventory, inventory_pin, evaluator_design,
+                  evaluator_pin, design, design_pin, previous, current, receipt, receipt_pin):
+    qual.open_envelope(receipt, CHANGE, receipt_pin)
+    rebuilt = compare_locks(cohort_design, cohort_pin, inventory, inventory_pin, evaluator_design,
+                            evaluator_pin, design, design_pin, previous, current)
+    qual.require(qual.canonical(rebuilt) == qual.canonical(receipt),
+                 "artifact lock change receipt does not replay")
+    return rebuilt
