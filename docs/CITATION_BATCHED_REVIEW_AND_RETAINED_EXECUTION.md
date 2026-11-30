@@ -160,6 +160,8 @@ binding, matched input group duplication and offline command replay.
 The local extracted serializer kernel was executed against 28,561
 nested JSON values using the prior canonical encoder as the oracle,
 with additional exact-size and malformed/cyclic input checks.
+The extracted logical packet hashing function also matched 729 canonical
+SHA-256 digests and passed its exact-byte-limit boundary check.
 The extracted batch-planning functions were executed against 1,625
 exact encoded-size cases and 270 greedy partition scenarios using
 full encoded batch envelopes as the oracle. These local isolated
