@@ -202,6 +202,8 @@ def test_aggregate_raw_byte_budget_before_json_parse(tmp_path,monkeypatch):
 
 
 def test_file_replacement_during_read_refused(tmp_path,monkeypatch):
+    # Exercise the portable fallback; descriptor races are tested separately.
+    monkeypatch.setattr(cli.private_dir,"supported",lambda:False)
     ws=Workspace(tmp_path)
     root=ws.directory("input",{"plans":[]})
     original=io.read
@@ -218,6 +220,8 @@ def test_file_replacement_during_read_refused(tmp_path,monkeypatch):
 
 
 def test_unexpected_file_appearing_during_read_refused(tmp_path,monkeypatch):
+    # Exercise the portable fallback; descriptor races are tested separately.
+    monkeypatch.setattr(cli.private_dir,"supported",lambda:False)
     ws=Workspace(tmp_path)
     root=ws.directory("input",{"plans":[]})
     original=io.read

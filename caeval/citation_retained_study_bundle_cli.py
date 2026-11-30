@@ -18,6 +18,7 @@ from . import citation_applicability as qual
 from . import citation_applicability_cli as io
 from . import citation_retained_study_bundle as bundle
 from . import citation_retained_study_export as detached
+from . import citation_private_directory as private_dir
 
 MAX_DIRECTORY_BYTES = bundle.MAX_INPUT_BYTES
 
@@ -47,36 +48,8 @@ def _roster(path, roles):
 
 
 def read_directory(path, roles):
-    """Load exact fixed-role inputs with a pre-read and post-read budget.
-
-    The canonical in-memory budget is enforced again by the bundle.
-    This check also bounds unusually whitespace-heavy JSON inputs.
-    Directory exclusivity is an operator boundary, not a race-proof
-    sandbox against an adversarial filesystem administrator.
-    """
-    root = _roster(path, roles)
-    records = {}
-    total = 0
-    for role in sorted(roles):
-        file = root / (role + ".json")
-        info = file.lstat()
-        qual.require(stat.S_ISREG(info.st_mode) and not file.is_symlink(),
-                     "nonregular study input refused")
-        if os.name == "posix":
-            qual.require(not (info.st_mode & 0o077), "study input file must be private")
-        qual.require(0 <= info.st_size <= qual.MAX_JSON, "study input file exceeds limit")
-        total += info.st_size
-        qual.require(total <= MAX_DIRECTORY_BYTES, "aggregate study input file budget exceeded")
-        records[role] = (file, info)
-    values = {}
-    for role, (file, before) in records.items():
-        values[role] = io.read(file)
-        after = file.lstat()
-        qual.require((before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) ==
-                     (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns),
-                     "study input file changed while loading")
-    _roster(path, roles)
-    return values
+    """Read fixed private roles on a stable directory descriptor when supported."""
+    return private_dir.read_directory(path, roles, MAX_DIRECTORY_BYTES)
 
 
 def _pre_inputs(path, scope):
@@ -104,24 +77,10 @@ def _publish_export(path, result):
     qual.require(set(detached.BASE_ROLES) <= set(files) <= roles,
                  "invalid detached publication roster")
     detached.inspect(index, index["sha256"], files)
-    total = sum(len(qual.canonical(value)) for value in (*files.values(), index))
-    qual.require(total <= MAX_DIRECTORY_BYTES, "detached directory publication budget exceeded")
-    root.mkdir(mode=0o700, exist_ok=False)
-    for role, value in sorted(files.items()):
-        io.write(root / (role + ".json"), value)
-    io.write(root / "index.json", index)
-    return index
+    return private_dir.publish_indexed_directory(root, files, index, MAX_DIRECTORY_BYTES)
 
 
-def _read_export(path, pin):
-    root = _private_directory(path)
-    marker = root / "index.json"
-    info = marker.lstat()
-    qual.require(stat.S_ISREG(info.st_mode) and not marker.is_symlink(),
-                 "detached completion index must be regular")
-    if os.name == "posix":
-        qual.require(not (info.st_mode & 0o077), "detached completion index must be private")
-    index = io.read(marker)
+def _index_roles(index, pin):
     p = qual.open_envelope(index, detached.INDEX, pin)
     allowed = set(detached.BASE_ROLES) | set(detached.SUPPLEMENT_ROLES.values())
     roles = set()
@@ -132,9 +91,13 @@ def _read_export(path, pin):
                      "unknown or duplicate detached role")
         roles.add(role)
     qual.require(set(detached.BASE_ROLES) <= roles, "detached receipt roster incomplete")
-    values = read_directory(root, (*roles, "index"))
-    qual.require(qual.canonical(values.pop("index")) == qual.canonical(index),
-                 "detached index changed while loading")
+    return sorted(roles)
+
+
+def _read_export(path, pin):
+    values = private_dir.read_indexed_directory(path, lambda index: _index_roles(index, pin),
+                                                 MAX_DIRECTORY_BYTES)
+    index = values.pop("index")
     detached.inspect(index, pin, values)
     return index, values
 
@@ -199,12 +162,52 @@ def parser():
     return p
 
 
-def _snapshot(args, prefix, scope):
+def _pinned(path, schema, pin):
+    value = private_dir.read_private_file(path)
+    payload = qual.open_envelope(value, schema, pin)
+    return value, payload
+
+
+def _stage_header(path, pin, scope, manifest_pin):
+    value, p = _pinned(path, bundle.PREPARED, pin)
+    qual.require(p["scope"] == scope and p["input_manifest_sha256"] == manifest_pin,
+                 "prepared study manifest association differs")
+    return value
+
+
+def _attachment_header(path, pin, scope, prepared_pin):
+    value, p = _pinned(path, bundle.ATTACHMENT, pin)
+    qual.require(p["scope"] == scope and p["prepared_sha256"] == prepared_pin,
+                 "reference attachment prepared association differs")
+    return value
+
+
+def _result_header(path, pin, scope, manifest_pin, prepared_pin, attachment_pin):
+    value, p = _pinned(path, bundle.RESULT, pin)
+    qual.require(p["scope"] == scope and p["input_manifest_sha256"] == manifest_pin and
+                 p["prepared_sha256"] == prepared_pin and p["reference_attachment_sha256"] == attachment_pin,
+                 "study result snapshot association differs")
+    return value
+
+
+def _snapshot_header(args, prefix, scope):
     def value(name):
-        return getattr(args, prefix + "_" + name)
-    return {"reference_inputs": _reference_inputs(value("reference_dir"), scope),
-            "attachment": io.read(value("attachment")), "attachment_sha256": value("attachment_pin"),
-            "result": io.read(value("result")), "result_sha256": value("result_pin")}
+        return getattr(args, prefix + name)
+    attachment = _attachment_header(value("attachment"), value("attachment_pin"), scope,
+                                    args.prepared_pin)
+    result = _result_header(value("result"), value("result_pin"), scope, args.manifest_pin,
+                            args.prepared_pin, value("attachment_pin"))
+    return {"attachment": attachment, "attachment_sha256": value("attachment_pin"),
+            "result": result, "result_sha256": value("result_pin")}
+
+
+def _snapshot_inputs(args, prefix, scope, header):
+    return {**header, "reference_inputs": _reference_inputs(getattr(args, prefix+"reference_dir"), scope)}
+
+
+def _snapshot(args, prefix, scope):
+    prefix += "_"
+    return _snapshot_inputs(args, prefix, scope, _snapshot_header(args, prefix, scope))
 
 
 def _execute(a):
@@ -214,40 +217,65 @@ def _execute(a):
         return qual.seal("citation-retained-study-detached-inspection/1",
                          detached.inspect(index, a.index_pin, files))
     if action == "freeze":
-        inputs = _pre_inputs(a.input_dir, a.scope)
-        return bundle.freeze(a.scope, io.read(a.spec), inputs, io.read(a.pins))
+        settings, pins = private_dir.read_private_file(a.spec), private_dir.read_private_file(a.pins)
+        bundle._selection(settings)
+        schemas = bundle._schemas(a.scope)
+        qual.fields(pins, tuple(schemas))
+        for pin in pins.values():
+            qual.digest(pin)
+        return bundle.freeze(a.scope, settings, _pre_inputs(a.input_dir, a.scope), pins)
     if action == "freeze-attachment":
-        prepared = io.read(a.prepared)
-        scope = qual.open_envelope(prepared, bundle.PREPARED, a.prepared_pin)["scope"]
+        prepared, p = _pinned(a.prepared, bundle.PREPARED, a.prepared_pin)
+        scope = p["scope"]
         bundle._schemas(scope)
+        if scope == "protected":
+            qual.digest(a.separation_pin)
+        else:
+            qual.require(a.separation_pin is None, "matched study cannot contain separation pin")
         return bundle.freeze_attachment(prepared, a.prepared_pin,
                                         _reference_inputs(a.reference_dir, scope), a.separation_pin)
-    manifest = io.read(a.manifest)
-    scope = qual.open_envelope(manifest, bundle.MANIFEST, a.manifest_pin)["scope"]
-    inputs = _pre_inputs(a.input_dir, scope)
-    pre = (inputs, manifest, a.manifest_pin)
+    manifest, p = _pinned(a.manifest, bundle.MANIFEST, a.manifest_pin)
+    scope = p["scope"]
+    bundle._schemas(scope)
     if action == "prepare":
-        return bundle.prepare(*pre)
-    common = (*pre, io.read(a.prepared), a.prepared_pin)
-    if action == "verify-prepared":
-        return bundle.verify_prepared(*common)
+        return bundle.prepare(_pre_inputs(a.input_dir, scope), manifest, a.manifest_pin)
+    prepared = _stage_header(a.prepared, a.prepared_pin, scope, a.manifest_pin)
+    # Before opening the raw study inputs, reject independently pinned
+    # artifacts from a different study or snapshot. Full native replay
+    # remains mandatory after this early metadata check.
     if action in ("compare-references", "verify-change"):
-        args = (*common, _snapshot(a, "previous", scope), _snapshot(a, "current", scope))
+        previous = _snapshot_header(a, "previous_", scope)
+        current = _snapshot_header(a, "current_", scope)
+        prior = None
+        if action == "verify-change":
+            prior, _ = _pinned(a.receipt, bundle.CHANGE, a.receipt_pin)
+        common = (_pre_inputs(a.input_dir, scope), manifest, a.manifest_pin, prepared, a.prepared_pin)
+        args = (*common, _snapshot_inputs(a, "previous_", scope, previous),
+                _snapshot_inputs(a, "current_", scope, current))
         if action == "compare-references":
             return bundle.compare_references(*args)
-        return bundle.verify_change(*args, io.read(a.receipt), a.receipt_pin)
-    args = (*common, _reference_inputs(a.reference_dir, scope),
-            io.read(a.attachment), a.attachment_pin)
+        return bundle.verify_change(*args, prior, a.receipt_pin)
+    if action == "verify-prepared":
+        return bundle.verify_prepared(_pre_inputs(a.input_dir, scope), manifest, a.manifest_pin,
+                                      prepared, a.prepared_pin)
+    attachment = _attachment_header(a.attachment, a.attachment_pin, scope, a.prepared_pin)
+    result = prior = None
+    if action in ("export", "verify-export"):
+        result = _result_header(a.result, a.result_pin, scope, a.manifest_pin, a.prepared_pin, a.attachment_pin)
+    if action == "verify":
+        prior = _result_header(a.receipt, a.receipt_pin, scope, a.manifest_pin, a.prepared_pin, a.attachment_pin)
+    export = _read_export(a.export_dir, a.index_pin) if action == "verify-export" else None
+    common = (_pre_inputs(a.input_dir, scope), manifest, a.manifest_pin, prepared, a.prepared_pin)
+    args = (*common, _reference_inputs(a.reference_dir, scope), attachment, a.attachment_pin)
     if action == "export":
-        result = detached.export(*args, io.read(a.result), a.result_pin)
-        return _publish_export(a.out_dir, result)
+        return _publish_export(a.out_dir, detached.export(*args, result, a.result_pin))
     if action == "verify-export":
-        index, files = _read_export(a.export_dir, a.index_pin)
-        return detached.verify(*args, io.read(a.result), a.result_pin, index, a.index_pin, files)
+        index, files = export
+        return detached.verify(*args, result, a.result_pin, index, a.index_pin, files)
     if action == "report":
         return bundle.report(*args)
     if action == "verify":
-        return bundle.verify(*args, io.read(a.receipt), a.receipt_pin)
+        return bundle.verify(*args, prior, a.receipt_pin)
     raise qual.QualificationError("unknown study bundle operation")
 
 

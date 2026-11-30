@@ -6,6 +6,7 @@ import json
 import sys
 
 from . import citation_applicability_cli as io
+from . import citation_private_directory as private_dir
 from . import citation_retained_study_bundle as bundle
 from . import citation_retained_bundle_investigation_cli as inputs
 from . import citation_retained_bundle_lifecycle as lifecycle
@@ -62,20 +63,20 @@ def _execute(a):
                 inputs._snapshot(a, scope, "current_"))
         if action == "dependencies":
             return lifecycle.compare_dependencies(*args)
-        return lifecycle.verify_dependencies(*args, io.read(a.receipt), a.receipt_pin)
+        return lifecycle.verify_dependencies(*args, private_dir.read_private_file(a.receipt), a.receipt_pin)
     args = (*common, inputs._snapshot(a, scope))
     if action == "freeze":
-        return lifecycle.freeze(*args, io.read(a.spec), partition=a.partition)
-    args = (*args, io.read(a.design), a.design_pin)
+        return lifecycle.freeze(*args, private_dir.read_private_file(a.spec), partition=a.partition)
+    args = (*args, private_dir.read_private_file(a.design), a.design_pin)
     if action in ("report", "verify"):
-        args = (*args, io.read(a.observations), a.as_of)
+        args = (*args, private_dir.read_private_file(a.observations), a.as_of)
         if action == "report":
             return lifecycle.report(*args)
-        return lifecycle.verify(*args, io.read(a.receipt), a.receipt_pin)
-    args = (*args, io.read(a.checkpoints))
+        return lifecycle.verify(*args, private_dir.read_private_file(a.receipt), a.receipt_pin)
+    args = (*args, private_dir.read_private_file(a.checkpoints))
     if action == "history":
         return lifecycle.history_report(*args, expected_prior=a.expected_prior)
-    return lifecycle.verify_history(*args, io.read(a.receipt), a.receipt_pin,
+    return lifecycle.verify_history(*args, private_dir.read_private_file(a.receipt), a.receipt_pin,
                                     expected_prior=a.expected_prior)
 
 

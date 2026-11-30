@@ -1,0 +1,385 @@
+"""Descriptor-bound private directory reading for retained research artifacts.
+
+On platforms with directory-relative open/stat and no-follow support, keep
+one directory descriptor for the whole roster read. This prevents a path
+replacement from redirecting later reads into a different directory.
+This is not a sandbox against privileged administrators, nor a guarantee
+against concurrent writers that can restore metadata or control storage.
+"""
+from __future__ import annotations
+
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import stat
+
+from . import citation_applicability as qual
+from . import citation_applicability_cli as io
+
+
+def supported():
+    return (os.name == "posix" and hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_DIRECTORY")
+            and os.open in os.supports_dir_fd and os.stat in os.supports_dir_fd
+            and os.stat in os.supports_follow_symlinks and os.listdir in os.supports_fd)
+
+
+def _identity(info):
+    return info.st_dev, info.st_ino
+
+
+def _stamp(info):
+    return (*_identity(info), info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns,
+            info.st_nlink)
+
+
+def _directory(info):
+    qual.require(stat.S_ISDIR(info.st_mode), "existing private input directory required")
+    if os.name == "posix":
+        qual.require(not (info.st_mode & 0o077), "input directory must be private")
+
+
+def _regular(info):
+    qual.require(stat.S_ISREG(info.st_mode), "nonregular study input refused")
+    if os.name == "posix":
+        qual.require(not (info.st_mode & 0o077), "study input file must be private")
+        # A hard link can expose a supposedly private file through another
+        # directory. Refuse rather than infer the other path's permissions.
+        qual.require(info.st_nlink == 1, "multiply linked study input refused")
+    qual.require(0 <= info.st_size <= qual.MAX_JSON, "study input file exceeds limit")
+
+
+def _names(roles):
+    qual.require(isinstance(roles, (tuple, list, set, frozenset)), "invalid input role roster")
+    names = {}
+    for role in roles:
+        qual.token(role)
+        qual.require("/" not in role and "\\" not in role and role not in (".", ".."),
+                     "invalid input role name")
+        qual.require(role not in names, "duplicate input role")
+        names[role] = role + ".json"
+    return names
+
+
+def _check_roster(actual, names):
+    expected = set(names.values())
+    actual = set(actual)
+    qual.require(actual <= expected, "unexpected study input file")
+    qual.require(actual == expected, "study input directory roster incomplete")
+
+
+def _budget(records, limit):
+    total = 0
+    for info in records.values():
+        _regular(info)
+        total += info.st_size
+        qual.require(total <= limit, "aggregate study input file budget exceeded")
+    return total
+
+
+def _decode(raw):
+    try:
+        return json.loads(raw.decode("utf-8"), object_pairs_hook=io._unique,
+                          parse_constant=io._constant)
+    except (UnicodeError, ValueError, RecursionError) as exc:
+        raise qual.QualificationError("invalid bounded JSON file") from exc
+
+
+@contextmanager
+def _open_directory(path):
+    before = path.lstat()
+    _directory(before)
+    fd = os.open(str(path), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        actual = os.fstat(fd)
+        _directory(actual)
+        qual.require(_identity(before) == _identity(actual), "study input directory changed while opening")
+        yield fd, actual
+    finally:
+        os.close(fd)
+
+
+def _stat(fd, name):
+    return os.stat(name, dir_fd=fd, follow_symlinks=False)
+
+
+def _read_at(fd, name, expected):
+    flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0)
+    file_fd = os.open(name, flags, dir_fd=fd)
+    try:
+        before = os.fstat(file_fd)
+        _regular(before)
+        qual.require(_stamp(before) == _stamp(expected), "study input file changed while opening")
+        # Bound actual bytes, even if an input grows after its initial stat.
+        chunks = []
+        left = before.st_size + 1
+        while left:
+            chunk = os.read(file_fd, min(left, 65536))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            left -= len(chunk)
+        raw = b"".join(chunks)
+        after = os.fstat(file_fd)
+        qual.require(len(raw) == before.st_size and _stamp(after) == _stamp(before),
+                     "study input file changed while loading")
+        return _decode(raw)
+    finally:
+        os.close(file_fd)
+
+
+def _read_members(path, fd, initial, names, limit, prior=None):
+    _check_roster(os.listdir(fd), names)
+    records = {role: _stat(fd, name) for role, name in sorted(names.items())}
+    _budget(records, limit)
+    values = {}
+    if prior is not None:
+        role, value, expected = prior
+        qual.require(_stamp(records[role]) == _stamp(expected),
+                     "study input index changed while loading")
+        values[role] = value
+    for role, expected in records.items():
+        if role not in values:
+            values[role] = _read_at(fd, names[role], expected)
+    # Recheck every member, not only the most recently read member.
+    _check_roster(os.listdir(fd), names)
+    for role, expected in records.items():
+        qual.require(_stamp(_stat(fd, names[role])) == _stamp(expected),
+                     "study input file changed while loading")
+    actual = os.fstat(fd)
+    _directory(actual)
+    qual.require(_stamp(actual) == _stamp(initial), "study input directory changed while loading")
+    visible = path.lstat()
+    _directory(visible)
+    qual.require(_stamp(visible) == _stamp(actual), "study input directory changed while loading")
+    return values
+
+
+def _read_descriptor(path, names, limit):
+    with _open_directory(path) as (fd, initial):
+        return _read_members(path, fd, initial, names, limit)
+
+
+def read_indexed_directory(path, roles_for_index, limit):
+    """Authenticate an index before opening other files, on the same descriptor.
+
+    The callback must validate the independently supplied index pin and
+    return only an application-allowlisted roster. Never treat an arbitrary
+    path in a supplied index as a filename.
+    """
+    qual.require(type(limit) is int and limit >= 0, "invalid aggregate input budget")
+    root = Path(path)
+    if supported():
+        with _open_directory(root) as (fd, initial):
+            expected = _stat(fd, "index.json")
+            _budget({"index": expected}, limit)
+            index = _read_at(fd, "index.json", expected)
+            names = _names((*roles_for_index(index), "index"))
+            return _read_members(root, fd, initial, names, limit, ("index", index, expected))
+    initial = root.lstat()
+    _directory(initial)
+    marker = root / "index.json"
+    before = marker.lstat()
+    _budget({"index": before}, limit)
+    index = io.read(marker)
+    names = _names((*roles_for_index(index), "index"))
+    qual.require(_stamp(root.lstat()) == _stamp(initial) and
+                 _stamp(marker.lstat()) == _stamp(before), "study input index changed while loading")
+    values = _read_path(root, names, limit)
+    qual.require(_stamp(root.lstat()) == _stamp(initial) and
+                 _stamp(marker.lstat()) == _stamp(before) and
+                 qual.canonical(values["index"]) == qual.canonical(index),
+                 "study input index changed while loading")
+    return values
+
+
+def _read_path(path, names, limit):
+    # Portable fallback retains path-based checks. It is intentionally
+    # not described as having the descriptor-bound race protection.
+    initial = path.lstat()
+    _directory(initial)
+    _check_roster(os.listdir(path), names)
+    records = {role: (path / name).lstat() for role, name in sorted(names.items())}
+    _budget(records, limit)
+    values = {}
+    for role, expected in records.items():
+        file = path / names[role]
+        qual.require(_stamp(file.lstat()) == _stamp(expected), "study input file changed while opening")
+        values[role] = io.read(file)
+    _check_roster(os.listdir(path), names)
+    for role, expected in records.items():
+        qual.require(_stamp((path / names[role]).lstat()) == _stamp(expected),
+                     "study input file changed while loading")
+    actual = path.lstat()
+    _directory(actual)
+    qual.require(_stamp(initial) == _stamp(actual), "study input directory changed while loading")
+    return values
+
+
+def read_directory(path, roles, limit):
+    """Read an exact private roster with bounded bytes and stable identities."""
+    names = _names(roles)
+    qual.require(type(limit) is int and limit >= 0, "invalid aggregate input budget")
+    root = Path(path)
+    if supported():
+        return _read_descriptor(root, names, limit)
+    return _read_path(root, names, limit)
+
+
+def publication_supported():
+    return (supported() and os.mkdir in os.supports_dir_fd and os.unlink in os.supports_dir_fd)
+
+
+def _write_at(fd, name, raw):
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    member = os.open(name, flags, 0o600, dir_fd=fd)
+    info = None
+    try:
+        # umask can remove access but cannot add it. Check the actual
+        # descriptor before exposing any bytes.
+        info = os.fstat(member)
+        _regular(info)
+        view = memoryview(raw)
+        while view:
+            count = os.write(member, view)
+            qual.require(0 < count <= len(view), "short study output write")
+            view = view[count:]
+        os.fsync(member)
+        after = os.fstat(member)
+        _regular(after)
+        qual.require(_identity(after) == _identity(info) and after.st_size == len(raw),
+                     "study output changed while writing")
+        return after
+    except BaseException:
+        # A failed write must not leave our partially written marker (or
+        # member) visible. Never unlink a substituted directory entry.
+        if info is not None:
+            try:
+                if _identity(_stat(fd, name)) == _identity(info):
+                    os.unlink(name, dir_fd=fd)
+            except OSError:
+                pass
+        raise
+    finally:
+        os.close(member)
+
+
+def _check_destination(parent, parent_fd, child, child_fd, members):
+    parent_info = os.fstat(parent_fd)
+    _directory(parent_info)
+    visible = parent.lstat()
+    _directory(visible)
+    qual.require(_identity(parent_info) == _identity(visible),
+                 "study output parent changed while publishing")
+    actual = os.fstat(child_fd)
+    _directory(actual)
+    current = _stat(parent_fd, child)
+    qual.require(_identity(actual) == _identity(current),
+                 "study output directory changed while publishing")
+    qual.require(set(os.listdir(child_fd)) == set(members), "study output file roster changed")
+    for name, info in members.items():
+        qual.require(_stamp(_stat(child_fd, name)) == _stamp(info),
+                     "study output file changed while publishing")
+
+
+def _publish_descriptor(root, raws):
+    with _open_directory(root.parent) as (parent_fd, _):
+        os.mkdir(root.name, 0o700, dir_fd=parent_fd)
+        fd = os.open(root.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
+        try:
+            _directory(os.fstat(fd))
+            members = {}
+            for name in sorted(raws):
+                if name != "index.json":
+                    members[name] = _write_at(fd, name, raws[name])
+            _check_destination(root.parent, parent_fd, root.name, fd, members)
+            # The completion marker must be last, after all other members
+            # have been written and checked. Never replace existing output.
+            marker = None
+            try:
+                marker = _write_at(fd, "index.json", raws["index.json"])
+                members["index.json"] = marker
+                _check_destination(root.parent, parent_fd, root.name, fd, members)
+                os.fsync(fd)
+                os.fsync(parent_fd)
+            except BaseException:
+                # Remove only the marker whose identity we actually wrote.
+                # If creation itself failed, leave the directory quarantined;
+                # a partial or malformed marker will fail pinned inspection.
+                if marker is not None:
+                    try:
+                        if _identity(_stat(fd, "index.json")) == _identity(marker):
+                            os.unlink("index.json", dir_fd=fd)
+                    except OSError:
+                        pass
+                raise
+        finally:
+            os.close(fd)
+
+
+def publish_indexed_directory(path, files, index, limit):
+    """Exclusive private publication of fixed-role artifacts, index last.
+
+    The platform fallback keeps the existing private path-based publication
+    semantics. Neither path claims a transaction across files or complete
+    crash durability on every filesystem.
+    """
+    qual.require(isinstance(files, dict) and "index" not in files, "invalid publication roles")
+    names = _names((*files, "index"))
+    qual.require(type(limit) is int and limit >= 0, "invalid aggregate output budget")
+    root = Path(path)
+    qual.require(root.name not in ("", ".", ".."), "invalid study output directory")
+    values = {**files, "index": index}
+    total = 0
+    raws = {}
+    for role, name in names.items():
+        raw = qual.canonical(values[role])
+        total += len(raw)
+        qual.require(total <= limit, "detached directory publication budget exceeded")
+        raws[name] = raw
+    if publication_supported():
+        _publish_descriptor(root, raws)
+    else:
+        _directory(root.parent.lstat())
+        root.mkdir(mode=0o700, exist_ok=False)
+        for role in sorted(files):
+            io.write(root / names[role], files[role])
+        io.write(root / "index.json", index)
+    return index
+
+
+def read_private_file(path):
+    """Read one explicitly named metadata artifact in a private parent.
+
+    Unlike a study directory, the parent can contain unrelated files.
+    The name is explicitly supplied by the operator, never taken from
+    an artifact. Hold the parent descriptor when supported and check
+    the target's identity and metadata without opening neighboring files.
+    """
+    target = Path(path)
+    qual.require(target.name not in ("", ".", ".."), "invalid study input filename")
+    parent = target.parent
+    if supported():
+        with _open_directory(parent) as (fd, initial):
+            expected = _stat(fd, target.name)
+            _regular(expected)
+            value = _read_at(fd, target.name, expected)
+            qual.require(_stamp(_stat(fd, target.name)) == _stamp(expected),
+                         "study input file changed while loading")
+            actual = os.fstat(fd)
+            visible = parent.lstat()
+            _directory(actual)
+            _directory(visible)
+            qual.require(_identity(actual) == _identity(initial) == _identity(visible),
+                         "study input parent changed while loading")
+            return value
+    initial = parent.lstat()
+    _directory(initial)
+    expected = target.lstat()
+    _regular(expected)
+    value = io.read(target)
+    actual = parent.lstat()
+    _directory(actual)
+    qual.require(_identity(initial) == _identity(actual), "study input parent changed while loading")
+    qual.require(_stamp(target.lstat()) == _stamp(expected), "study input file changed while loading")
+    return value

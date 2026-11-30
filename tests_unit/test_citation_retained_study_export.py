@@ -181,6 +181,7 @@ def test_export_cli_exact_native_receipts_and_full_verification(tmp_path,scope,c
 
 
 def test_failed_export_has_no_completion_index(tmp_path,monkeypatch):
+    monkeypatch.setattr(cli.private_dir,"publication_supported",lambda:False)
     ws=Workspace(tmp_path)
     args,package=fixture(selected=[])
     original=io.write
