@@ -80,6 +80,10 @@ def test_batch_cli_with_canonical_custody(tmp_path,capsys):
     assert registered["submission"]==s
     assert registered["assembly_receipt"]==r
     current=head(registered)
+    events=put(root,"events.json",custody.export(db,p,pin,current))
+    _,proof=run(root,batch_cli.main,"verify-custody",[*args,"--events",events,"--head",current])
+    assert proof["payload"]["historical_registration_replayed"]
+    assert proof["payload"]["submission_sha256"]==s["sha256"]
     final=custody.finalize(db,p,pin,current,"owner",AT,[s])
     assert final["report"]["payload"]["missing_reviewers"]==["c-one","c-two","s-two"]
     captured=capsys.readouterr()
