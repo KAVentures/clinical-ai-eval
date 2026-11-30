@@ -246,3 +246,44 @@ These checks do not replace the original full bundle replay, and
 cannot prove the truth of rehashed but mutually consistent inputs.
 The transport inspection receipt continues to state explicitly that
 the original bundle has not independently replayed.
+
+
+## Metadata preflight before raw study access
+
+The investigation and lifecycle CLIs validate the independently supplied
+manifest and prepared pins, then validate the supplied reference attachment
+and result headers before opening the raw study directories. Investigation
+commands additionally check the selected inventory's outer association
+and its native original-report commitment. The worklist must bind that
+inventory, the inspection design must bind the native worklist and
+inventory, and a requested page must exist in the declared page roster.
+
+Verification commands also check the supplied result receipt's schema,
+independent pin and relevant study, snapshot, worklist, inspection or
+monitor commitments before raw evidence access. Both headers and both
+inventory receipts for historical investigation comparisons are checked
+before either snapshot's raw reference directory is opened.
+
+Lifecycle commands check the monitor design against the pinned handoff
+and scope. For cumulative monitoring history, every supplied checkpoint
+is checked for the exact expected wrapper/native schema, pinned wrapper,
+study, attachment, monitor design, partition and declared cutoff. Both
+reference snapshot headers are checked for dependency comparisons.
+An invalid supplied prior anchor format is refused before raw reads;
+whether a well-formed anchor matches the reconstructed history is still
+decided by the native history engine.
+
+These checks reduce unnecessary sensitive input access and wasted replay
+work on already inconsistent requests. They do not authenticate authors,
+make the data anonymous, or permit processing without approved access.
+They deliberately do not validate scientific count fields or substitute
+metadata integrity for the original full replay. A mutually consistent
+but altered envelope may pass this preliminary check; it must still
+replay exactly from the original locked evidence before publication.
+
+Regression tests exercise wrong independent pins, rehashed association
+conflicts, wrong native receipt links, impossible page indexes, monitor
+partition conflicts, malformed historical checkpoints and forbidden
+clinical-authority claims in matched and protected studies. Tests also
+verify that semantically changed but correctly associated metadata
+reaches the original replay and is refused there.
