@@ -116,3 +116,61 @@ def test_wrong_association_and_revoked_account_refused(institution):
     with pytest.raises(access.AccessDenied):
         integration.compare_study(fixture.root,fixture.actors["admin"],ident,confirmed=True,**kwargs)
     assert audit_counts(fixture,ident)==after
+
+
+def test_native_institution_handoff_retains_missing_components_and_role_boundary(institution):
+    from caeval import citation_controlled_handoff as handoff
+    fixture,ident,package,old=institution
+    p=package["plan"]
+    design=handoff.freeze(p,old["native_plan_pin"],old["design"],old["design_pin"],{
+        "handoff_id":"institutional-handoff","protocol_sha256":d("handoff protocol"),
+        "required_components":["supplemental_reference"],
+        "source_policy_sha256":None,"source_catalog_sha256":None,"screening_design_sha256":None,
+        "research_only":True,
+    })
+    comparison=bridge.compare_native(package,old["package_pin"],old["design"],old["design_pin"],
+                                     old["inventory"],old["inventory_pin"],old["evidence"],
+                                     old["bridge_receipt"],old["bridge_receipt_pin"])
+    kwargs={
+        "native_plan_pin":old["native_plan_pin"],"native_report_pin":old["native_report_pin"],
+        "package_pin":old["package_pin"],"bridge_design":old["design"],"bridge_pin":old["design_pin"],
+        "handoff_design":design,"handoff_pin":design["sha256"],
+        "inventory":old["inventory"],"inventory_pin":old["inventory_pin"],"evidence":old["evidence"],
+        "bridge_receipt":old["bridge_receipt"],"bridge_receipt_pin":old["bridge_receipt_pin"],
+        "native_comparison":comparison,"native_comparison_pin":comparison["sha256"],
+        "provenance_proof":None,"screening_proof":None,
+    }
+    before=audit_counts(fixture,ident)
+    for role in ("operator","observer","doctor-a","other"):
+        with pytest.raises(access.AccessDenied):
+            integration.handoff_study(fixture.root,fixture.actors[role],ident,confirmed=True,**kwargs)
+    with pytest.raises(access.AccessDenied):
+        integration.handoff_study(fixture.root,fixture.actors["admin"],ident,**kwargs)
+    assert audit_counts(fixture,ident)==before
+    receipt=integration.handoff_study(fixture.root,fixture.actors["admin"],ident,confirmed=True,**kwargs)
+    result=receipt["payload"]
+    assert result["required_components_not_fully_replayed"]==["supplemental_reference"]
+    assert not result["required_artifact_rosters_complete_for_completed_responses"]
+    assert result["all_planned_responses_returned"]
+    assert not result["clinical_validation"]
+    assert not result["deployment_authorized"]
+    assert b"Fictional" not in qual.canonical(receipt)
+    assert b"doctor-a" not in qual.canonical(receipt)
+    after=audit_counts(fixture,ident)
+    assert after["research-replay-package-export"]==before["research-replay-package-export"]+1
+    assert after["research-citation-applicability-handoff"]==1
+    args=(ident,old["native_plan_pin"],old["native_report_pin"],package,old["package_pin"],
+          old["design"],old["design_pin"],design,design["sha256"],old["inventory"],old["inventory_pin"],
+          old["evidence"],old["bridge_receipt"],old["bridge_receipt_pin"],comparison,comparison["sha256"],
+          None,None)
+    assert integration.verify_handoff_projection(*args,receipt,receipt["sha256"])==receipt
+    changed=copy.deepcopy(result)
+    changed["clinical_validation"]=True
+    forged=qual.seal(integration.HANDOFF_SCHEMA,changed)
+    with pytest.raises(ValueError,match="does not replay"):
+        integration.verify_handoff_projection(*args,forged,forged["sha256"])
+    assert audit_counts(fixture,ident)==after
+    access.disable(fixture.root,"admin")
+    with pytest.raises(access.AccessDenied):
+        integration.handoff_study(fixture.root,fixture.actors["admin"],ident,confirmed=True,**kwargs)
+    assert audit_counts(fixture,ident)==after
