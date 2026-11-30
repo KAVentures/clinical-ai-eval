@@ -273,7 +273,9 @@ def _prepared_payload(value, scope, manifest=None):
     qual.digest(p["input_manifest_sha256"])
     schemas = detached._expected_schemas(scope)
     lock = _native_header(p["lock_receipt"], schemas["pre_reference_lock"])
+    detached.schema.check(scope, "pre_reference_lock", p["lock_receipt"])
     design = _native_header(p["handoff_design"], bundle.handoff.DESIGN)
+    detached.schema.check(scope, "handoff_design", p["handoff_design"])
     _links(design, {"scope": scope, "cohort_design_sha256": lock["cohort_design_sha256"],
                     "study_design_sha256": lock["protected_retained_design_sha256"] if scope == "protected"
                     else lock["retained_design_sha256"]}, "prepared native design differs from lock")
@@ -281,6 +283,7 @@ def _prepared_payload(value, scope, manifest=None):
     detached.lock_metadata.check_lock(scope, lock)
     if p["source_lineage"] is not None:
         lineage = _native_header(p["source_lineage"], schemas["source_lineage"])
+        detached.schema.check(scope, "source_lineage", p["source_lineage"])
         _links(lineage, {"cohort_design_sha256": lock["cohort_design_sha256"],
                          "cohort_inventory_sha256": lock["cohort_inventory_sha256"],
                          "pre_reference_artifact_lock_sha256": p["lock_receipt"]["sha256"]},
@@ -299,6 +302,8 @@ def _prepared_payload(value, scope, manifest=None):
             associations.update(split_design_sha256=pins["split"], policy_design_sha256=pins["policy_design"],
                                 protected_retained_design_sha256=pins["design"])
         _links(lock, associations, "prepared lock differs from manifest native pins")
+        if p["source_lineage"] is not None:
+            detached._supplement_links(scope, "source_lineage", lineage, pins, p["lock_receipt"])
         bundle._same(design["spec"], spec["handoff_spec"], "prepared handoff specification differs from manifest")
         qual.require((p["source_lineage"] is not None) == ("source_lineage" in spec["selected_components"]),
                      "prepared source lineage selection differs from manifest")

@@ -469,6 +469,7 @@ def _check_associations(p, files):
     expected = {"input_manifest": bundle.MANIFEST, "handoff_design": bundle.handoff.DESIGN,
                 "reference_attachment": bundle.ATTACHMENT, "handoff": bundle.handoff.REPORT,
                 **_expected_schemas(scope)}
+    qual.require(set(BASE_ROLES) <= set(files) <= set(expected), "detached receipt roster differs")
     for role, value in files.items():
         qual.require(value["schema"] == expected[role], "detached native role schema differs")
     manifest = files["input_manifest"]
