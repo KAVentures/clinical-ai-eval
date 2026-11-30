@@ -193,3 +193,42 @@ def test_offline_handoff_cli(tmp_path,capsys):
     captured=capsys.readouterr()
     assert "Synthetic" not in captured.out+captured.err
     assert str(tmp_path) not in captured.out+captured.err
+
+
+@pytest.mark.parametrize("partial_batch",[False,True])
+def test_batched_artifact_replays_through_existing_dossier(tmp_path,partial_batch):
+    from caeval import citation_evaluator_batches as batch
+    from tests_unit.test_citation_evaluator_batches import attempts as build_attempts
+    design,pack,args=fixture(tmp_path)
+    p=pack["payload"]["plan"]
+    primary=pack["payload"]["submissions"]
+    reference=pack["payload"]["report"]
+    pin=args["plan_pin"]
+    ref_pin=args["reference_pin"]
+    proof=args["supplements"]["evaluator_artifacts"]
+    z=proof["design"]
+    m=batch.freeze(p,pin,z,z["sha256"],"one",1,4096)
+    params=(p,pin,z,z["sha256"],m,m["sha256"])
+    attempts=build_attempts(params)
+    if partial_batch:
+        attempts.pop(0)
+    result=batch.replay(*params,attempts)
+    output,receipt=result["output"],result["receipt"]
+    proof["artifacts"][0]={"evaluator_id":"one","manifest":m,"manifest_sha256":m["sha256"],
+                           "batch_attempts":attempts,"output":output,"output_sha256":output["sha256"],
+                           "receipt":receipt,"receipt_sha256":receipt["sha256"]}
+    outputs=[{"output":row["output"],"output_sha256":row["output_sha256"]}
+             for row in proof["artifacts"]]
+    comparison=ev.compare(p,pin,z,z["sha256"],outputs,primary,reference,ref_pin)
+    pair_report=paired.report(p,pin,z,z["sha256"],outputs,primary,reference,ref_pin)
+    proof.update(comparison=comparison,comparison_sha256=comparison["sha256"],
+                 paired=pair_report,paired_sha256=pair_report["sha256"])
+    result=report(design,pack,args)
+    artifact=result["components"]["evaluator_artifacts"]
+    assert artifact["status"]==("partial_replay" if partial_batch else "replayed")
+    assert artifact["replayed_artifact_evaluator_count"]==2
+    assert artifact["batch_artifact_details"][0]["missing_batch_task_count"]==int(partial_batch)
+    assert artifact["unavailable_task_count"]==1+int(partial_batch)
+    assert result["all_required_artifact_components_replayed"]==(not partial_batch)
+    assert not result["clinical_validation"]
+    assert not result["deployment_authorized"]
