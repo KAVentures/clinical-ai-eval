@@ -291,9 +291,9 @@ def test_investigation_and_monitor_reuse_core_manifest_preflight(headers,tmp_pat
     refuse(mon_cli,"roster",[*args[:10],*partition],tmp_path,capsys)
 
 
-def test_matching_headers_do_not_replace_native_replay(headers,tmp_path,monkeypatch,capsys):
-    # Alter a scientific result field but retain all associations.
-    # Preflight is not a cheap substitute for full study replay.
+def test_result_status_conflict_refused_by_metadata_preflight(headers,tmp_path,monkeypatch,capsys):
+    # This wrapper status is now reconciled against the embedded handoff.
+    # A self-consistent hash does not make an inconsistent status valid.
     changed=reseal(headers["result"],lambda p:p.update(all_required_components_replayed=not p["all_required_components_replayed"]))
     args=changed_control(tmp_path,headers["verify"],"receipt",changed)
     calls=[]
@@ -303,7 +303,7 @@ def test_matching_headers_do_not_replace_native_replay(headers,tmp_path,monkeypa
         return original(*a,**kw)
     monkeypatch.setattr(cli,"_pre_inputs",track)
     refuse(cli,"verify",args,tmp_path,capsys)
-    assert calls==["pre"]
+    assert calls==[]
 
 
 @pytest.mark.parametrize("role",["manifest","prepared","attachment","result"])
@@ -432,3 +432,15 @@ def test_exact_detached_index_is_accepted_by_header_reader(headers):
                                  projected_index=headers["index"])
     assert index==headers["index"]
     assert files==headers["files"]
+
+
+def test_matching_headers_do_not_replace_native_replay(headers, tmp_path, monkeypatch, capsys):
+    calls = []
+    original = cli._pre_inputs
+    def corrupted(*args, **kwargs):
+        calls.append("pre")
+        inputs = original(*args, **kwargs)
+        return dict(inputs, unexpected_test_role=[])
+    monkeypatch.setattr(cli, "_pre_inputs", corrupted)
+    refuse(cli, "verify", headers["verify"], tmp_path, capsys)
+    assert calls == ["pre"]

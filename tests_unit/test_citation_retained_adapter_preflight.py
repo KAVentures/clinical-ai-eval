@@ -319,9 +319,9 @@ def test_bad_expected_prior_syntax_refused_before_raw_read(controls,monkeypatch,
     refuse(mon_cli,"history",[*controls["history"],"--expected-prior","bad"],tmp_path,capsys)
 
 
-def test_valid_metadata_does_not_bypass_full_investigation_replay(controls,monkeypatch,tmp_path,capsys):
-    # This field is a scientific count, not a cheap header link.
-    # A self-consistent envelope and independent pin still cannot change it.
+def test_inconsistent_investigation_count_refused_at_metadata_preflight(controls,monkeypatch,tmp_path,capsys):
+    # The current preflight reconciles the wrapper count against the
+    # embedded native inventory, so the contradiction is decidable early.
     args=write_mutation(tmp_path,controls["verify-inventory"],"receipt",
                         lambda p:p["views"][0].update(finding_count=999))
     reads=[]
@@ -331,10 +331,10 @@ def test_valid_metadata_does_not_bypass_full_investigation_replay(controls,monke
         return original(*a,**kw)
     monkeypatch.setattr(files,"_pre_inputs",track)
     refuse(inv_cli,"verify-inventory",args,tmp_path,capsys)
-    assert reads==["pre"]
+    assert reads==[]
 
 
-def test_valid_metadata_does_not_bypass_full_monitor_replay(controls,monkeypatch,tmp_path,capsys):
+def test_inconsistent_monitor_count_refused_at_metadata_preflight(controls,monkeypatch,tmp_path,capsys):
     args=write_mutation(tmp_path,controls["verify"],"receipt",
                         lambda p:p.update(entries_requiring_declared_dependency_review=999))
     reads=[]
@@ -344,4 +344,26 @@ def test_valid_metadata_does_not_bypass_full_monitor_replay(controls,monkeypatch
         return original(*a,**kw)
     monkeypatch.setattr(files,"_reference_inputs",track)
     refuse(mon_cli,"verify",args,tmp_path,capsys)
-    assert reads==["reference"]
+    assert reads==[]
+
+
+@pytest.mark.parametrize("kind", ["investigation", "monitor"])
+def test_consistent_metadata_still_requires_committed_raw_replay(controls, monkeypatch, tmp_path, capsys, kind):
+    # Use the original untampered pinned metadata. Simulate a corruption
+    # after the actual committed reader returns; full native replay must
+    # refuse it rather than trusting the successful metadata preflight.
+    if kind == "investigation":
+        module, action, args = inv_cli, "verify-inventory", controls["verify-inventory"]
+        reader = "_pre_inputs"
+    else:
+        module, action, args = mon_cli, "verify", controls["verify"]
+        reader = "_reference_inputs"
+    reads = []
+    original = getattr(files, reader)
+    def corrupted(*a, **kw):
+        reads.append(reader)
+        result = original(*a, **kw)
+        return dict(result, unexpected_test_role=[])
+    monkeypatch.setattr(files, reader, corrupted)
+    refuse(module, action, args, tmp_path, capsys)
+    assert reads == [reader]
