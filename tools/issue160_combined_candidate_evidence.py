@@ -22,19 +22,22 @@ from . import issue160_citation_ci_evidence as citation
 from . import issue160_citation_traceability as source
 from . import issue160_dependency_branch_audit as audit
 from . import issue160_integration_gate as gate
+from . import issue160_independent_replay as independent
+from . import issue160_release_evidence as release
+from . import issue160_payload_receipts as payload
 
 PLAN = "issue160-combined-candidate-evidence-plan/1"
 REPORT = "issue160-combined-candidate-evidence/1"
 PIN_FIELDS = ("checklist_sha256", "mapping_sha256", "capability_spec_sha256",
               "extension_sha256", "dependency_roster_sha256", "citation_ci_plan_sha256")
-FLAGS = tuple(sorted(set(source.FLAGS) | set(citation.AUTHORITY) | {
+FLAGS = tuple(sorted(set(source.FLAGS) | set(citation.AUTHORITY) | set(release.FLAGS) | {
     "live_pr_roster_verified", "clinical_qualification_established",
     "full_repository_ci_independently_reproduced", "actual_hospital_acceptance",
 }))
 LIMITATIONS = (
     "Source observations and exported CI metadata refer to the same exact Git checkout tree.",
     "A source-head observation is accepted only if its complete tree equals the tested checkout tree.",
-    "Both canonical acceptance archives are required and bound to the same core release.",
+    "Both canonical acceptance archives and the payload comparison archive are required and bound to the separate approved core and signing releases.",
     "Exact source equality and successful exported CI are software observations, not independent review.",
     "Every clinical and external governance gate remains open; no PR closure or deployment is authorized.",
     "Repository objects and provider exports are operator supplied; authenticity and completeness are not independently established.",
@@ -73,6 +76,7 @@ def freeze(roster, roster_pin, extension, extension_pin, ci_plan, ci_pin, *basel
         "citation_ci_plan_sha256": gate._digest(ci_pin),
         "identity": ident,
         "core_release_id": ci_plan["core_release_id"],
+        "signing_release_id": ci_plan["signing_release_id"],
         "source_candidate_commit": frozen["candidate_commit"],
         **{flag: False for flag in FLAGS},
         "limitations": list(LIMITATIONS),
@@ -81,10 +85,11 @@ def freeze(roster, roster_pin, extension, extension_pin, ci_plan, ci_pin, *basel
 
 def _header(plan, pin):
     p = gate.open_envelope(plan, PLAN, pin)
-    gate.fields(p, (*PIN_FIELDS, "identity", "core_release_id",
+    gate.fields(p, (*PIN_FIELDS, "identity", "core_release_id", "signing_release_id",
                     "source_candidate_commit", *FLAGS, "limitations"))
-    for name in (*PIN_FIELDS, "core_release_id"):
+    for name in (*PIN_FIELDS, "core_release_id", "signing_release_id"):
         gate._digest(p[name])
+    gate.require(p["core_release_id"] != p["signing_release_id"], "distinct approved release IDs required")
     ident = ci._identity_fields(p["identity"])
     gate.require(p["source_candidate_commit"] in (ident["head_sha"], ident["checkout_sha"]),
                  "invalid retained source candidate")
@@ -111,15 +116,8 @@ def checkout_binding(repository, p):
     _same(git.object_format, "sha1", "GitHub checkout requires SHA-1")
     for name in ("base_sha", "head_sha", "checkout_sha"):
         git.commit(ident[name])
-    raw = git._run("cat-file", "commit", ident["checkout_sha"])
-    headers = raw.split(b"\n\n", 1)[0].split(b"\n")
-    try:
-        trees = [gate._oid(x[5:].decode("ascii"), "sha1") for x in headers if x.startswith(b"tree ")]
-        parents = [gate._oid(x[7:].decode("ascii"), "sha1") for x in headers if x.startswith(b"parent ")]
-    except UnicodeError as exc:
-        raise gate.GateError("invalid checkout Git object header") from exc
-    _same(trees, [ident["checkout_tree_sha"]], "retained checkout tree object differs")
-    _same(parents, [ident["base_sha"], ident["head_sha"]], "retained checkout parents differ")
+    checked = independent.local_merge_identity(repository, ident)
+    trees, parents = [checked["tree"]], checked["parents"]
     checkout = git.tree(ident["checkout_sha"])
     digest = gate._tree_digest(checkout)
     head = git.tree(ident["head_sha"])
@@ -180,13 +178,14 @@ def _ci_summary(value, p):
     _same(result["plan_sha256"], p["citation_ci_plan_sha256"], "CI observation plan differs")
     _same(result["identity"], p["identity"], "CI observation identity differs")
     _same(result["core_release_id"], p["core_release_id"], "CI observation core release differs")
+    _same(result["signing_release_id"], p["signing_release_id"], "CI observation signing release differs")
     gate.require(all(result[k] is False for k in citation.AUTHORITY), "CI observation claims unestablished authority")
     original = result["original_ci_evidence"]
     op = original["payload"]
     old = op["installed"]
     new = result["citation_acceptance"]
-    gate.require(all(row is None or row["release_id"] == p["core_release_id"] for row in (old, new)),
-                 "CI acceptance release differs")
+    gate.require(old is None or old["release_id"] == p["signing_release_id"], "CI signing acceptance release differs")
+    gate.require(new is None or new["release_id"] == p["core_release_id"], "CI core acceptance release differs")
     return {
         "report_sha256": value["sha256"],
         "original_ci_evidence_sha256": original["sha256"],
@@ -203,26 +202,53 @@ def _ci_summary(value, p):
     }
 
 
+def _payload_summary(value, p, citation_value):
+    result = gate.open_envelope(value, release.REPORT, value["sha256"])
+    _same(result["identity"], p["identity"], "payload observation identity differs")
+    _same(result["release_ids"], {"core": p["core_release_id"], "signing": p["signing_release_id"]},
+          "payload observation release IDs differ")
+    _same(result["original_ci_report"], citation_value["payload"]["original_ci_evidence"],
+          "canonical original CI observations differ")
+    gate.require(all(result[k] is False for k in release.FLAGS), "payload observation claims unestablished authority")
+    retained = result["payload_consistency_report"]
+    return {
+        "report_sha256": value["sha256"],
+        "payload_consistency_sha256": None if retained is None else retained["sha256"],
+        "payload_archive_supplied": retained is not None,
+        "required_payload_steps": result["required_payload_steps"],
+        "required_combined_evidence_observed": result["required_combined_evidence_observed"],
+        "blockers": result["blockers"],
+    }
+
+
 def assess(repository, plan, plan_pin, roster, roster_pin, extension, extension_pin,
-           ci_plan, ci_pin, baseline, run, jobs, artifacts, original_archive=None, citation_archive=None):
+           ci_plan, ci_pin, baseline, run, jobs, artifacts, original_archive=None, citation_archive=None, payload_archive=None):
     """Recompute both existing observations, then associate rather than merge claims."""
     p = check_plan(plan, plan_pin, roster, roster_pin, extension, extension_pin, ci_plan, ci_pin, *baseline)
     binding = checkout_binding(repository, p)
     # Validate attempt association first, before lengthy source capture.
     ci._check_run(run, p["identity"], ci_plan["ci_plan"]["workflow_id"])
     ci_value = citation.assess(ci_plan, ci_pin, run, jobs, artifacts, original_archive, citation_archive)
+    release_plan = release.freeze(ci_plan["ci_plan"], ci.pin_plan(ci_plan["ci_plan"]),
+                                  {"core": p["core_release_id"], "signing": p["signing_release_id"]})
+    payload_value = release.assess(release_plan, release_plan["sha256"], run, jobs, artifacts,
+                                   original_archive, payload_archive)
     observed = source.capture(repository, roster, roster_pin, extension, extension_pin, *baseline)
     ss, cs = _source_summary(observed, p, binding), _ci_summary(ci_value, p)
+    ps = _payload_summary(payload_value, p, ci_value)
     blockers = ["source_dependency_review_required:" + str(n) for n in ss["dependency_prs_requiring_source_review"]]
     blockers.extend("source_anchor_unavailable:" + ident for ident in ss["master_requirements_with_unavailable_anchors"])
     blockers.extend("ci:" + value for value in cs["blockers"])
+    blockers.extend("release:" + value for value in ps["blockers"] if not value.startswith("original_ci:"))
     result = gate.seal(REPORT, {
         "plan_sha256": plan_pin,
         "identity": p["identity"],
         "core_release_id": p["core_release_id"],
+        "signing_release_id": p["signing_release_id"],
         "checkout_binding": binding,
         "source": ss,
         "ci": cs,
+        "release_payload": ps,
         "integration_observation_blockers": blockers,
         "declared_source_and_ci_observations_complete": not blockers,
         "master_requirements_without_source_anchors_remain_open": True,
@@ -259,6 +285,7 @@ def parser():
                 command.add_argument("--" + key, required=True)
             command.add_argument("--original-archive")
             command.add_argument("--citation-archive")
+            command.add_argument("--payload-archive")
         if action == "verify":
             command.add_argument("--report", required=True)
             command.add_argument("--report-sha256", required=True)
@@ -297,7 +324,8 @@ def _execute(a):
     ci._check_run(run, p["identity"], values[4]["ci_plan"]["workflow_id"])
     inputs = (*values, baseline, run, gate.read_json(a.jobs), gate.read_json(a.artifacts),
               ci._archive_bytes(a.original_archive) if a.original_archive else None,
-              citation.archive_bytes(a.citation_archive) if a.citation_archive else None)
+              citation.archive_bytes(a.citation_archive) if a.citation_archive else None,
+              payload.archive_bytes(a.payload_archive) if a.payload_archive else None)
     if prior is not None:
         return verify(prior, a.report_sha256, a.repository, plan, a.plan_sha256, *inputs)
     return assess(a.repository, plan, a.plan_sha256, *inputs)

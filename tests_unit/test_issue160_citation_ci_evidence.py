@@ -19,9 +19,10 @@ def fixture():
     identity = original["identity"]
     report = make_report()
     payload = dict(report["payload"], source_commit=identity["checkout_sha"],
-                   release_id="b" * 64, version="0.22.1")
+                   version="0.22.1")
     report = gate.seal(acceptance.SCHEMA, payload)
-    plan = {"schema": citation.PLAN, "ci_plan": original, "core_release_id": payload["release_id"]}
+    plan = {"schema": citation.PLAN, "ci_plan": original, "core_release_id": payload["release_id"],
+            "signing_release_id": "b" * 64}
     wheel = next(row for row in jobs["jobs"] if row["name"] == "wheel")
     last = max(step["number"] for step in wheel["steps"])
     wheel["steps"].extend({"number": last + i, "name": name, "status": "completed", "conclusion": "success"}
@@ -309,17 +310,13 @@ def test_capture_refuses_mismatched_checkout(tmp_path, monkeypatch):
     assert not out.exists()
 
 
-def test_original_archive_must_bind_independently_pinned_core_release():
+def test_original_archive_must_bind_independently_pinned_signing_release():
     args, report, _ = fixture()
-    # Both original receipts and the CI artifact remain internally valid.
-    # A different valid citation release and newly pinned plan cannot
-    # substitute another core release for the original installed one.
-    changed = gate.seal(acceptance.SCHEMA, dict(report["payload"], release_id="c"*64))
-    args[0]["core_release_id"] = "c"*64
+    # Core and signing intentionally have distinct release IDs. An
+    # otherwise valid newly pinned plan cannot substitute signing scope.
+    args[0]["signing_release_id"] = "c"*64
     args[1] = citation.pin_plan(args[0])
-    manifest = citation.make_manifest(args[0]["ci_plan"]["identity"], changed)
-    rearchive(args, [("manifest.json", manifest), ("report.json", changed)])
-    with pytest.raises(ValueError, match="original installed core release pin differs"):
+    with pytest.raises(ValueError, match="original installed signing release pin differs"):
         citation.assess(*args)
 
 
@@ -334,8 +331,21 @@ def test_same_release_id_cannot_hide_different_installed_version():
 
 def test_original_release_pin_checked_even_without_citation_artifact_bytes():
     args, _, _ = fixture()
-    args[0]["core_release_id"] = "c"*64
+    args[0]["signing_release_id"] = "c"*64
     args[1] = citation.pin_plan(args[0])
     args[6] = None
-    with pytest.raises(ValueError, match="original installed core release pin differs"):
+    with pytest.raises(ValueError, match="original installed signing release pin differs"):
         citation.assess(*args)
+
+
+def test_original_and_citation_acceptance_require_distinct_approved_release_profiles():
+    args, report, _ = fixture()
+    result = citation.assess(*args)["payload"]
+    assert result["core_release_id"] == report["payload"]["release_id"]
+    assert result["signing_release_id"] == "b"*64
+    assert result["original_ci_evidence"]["payload"]["installed"]["release_id"] == result["signing_release_id"]
+    assert result["citation_acceptance"]["release_id"] == result["core_release_id"]
+    assert result["core_release_id"] != result["signing_release_id"]
+    args[0]["signing_release_id"] = args[0]["core_release_id"]
+    with pytest.raises(ValueError, match="distinct approved"):
+        citation.pin_plan(args[0])

@@ -32,6 +32,7 @@ Retain its digest separately. Use the same six input files and pins,
   --plan "$COMBINED_PLAN" --plan-sha256 "$COMBINED_PLAN_PIN" \
   --run "$RUN_JSON" --jobs "$JOBS_JSON" --artifacts "$ARTIFACTS_JSON" \
   --original-archive "$ORIGINAL_ARCHIVE" --citation-archive "$CITATION_ARCHIVE" \
+  --payload-archive "$PAYLOAD_ARCHIVE" \
   --output "$COMBINED_OBSERVATION"
 ```
 
@@ -44,10 +45,11 @@ checkout. If the roster names the PR head instead of the checkout,
 the full source tree must equal the checkout tree. If it differs,
 freeze a new roster observing the checkout itself.
 
-The original and citation archives must refer to the same independently
-retained core release and version. The original validator remains
-required; a passed supplementary citation run is not a replacement.
-Incomplete CI or absent archives remain visible in the report.
+The original and citation archives must refer to their respective independently
+retained signing and core releases, with the same package version. The existing
+payload comparison gate replays both profiles and requires the complete payload
+archive. The original validator remains required; a passed supplementary citation
+run is not a replacement. Incomplete CI or absent archives remain visible.
 
 All source dependencies and selected anchors are checked using the
 existing source capture. Nonmatching proposals and unavailable anchors

@@ -160,3 +160,5 @@ only for the complete observed evidence. Use `verify` with the same
 inputs plus `--report` and `--report-sha256` to reproduce the result.
 Export authenticity, independent runner attestation, independent
 clinical validation and release authority remain unestablished.
+
+The citation CI plan also requires `signing_release_id`, independently retained from the approved signing profile used by the original installed acceptance. It must differ from `core_release_id`. Both receipts must match their respective release IDs, the same exact checkout, and the same package version. Neither profile substitutes for the other.

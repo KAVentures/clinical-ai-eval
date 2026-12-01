@@ -50,10 +50,12 @@ def artifact_name(identity):
 
 
 def pin_plan(plan):
-    gate.fields(plan, ("schema", "ci_plan", "core_release_id"))
+    gate.fields(plan, ("schema", "ci_plan", "core_release_id", "signing_release_id"))
     gate.require(plan["schema"] == PLAN, "incorrect citation CI plan schema")
     ci.pin_plan(plan["ci_plan"])
     gate._digest(plan["core_release_id"])
+    gate._digest(plan["signing_release_id"])
+    gate.require(plan["core_release_id"] != plan["signing_release_id"], "distinct approved release IDs required")
     return gate.digest(plan)
 
 
@@ -169,8 +171,8 @@ def assess(plan, plan_pin, run, jobs, artifacts, original_archive=None, citation
     base = ci.assess(old_plan, ci.pin_plan(old_plan), run, jobs, artifacts, original_archive)
     original = base["payload"]["installed"]
     if original is not None:
-        gate.require(original["release_id"] == plan["core_release_id"],
-                     "original installed core release pin differs")
+        gate.require(original["release_id"] == plan["signing_release_id"],
+                     "original installed signing release pin differs")
     _, steps = _step_records(jobs, identity)
     artifact = _artifact(artifacts, identity)
     observed = None
@@ -209,6 +211,7 @@ def assess(plan, plan_pin, run, jobs, artifacts, original_archive=None, citation
         "plan_sha256": plan_pin,
         "identity": identity,
         "core_release_id": plan["core_release_id"],
+        "signing_release_id": plan["signing_release_id"],
         "original_ci_evidence_sha256": base["sha256"],
         "original_ci_evidence": base,
         "citation_archive_sha256": hashlib.sha256(citation_archive).hexdigest() if citation_archive is not None else None,
