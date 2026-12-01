@@ -1,0 +1,329 @@
+"""Portable replay tests using actual synthetic Git graphs and native CI fixtures."""
+import copy
+import hashlib
+import io
+import stat
+import zipfile
+
+import pytest
+
+from tools import issue160_combined_candidate_evidence as combined
+from tools import issue160_integration_gate as gate
+from tools import issue160_private_combined_replay as bundle
+from tests_unit.test_issue160_combined_candidate_evidence import prepared, observe, reseal
+from tests_unit.test_issue160_citation_traceability import graph, git
+
+
+def members(prepared, prior=True):
+    (root, plan, plan_pin, roster, roster_pin, extension, extension_pin, ci_plan,
+     ci_pin, baseline, run, jobs, artifacts, original, citation, payload) = prepared
+    checklist, cp, mapping, mp, spec, sp = baseline
+    docs = {
+        "checklist.json": checklist, "mapping.json": mapping, "spec.json": spec,
+        "roster.json": roster, "extension.json": extension, "ci-plan.json": ci_plan,
+        "combined-plan.json": plan, "run.json": run, "jobs.json": jobs, "artifacts.json": artifacts,
+    }
+    pins = dict(zip(bundle.PIN_FIELDS, (cp, mp, sp, roster_pin, extension_pin, ci_pin, plan_pin)))
+    if prior:
+        value = observe(prepared)
+        docs[bundle.OPTIONAL_REPORT] = value
+        pins["combined_observation_sha256"] = value["sha256"]
+    else:
+        pins["combined_observation_sha256"] = None
+    data = {name: gate.canonical(value) + b"\n" for name, value in docs.items()}
+    for name, raw in zip(bundle.ARCHIVES, (original, citation, payload)):
+        if raw is not None:
+            data[name] = raw
+    return data, pins
+
+
+@pytest.fixture
+def retained(prepared):
+    data, pins = members(prepared)
+    manifest, raw = bundle.build(data, pins, authorized=True)
+    return prepared[0], data, pins, manifest, raw
+
+
+def test_native_replay_of_retained_combined_report(retained):
+    root, data, pins, manifest, raw = retained
+    value = bundle.replay(root, raw, manifest["sha256"], authorized=True,
+                          expected_package_sha256=hashlib.sha256(raw).hexdigest())
+    p = value["payload"]
+    assert p["manifest_sha256"] == manifest["sha256"]
+    assert p["package_sha256"] == hashlib.sha256(raw).hexdigest()
+    assert p["native_assessment_recomputed"]
+    assert p["retained_observation_reproduced"]
+    assert p["native_combined_observation"] == bundle._json(data[bundle.OPTIONAL_REPORT])
+    assert p["native_combined_observation_sha256"] == pins["combined_observation_sha256"]
+    assert p["reported_observation_complete"]
+    assert p["member_count"] == len(data)
+    assert p["supplied_archives"] == list(bundle.ARCHIVES)
+    assert p["private_custody_required"]
+    assert p["closed_requirement_count"] == 0
+    assert all(p[k] is False for k in bundle.FLAGS)
+    assert bundle.verify(value, value["sha256"], root, raw, manifest["sha256"], authorized=True) == value
+    assert git(root, "status", "--porcelain") == ""
+
+
+def test_replay_without_prior_still_runs_native_assessment(prepared):
+    data, pins = members(prepared, prior=False)
+    manifest, raw = bundle.build(data, pins, authorized=True)
+    p = bundle.replay(prepared[0], raw, manifest["sha256"], authorized=True)["payload"]
+    assert p["native_combined_observation"] == observe(prepared)
+    assert p["previous_combined_observation_sha256"] is None
+    assert not p["retained_observation_reproduced"]
+    assert p["native_assessment_recomputed"]
+
+
+def test_incomplete_archives_remain_visible(prepared):
+    changed = list(prepared)
+    changed[13:] = [None, None, None]
+    data, pins = members(changed)
+    manifest, raw = bundle.build(data, pins, authorized=True)
+    p = bundle.replay(prepared[0], raw, manifest["sha256"], authorized=True)["payload"]
+    assert p["supplied_archives"] == []
+    assert not p["reported_observation_complete"]
+    assert p["retained_observation_reproduced"]
+    assert p["native_combined_observation"]["payload"]["integration_observation_blockers"]
+    assert p["closed_requirement_count"] == 0
+
+
+def test_prior_good_report_cannot_be_substituted_for_missing_archives(retained):
+    root, data, pins, _, _ = retained
+    data = dict(data)
+    del data["payload.zip"]
+    manifest, raw = bundle.build(data, pins, authorized=True)
+    with pytest.raises(ValueError, match="does not reproduce"):
+        bundle.replay(root, raw, manifest["sha256"], authorized=True)
+
+
+def test_deterministic_archive_and_exact_member_order(retained):
+    _, data, pins, manifest, raw = retained
+    reordered = dict(reversed(list(data.items())))
+    assert bundle.build(reordered, pins, authorized=True) == (manifest, raw)
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        assert archive.namelist() == [bundle.MANIFEST_NAME, *sorted(data)]
+        assert all(entry.compress_type == zipfile.ZIP_STORED for entry in archive.infolist())
+        assert all(entry.external_attr >> 16 == stat.S_IFREG | 0o600 for entry in archive.infolist())
+    actual, opened = bundle.open_package(raw, manifest["sha256"], authorized=True)
+    assert actual == manifest
+    assert opened == data
+
+
+def test_same_semantic_pin_different_json_bytes_have_different_manifests(retained):
+    _, data, pins, manifest, raw = retained
+    modified = dict(data)
+    modified["run.json"] += b" "
+    new, packed = bundle.build(modified, pins, authorized=True)
+    assert new["payload"]["semantic_pins"] == manifest["payload"]["semantic_pins"]
+    assert new["sha256"] != manifest["sha256"]
+    assert packed != raw
+
+
+def test_package_requires_explicit_private_custody_authorization(retained, monkeypatch):
+    root, data, pins, manifest, raw = retained
+    monkeypatch.setattr(combined, "assess", lambda *a: pytest.fail("unapproved replay"))
+    for action, args in (
+        (bundle.build, (data, pins)),
+        (bundle.open_package, (raw, manifest["sha256"])),
+        (bundle.replay, (root, raw, manifest["sha256"])),
+    ):
+        with pytest.raises(ValueError, match="authorization"):
+            action(*args)
+
+
+@pytest.mark.parametrize("name", [*bundle.PIN_FIELDS, "combined_observation_sha256"])
+def test_semantic_input_pins_are_independently_required(retained, name):
+    _, data, pins, _, _ = retained
+    with pytest.raises(ValueError):
+        bundle.build(data, dict(pins, **{name: "f"*64}), authorized=True)
+
+
+def test_no_report_pin_without_report(retained):
+    _, data, pins, _, _ = retained
+    altered = dict(data)
+    del altered[bundle.OPTIONAL_REPORT]
+    with pytest.raises(ValueError, match="without retained report"):
+        bundle.build(altered, pins, authorized=True)
+
+
+@pytest.mark.parametrize("mode", ["missing", "unknown", "manifest", "traversal", "empty", "wrong_type", "bad_json"])
+def test_input_roster_and_json_validation(retained, mode):
+    _, data, pins, _, _ = retained
+    changed = dict(data)
+    if mode == "missing":
+        del changed["checklist.json"]
+    elif mode == "unknown":
+        changed["extra.json"] = b"{}"
+    elif mode == "manifest":
+        changed[bundle.MANIFEST_NAME] = b"{}"
+    elif mode == "traversal":
+        changed["../run.json"] = b"{}"
+    elif mode == "empty":
+        changed["run.json"] = b""
+    elif mode == "wrong_type":
+        changed["run.json"] = "{}"
+    else:
+        changed["run.json"] = b'{"a":1,"a":2}'
+    with pytest.raises(ValueError):
+        bundle.build(changed, pins, authorized=True)
+
+
+@pytest.mark.parametrize("name,edit", [
+    ("run.json", lambda p: p.update(run_attempt=999)),
+    ("jobs.json", lambda p: p.update(total_count=999)),
+    ("artifacts.json", lambda p: p.update(total_count=999)),
+])
+def test_export_preflight_precedes_local_git_access(retained, name, edit):
+    _, data, pins, _, _ = retained
+    altered = dict(data)
+    value = bundle._json(altered[name])
+    edit(value)
+    altered[name] = gate.canonical(value)
+    with pytest.raises(ValueError):
+        bundle.build(altered, pins, authorized=True)
+
+
+def test_resealed_prior_authority_refused(retained):
+    _, data, pins, _, _ = retained
+    changed = dict(data)
+    value = bundle._json(changed[bundle.OPTIONAL_REPORT])
+    bad = reseal(value, lambda p: p.update(merge_authorized=True))
+    changed[bundle.OPTIONAL_REPORT] = gate.canonical(bad)
+    with pytest.raises(ValueError, match="unestablished authority"):
+        bundle.build(changed, dict(pins, combined_observation_sha256=bad["sha256"]), authorized=True)
+
+
+def pack(entries, *, compress=zipfile.ZIP_STORED):
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, "w", compression=compress) as archive:
+        for name, raw in entries:
+            archive.writestr(name, raw)
+    return stream.getvalue()
+
+
+@pytest.mark.parametrize("mode", [
+    "duplicate", "extra", "traversal", "missing", "different_digest", "different_size",
+    "symlink", "compressed", "manifest_missing", "manifest_changed", "truncated",
+])
+def test_package_archive_member_and_commitment_validation(retained, mode):
+    _, data, pins, manifest, raw = retained
+    entries = [(bundle.MANIFEST_NAME, gate.canonical(manifest)), *sorted(data.items())]
+    if mode == "duplicate":
+        with pytest.warns(UserWarning):
+            broken = pack(entries + [entries[-1]])
+    elif mode == "extra":
+        broken = pack(entries + [("unexpected.json", b"{}")])
+    elif mode == "traversal":
+        broken = pack(entries + [("../outside.json", b"{}")])
+    elif mode == "missing":
+        broken = pack(entries[:-1])
+    elif mode == "different_digest":
+        altered = [(n, bytes([v[0] ^ 1]) + v[1:] if n == "run.json" else v) for n, v in entries]
+        broken = pack(altered)
+    elif mode == "different_size":
+        broken = pack([(n, v+b" " if n == "run.json" else v) for n, v in entries])
+    elif mode == "symlink":
+        info = zipfile.ZipInfo("run.json")
+        info.create_system = 3
+        info.external_attr = (stat.S_IFLNK | 0o777) << 16
+        broken = pack([(info if n == "run.json" else n, v) for n, v in entries])
+    elif mode == "compressed":
+        broken = pack(entries, compress=zipfile.ZIP_DEFLATED)
+    elif mode == "manifest_missing":
+        broken = pack(entries[1:])
+    elif mode == "manifest_changed":
+        edited = reseal(manifest, lambda p: p.update(encrypted_by_tool=True))
+        broken = pack([(bundle.MANIFEST_NAME, gate.canonical(edited)), *entries[1:]])
+    else:
+        broken = raw[:-30]
+    with pytest.raises(ValueError):
+        bundle.open_package(broken, manifest["sha256"], authorized=True)
+
+
+def test_manifest_independent_pin_and_optional_full_package_pin(retained, monkeypatch):
+    root, _, _, manifest, raw = retained
+    monkeypatch.setattr(combined, "assess", lambda *a: pytest.fail("wrong pin reached native replay"))
+    with pytest.raises(ValueError):
+        bundle.open_package(raw, "f"*64, authorized=True)
+    with pytest.raises(ValueError, match="byte digest"):
+        bundle.replay(root, raw, manifest["sha256"], authorized=True, expected_package_sha256="f"*64)
+
+
+def test_manifest_bound_to_exact_member_roster_even_if_resealed(retained):
+    _, data, pins, manifest, _ = retained
+    edited = reseal(manifest, lambda p: p["members"].reverse())
+    raw = pack([(bundle.MANIFEST_NAME, gate.canonical(edited)), *sorted(data.items())])
+    with pytest.raises(ValueError):
+        bundle.open_package(raw, edited["sha256"], authorized=True)
+
+
+def test_aggregate_budget_refuses_before_native_replay(retained, monkeypatch):
+    _, data, pins, manifest, raw = retained
+    monkeypatch.setattr(bundle, "MAX_AGGREGATE", 1)
+    with pytest.raises(ValueError, match="budget"):
+        bundle.build(data, pins, authorized=True)
+    with pytest.raises(ValueError):
+        bundle.open_package(raw, manifest["sha256"], authorized=True)
+
+
+def test_replay_receipt_reseal_cannot_authorize_release(retained):
+    root, _, _, manifest, raw = retained
+    value = bundle.replay(root, raw, manifest["sha256"], authorized=True)
+    bad = reseal(value, lambda p: p.update(deployment_authorized=True))
+    with pytest.raises(ValueError, match="does not reproduce"):
+        bundle.verify(bad, bad["sha256"], root, raw, manifest["sha256"], authorized=True)
+
+
+def write_inputs(directory, data):
+    directory.mkdir()
+    for name, raw in data.items():
+        (directory / name).write_bytes(raw)
+
+
+@pytest.mark.parametrize("mode", ["extra", "symlink", "directory", "missing"])
+def test_exact_private_input_directory(retained, tmp_path, mode):
+    _, data, _, _, _ = retained
+    root = tmp_path / "input"
+    write_inputs(root, data)
+    if mode == "extra":
+        (root / "unexpected.json").write_text("{}")
+    elif mode == "symlink":
+        (root / "run.json").unlink()
+        (root / "run.json").symlink_to(root / "jobs.json")
+    elif mode == "directory":
+        (root / "run.json").unlink()
+        (root / "run.json").mkdir()
+    else:
+        (root / "run.json").unlink()
+    with pytest.raises((OSError, ValueError)):
+        bundle._read_directory(root)
+
+
+def test_private_replay_cli_build_and_verify(retained, tmp_path, capsys):
+    root, data, pins, manifest, raw = retained
+    directory = tmp_path / "input"
+    write_inputs(directory, data)
+    pins_path = tmp_path / "pins.json"
+    gate.write_json(pins_path, pins)
+    package = tmp_path / "package.zip"
+    flags = ["--directory", str(directory), "--semantic-pins", str(pins_path),
+             "--confirm-private-custody"]
+    assert bundle.main(["build", *flags, "--output", str(package)]) == 0
+    assert package.read_bytes() == raw
+    assert capsys.readouterr().out.splitlines() == [manifest["sha256"], hashlib.sha256(raw).hexdigest()]
+    assert bundle.main(["build", *flags, "--output", str(package)]) == 2
+    assert bundle.main(["build", *flags, "--output", str(directory / "forbidden.zip")]) == 2
+    flags = ["--repository", str(root), "--package", str(package),
+             "--manifest-sha256", manifest["sha256"], "--package-sha256", hashlib.sha256(raw).hexdigest(),
+             "--confirm-private-custody"]
+    out = tmp_path / "report.json"
+    assert bundle.main(["replay", *flags, "--output", str(out)]) == 0
+    value = gate.read_json(out)
+    verified = tmp_path / "verified.json"
+    assert bundle.main(["verify", *flags, "--report", str(out), "--report-sha256", value["sha256"],
+                        "--output", str(verified)]) == 0
+    assert gate.read_json(verified) == value
+    assert bundle.main(["replay", *flags, "--output", str(out)]) == 2
+    assert bundle.main(["replay", *flags, "--output", str(root / "forbidden.json")]) == 2
+    assert str(root) not in capsys.readouterr().out
