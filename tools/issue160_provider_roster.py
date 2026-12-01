@@ -460,9 +460,93 @@ def verify(report, pin, *inputs):
     return result
 
 
+def assemble_export(directory):
+    """Assemble minimal retained metadata from a private raw-REST file roster.
+
+    This is an offline ingestion helper. The operator must independently
+    establish the capture queries and custody. Filenames are not evidence
+    that a request was made. Do not retain response bodies outside approved
+    private storage; unrelated PR body, user and credential fields are
+    dropped from the assembled export.
+    """
+    root = Path(directory)
+    gate.require(root.is_dir() and not root.is_symlink(), "private raw export directory required")
+    fixed = {"repository.json", "before-main.json", "after-main.json"}
+    entries = {}
+    groups = {"before": {}, "after": {}, "detail": {}}
+    raw_bytes = 0
+    for entry in root.iterdir():
+        name = entry.name
+        gate.require(name not in entries and not entry.is_symlink() and entry.is_file(),
+                     "regular raw export file required")
+        if name not in fixed:
+            prefix, sep, suffix = name.partition("-")
+            gate.require(sep and prefix in groups and suffix.endswith(".json"),
+                         "unexpected raw export filename")
+            token = suffix[:-5]
+            gate.require(token.isascii() and token.isdecimal() and len(token) <= 10,
+                         "invalid raw export filename number")
+            n = int(token)
+            if prefix == "detail":
+                _number(n)
+                gate.require(token == str(n), "noncanonical PR detail filename")
+            else:
+                gate.require(1 <= n <= MAX_PAGES and token == "%03d" % n,
+                             "noncanonical raw page filename")
+            gate.require(n not in groups[prefix], "duplicate raw export number")
+            groups[prefix][n] = entry
+        entries[name] = entry
+        raw_bytes += entry.stat().st_size
+        gate.require(len(entries) <= len(fixed) + 2 * MAX_PAGES + MAX_DETAILS and
+                     raw_bytes <= gate.MAX_DOC_BYTES, "raw provider export exceeds limit")
+    gate.require(fixed <= set(entries), "raw export metadata missing")
+    expected = _repo(gate.read_json(entries["repository.json"]))
+
+    def pr_metadata(raw, detail=False):
+        row = _row(raw, expected, detail=detail, open_only=not detail)
+        # Reconstruct only fields required by the existing native parser.
+        result = {key: row[key] for key in ("number", "id", "state", "title", "draft")}
+        for side in ("base", "head"):
+            value = row[side]
+            result[side] = {"ref": value["ref"], "sha": value["sha"], "repo": value["repository"]}
+        if detail:
+            result.update(merged=row["merged"], merge_commit_sha=row["merge_commit_sha"])
+        return result
+
+    def snapshot(name):
+        index = groups[name]
+        same(sorted(index), list(range(1, len(index) + 1)), "raw page sequence has a gap")
+        pages = []
+        for n in sorted(index):
+            raw = gate.read_json(index[n])
+            gate.require(isinstance(raw, list) and len(raw) <= PAGE_SIZE, "raw PR page must be an array")
+            pages.append({
+                "page": n, "per_page": PAGE_SIZE, "state": "open", "sort": "created",
+                "direction": "asc", "items": [pr_metadata(row) for row in raw],
+            })
+        main = _main(gate.read_json(entries[name + "-main.json"]))
+        _pages(pages, expected)
+        return {"main_ref": {"ref": "refs/heads/main", "object": {"type": "commit", "sha": main}},
+                "pages": pages}
+
+    before, after = snapshot("before"), snapshot("after")
+    details = []
+    for number, path in sorted(groups["detail"].items()):
+        row = pr_metadata(gate.read_json(path), detail=True)
+        same(row["number"], number, "PR detail filename differs from provider number")
+        details.append(row)
+    result = {"schema": EXPORT, "repository": expected, "before": before, "after": after,
+              "details": details}
+    export_pin(result)
+    return result
+
+
 def parser():
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest="action", required=True)
+    assemble = sub.add_parser("assemble-export")
+    assemble.add_argument("--directory", required=True)
+    assemble.add_argument("--output", required=True)
     pin = sub.add_parser("pin-export")
     pin.add_argument("--export", required=True)
     freeze_cmd = sub.add_parser("freeze")
@@ -481,6 +565,17 @@ def parser():
 def main(argv=None):
     a = parser().parse_args(argv)
     try:
+        if a.action == "assemble-export":
+            target = Path(a.output)
+            root = Path(a.directory).resolve(strict=True)
+            out = target.resolve()
+            gate.require(out != root and root not in out.parents, "write assembled export outside raw input directory")
+            gate.require(not target.exists() and not target.is_symlink() and target.parent.is_dir(),
+                         "new assembled export required")
+            result = assemble_export(a.directory)
+            gate.write_json(target, result)
+            print(export_pin(result))
+            return 0
         if a.action == "pin-export":
             print(export_pin(gate.read_json(a.export)))
             return 0
