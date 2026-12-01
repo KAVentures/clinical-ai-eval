@@ -195,10 +195,16 @@ def _git_headers(repository, checkout):
     return _oid(trees[0]), [_oid(x) for x in parents]
 
 
-def capture_identity(repository, environ, event):
-    """Bind the runner receipt to its actual checked-out PR merge object."""
+def capture_identity(repository, environ, event, *, runner_job="wheel"):
+    """Bind a runner receipt to its actual checked-out PR merge object.
+
+    The default preserves the installed-wheel evidence contract. A
+    separate explicit test-job caller may reuse the same PR identity
+    checks; it cannot change the event, parent or checkout binding.
+    """
+    gate.require(runner_job in ("wheel", "test"), "unsupported PR receipt runner job")
     gate.require(environ.get("GITHUB_EVENT_NAME") == "pull_request" and
-                 environ.get("GITHUB_JOB") == "wheel", "PR wheel runner required")
+                 environ.get("GITHUB_JOB") == runner_job, "PR " + runner_job + " runner required")
     event = _object(event)
     pr = _object(event.get("pull_request"))
     head = _object(pr.get("head"))
