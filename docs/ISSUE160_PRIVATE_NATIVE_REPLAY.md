@@ -202,13 +202,50 @@ Ordering is reviewer declared, not independently authenticated chronology.
 Keep the source repository and packages private. No prior history is
 rewritten or deleted by the tool.
 
-## 5. Regression checks
+## 5. Associate independent selected local installed-byte replay
+
+The optional independent local release replay requires two separately
+approved, stopped local installations and their exact retained wheelhouses.
+Use the canonical offline release and wheelhouse custody tools to establish
+the independently retained release IDs. Do not prepare replacement wheels
+from newly resolved dependencies and call them the historical release.
+The repository, both wheelhouses and both installed roots must be distinct
+and nonoverlapping. The tool does not start or import candidate code.
+
+```sh
+python -m tools.issue160_native_local_release_replay capture \
+  --repository "$TRUSTED_REPO" \
+  --core-bundle "$CORE_WHEELHOUSE" --core-installed "$CORE_STOPPED_INSTALL" \
+  --signing-bundle "$SIGNING_WHEELHOUSE" --signing-installed "$SIGNING_STOPPED_INSTALL" \
+  --package "$PRIVATE_PACKAGE" --manifest-sha256 "$MANIFEST_PIN" \
+  --package-sha256 "$PACKAGE_PIN" --confirm-private-custody \
+  --confirm-stopped-installations --output "$LOCAL_REPLAY_RECEIPT"
+```
+
+This first reproduces the retained combined report using the native private
+package. It derives the original release subassessment from the same
+inputs and verifies its digest against the combined report, then invokes
+the existing independent local release replay. The legacy subassessment
+digest is derived, not a second independently retained trust anchor.
+
+The result retains both native and local blockers with their separate
+origins. Local selected payload agreement cannot substitute for missing
+citation evidence, incomplete source preservation or absent historical
+payload receipts. Native limitations on bytecode, installer metadata,
+bootstrap roots, non-site scheme content and startup hooks remain
+unchanged. Stopped installations are operator-confirmed, not independently
+proven quiescent. No full runtime integrity or clinical validation claim
+is made. Output is written outside all five reviewed roots. Use verify
+with the same inputs and the independently retained receipt and pin.
+
+## 6. Regression checks
 
 ```sh
 python -m pytest -q \
   tests_unit/test_issue160_ci_provider_export.py \
   tests_unit/test_issue160_private_combined_replay.py \
-  tests_unit/test_issue160_native_replay_history.py
+  tests_unit/test_issue160_native_replay_history.py \
+  tests_unit/test_issue160_native_local_release_replay.py
 ```
 
 The tests use synthetic local Git graphs, native synthetic receipts and
