@@ -235,3 +235,31 @@ jobs:
           path: /tmp/issue160-payload-comparison/*.json
           if-no-files-found: error
           retention-days: 30
+
+      - name: Clean installed citation workflow acceptance
+        id: citation_acceptance
+        timeout-minutes: 30
+        run: |
+          # Development fixture generator uses the checkout; every operator
+          # command uses the separate unmodified approved core interpreter.
+          python -m pip install -e ".[dev]"
+          mkdir -m 700 /tmp/issue160-citation-acceptance
+          SOURCE_COMMIT="$(git rev-parse HEAD)"
+          RELEASE_ID="$(python -c 'import json; print(json.load(open("/tmp/approved-wheels/release.json"))["release_id"])')"
+          python -m tools.issue160_citation_wheel_acceptance --bundle /tmp/approved-wheels --approve-release "$RELEASE_ID" --installed /tmp/clean-release --source-commit "$SOURCE_COMMIT" --stage-timeout 120 --confirm-trusted-wheels --output /tmp/issue160-citation-acceptance/report.json
+
+      - name: Retain citation acceptance evidence
+        id: retain_citation_receipt
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && github.base_ref == 'main' && steps.citation_acceptance.outcome == 'success' }}
+        run: python -m tools.issue160_citation_ci_evidence capture --report /tmp/issue160-citation-acceptance/report.json --output /tmp/issue160-citation-acceptance/manifest.json
+
+      - name: Upload citation acceptance evidence
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && github.base_ref == 'main' && steps.retain_citation_receipt.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: issue160-citation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            /tmp/issue160-citation-acceptance/manifest.json
+            /tmp/issue160-citation-acceptance/report.json
+          if-no-files-found: error
+          retention-days: 30

@@ -92,3 +92,62 @@ comparison and institutional acceptance steps.
 This is synthetic software acceptance, not independent source review,
 clinical validity, evidence of actual hospital use, proof of network
 isolation, full repository CI or deployment authorization.
+
+## Independent CI receipt custody
+
+For a main-target PR, the wheel job captures the canonical runner
+identity from the actual PR merge commit, event base/head, tree, run
+and attempt. It uploads a separate citation artifact named
+`issue160-citation-<run_id>-<run_attempt>` containing exactly
+`manifest.json` and `report.json`. The original institutional
+acceptance artifact is preserved. No raw synthetic clinical fixture,
+human-readable review text or local file paths are included.
+
+An independent operator retains a plan with this schema:
+
+```json
+{
+  "schema": "issue160-citation-ci-evidence-plan/1",
+  "ci_plan": {
+    "schema": "issue160-ci-evidence-plan/1",
+    "identity": "<the complete existing canonical CI identity>",
+    "workflow_id": 123
+  },
+  "core_release_id": "<independently retained approved core release digest>"
+}
+```
+
+The example identity is a placeholder for the full object, not a literal
+string accepted by the tool. Obtain the actual original CI identity and
+workflow ID according to the existing CI evidence guide. The core release
+ID must be retained independently; deriving it solely from the artifact
+under review is not independent approval.
+
+```sh
+python -m tools.issue160_citation_ci_evidence pin-plan --plan "$PLAN"
+python -m tools.issue160_citation_ci_evidence assess \
+  --plan "$PLAN" --plan-sha256 "$PLAN_PIN" \
+  --run "$RUN_EXPORT" --jobs "$COMPLETE_JOBS_EXPORT" \
+  --artifacts "$COMPLETE_ARTIFACTS_EXPORT" \
+  --original-archive "$ORIGINAL_ACCEPTANCE_ZIP" \
+  --citation-archive "$CITATION_ACCEPTANCE_ZIP" \
+  --output "$NEW_EVIDENCE_REPORT"
+```
+
+The adapter reuses the original canonical CI assessment. The three
+citation steps must succeed on the same wheel job after the original
+required installed acceptance steps. Both artifact archives must match
+the provider-exported digests. The citation archive is parsed in memory
+under a bounded exact two-file roster; arbitrary files, links, duplicate
+names, duplicate JSON keys, and wrong identities are rejected. The
+citation receipt must match the checkout and independently pinned
+core release ID. Original acceptance blockers remain unchanged; a
+successful citation rehearsal cannot override them.
+
+An older successful run without these new steps and archive is
+incomplete evidence for this expanded acceptance. The assessment
+returns 3 for missing success evidence, 2 for invalid input and 0
+only for the complete observed evidence. Use `verify` with the same
+inputs plus `--report` and `--report-sha256` to reproduce the result.
+Export authenticity, independent runner attestation, independent
+clinical validation and release authority remain unestablished.
