@@ -210,13 +210,103 @@ a candidate journal receipt and exact event pin roster; independently
 retain these separately before any authorized future journal adoption.
 No current-journal pointer is changed by the tool.
 
-## 6. Regression suite and interpretation
+## 6. Compare historical and current review journals
+
+A candidate update, changed provider observation or different retained
+evidence can invalidate a review's exact task identities. A matching
+descriptive subject is not sufficient to transfer earlier notes into
+the new journal. The transition tool compares two independently retained
+and replayable journals without transferring notes between them.
+
+Prepare two private JSON descriptors, one for each journal. Both
+descriptors identify the same explicitly selected trusted repository
+and retain the exact paths and independently stored pins for their own
+native provider review, note plan, complete event chain and receipt.
+The descriptors are not shareable manifests; they contain local paths.
+All path values must be absolute. No additional fields are accepted.
+
+```json
+{
+  "journal": "/private/previous/journal.json",
+  "journal_sha256": "<retained journal digest>",
+  "review": "/private/previous/review.json",
+  "review_sha256": "<retained native provider review digest>",
+  "plan": "/private/previous/plan.json",
+  "plan_sha256": "<retained note plan digest>",
+  "events": "/private/previous/events",
+  "event_pins": "/private/previous/pins.json",
+  "package": "/private/previous/package.zip",
+  "manifest_sha256": "<retained package manifest digest>",
+  "package_sha256": "<retained exact package digest>",
+  "provider_plan": "/private/previous/provider-plan.json",
+  "provider_plan_sha256": "<retained provider plan digest>",
+  "provider_observation": "/private/previous/provider-observation.json",
+  "provider_observation_sha256": "<retained provider observation digest>",
+  "provider_export": "/private/previous/provider-export.json",
+  "provider_export_sha256": "<retained provider export digest>"
+}
+```
+
+The example paths and pin placeholders must be replaced with actual
+independently retained inputs. Do not copy previous digests into the
+current descriptor unless they genuinely identify the current input.
+
+```sh
+python -m tools.issue160_private_review_transition capture \
+  --repository "$TRUSTED_REPO" \
+  --previous-inputs "$PREVIOUS_DESCRIPTOR" \
+  --current-inputs "$CURRENT_DESCRIPTOR" \
+  --confirm-private-custody --output "$TRANSITION"
+```
+
+The operator-declared order is not independently authenticated chronology.
+The transition compares the two exact local Git heads and bases,
+workflow attempts and tested trees. Different repositories or PRs
+are refused. A single run cannot silently change its checkout identity,
+and a reversed attempt sequence within one run is refused.
+
+The task navigation key is deliberately narrower than a task identity:
+
+| Task kind | Navigation subject |
+| --- | --- |
+| dependency_branch | PR number |
+| dependency_path | PR number and path |
+| reported_blocker | Origin and exact label |
+| missing_anchor | Selected source anchor ID |
+| unanchored_requirement | Master requirement ID |
+| independent_review | Review scope |
+
+Each subject is classified as newly observed, no longer observed,
+same subject with changed exact context, or same subject with identical
+retained context. The exact context retains source task identities,
+source context digest and role. A changed context may reflect a changed
+audit commitment rather than a substantive code difference. Identical
+context does not prove semantic equivalence, clinical validity or
+applicability to the new candidate.
+
+The report retains the historical and current note commitments and
+counts separately. It omits note bodies and reviewer labels. It does not
+copy old notes to current tasks, imply that a disappeared blocker was
+resolved, or close requirements. Every current task still requires
+independent review. If the journals use the same plan, the report can
+also describe recorded note changes on unchanged exact task identities.
+For a proof of append-only extension, use the canonical journal
+extension verifier rather than this navigation report.
+
+Both journals must fully reproduce from their own retained native
+inputs. Use verify with the same arguments and the independently
+retained transition report and digest. Keep the report outside the
+trusted source repository and both event directories. The report
+contains private identifiers and must stay in approved custody.
+
+## 7. Regression suite and interpretation
 
 ```sh
 python -m pytest -q \
   tests_unit/test_issue160_private_review_handoff.py \
   tests_unit/test_issue160_private_review_batch.py \
-  tests_unit/test_issue160_private_review_snapshot.py
+  tests_unit/test_issue160_private_review_snapshot.py \
+  tests_unit/test_issue160_private_review_transition.py
 ```
 
 Exit 0 means the recording, replay or preparation operation succeeded.
