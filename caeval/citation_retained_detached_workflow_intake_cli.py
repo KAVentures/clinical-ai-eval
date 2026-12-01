@@ -45,6 +45,7 @@ def parser():
     _source_flags(replay)
     _transport_flags(replay)
     replay.add_argument("--intake-index-pin", required=True)
+    replay.add_argument("--retained-intake-index", help="optional independently pinned intake index header")
     replay.add_argument("--out", required=True)
     for action in ("inspect-intake", "build-dossier"):
         command = sub.add_parser(action)
@@ -71,7 +72,7 @@ def _positions(args, p):
     return values
 
 
-def _source_inputs(args, source_spec, source_pin, p):
+def _source_inputs(args, source_spec, source_pin, p, *, retained_index=None):
     paths = qual.array(args.snapshot_dir, len(p["snapshot_index_sha256s"]), len(p["snapshot_index_sha256s"]))
     changes = _positions(args, p)
     qual.require((args.joint_spec is None) == (p["joint_spec_sha256"] is None),
@@ -85,7 +86,9 @@ def _source_inputs(args, source_spec, source_pin, p):
     def change(position, pin):
         return private.read_private_file(changes[position + 1])
 
-    return intake._derive(source_spec, source_pin, load, computation, change)
+    return intake._derive(source_spec, source_pin, load, computation, change,
+                          retained_index=retained_index,
+                          retained_pin=args.intake_index_pin if retained_index is not None else None)
 
 
 def _read_intake(path, pin, source_spec, source_pin):
@@ -130,7 +133,11 @@ def _execute(args):
     source_spec = private.read_private_file(args.source_spec)
     p = intake.open_spec(source_spec, pin)
     if args.action in ("derive", "replay-source"):
-        index, files = _source_inputs(args, source_spec, pin, p)
+        retained = None
+        if args.action == "replay-source" and args.retained_intake_index is not None:
+            retained = private.read_private_file(args.retained_intake_index)
+            intake.index_header(retained, args.intake_index_pin, source_spec, pin)
+        index, files = _source_inputs(args, source_spec, pin, p, retained_index=retained)
         if args.action == "derive":
             return private.publish_indexed_directory(args.out_dir, files, index, intake.LIMIT)
         return intake._replay_receipt(index, args.intake_index_pin, files)

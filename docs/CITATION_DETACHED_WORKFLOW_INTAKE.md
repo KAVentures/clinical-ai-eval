@@ -106,6 +106,19 @@ index and refuses any mismatch. This is stronger than metadata-only
 inspection of the prepared directory, but is still detached transport
 verification rather than scientific replay of the original evidence.
 
+For early mismatch detection, also supply `--retained-intake-index`
+with the previously retained index.json. The index must match the
+independent `--intake-index-pin` and the source specification. The
+operator still supplies the independent pin; the header is never used
+as its own trust anchor. The replay compares the source spec and
+selected joint spec before opening transports, every generated index
+and sensitivity commitment as soon as it is available, the derived
+history before optional changes, and each selected change receipt in
+order. The final plan, report and full index must also reproduce.
+A mismatch stops subsequent source reads and prevents success output.
+Without this optional header the digest-only replay still recomputes
+and matches the full independently retained intake index.
+
 ## Claim boundaries
 
 All output remains restricted research metadata. Independently

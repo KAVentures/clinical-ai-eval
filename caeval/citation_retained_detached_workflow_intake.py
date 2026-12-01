@@ -149,8 +149,9 @@ class _Collector:
     recurrence, resource and independent checkpoint validation. This
     wrapper does not replace the native loader's transport inspection.
     """
-    def __init__(self, p, loader):
+    def __init__(self, p, loader, expected_entries=None):
         self.p = p
+        self.expected_entries = expected_entries
         self.loader = loader
         self.inputs = {}
         self.cache = {}
@@ -161,6 +162,8 @@ class _Collector:
         qual.require(role not in self.inputs, "duplicate intake output role")
         self.total += len(qual.canonical(value))
         qual.require(self.total <= LIMIT, "aggregate intake metadata budget exceeded")
+        if self.expected_entries is not None:
+            workflow.check_member(role, value, self.expected_entries)
         self.inputs[role] = value
 
     def load(self, position, pin, validate):
@@ -263,12 +266,21 @@ def _index(p, source_pin, files):
     return result
 
 
-def _derive(spec, pin, load_verified, joint_spec, load_change):
+def _derive(spec, pin, load_verified, joint_spec, load_change, *, retained_index=None, retained_pin=None):
     """Compose the inspected native loader without retaining all transports."""
     p = open_spec(spec, pin)
     _joint_spec(p, joint_spec)
     qual.require(callable(load_verified) and callable(load_change), "invalid intake loaders")
-    collector = _Collector(p, load_verified)
+    qual.require((retained_index is None) == (retained_pin is None),
+                 "retained intake header and pin must be supplied together")
+    expected_entries = None
+    if retained_index is not None:
+        _, _, expected_entries = index_header(retained_index, retained_pin, spec, pin)
+        workflow.check_member("source_spec", spec, expected_entries)
+        if joint_spec is not None:
+            # This selected metadata is available before source reads.
+            workflow.check_member("joint_spec", joint_spec, expected_entries)
+    collector = _Collector(p, load_verified, expected_entries)
     result = history._assemble(p["snapshot_index_sha256s"], collector.load,
                                anchor=p["expected_checkpoint"])
     inputs = collector.finish(result)
@@ -309,10 +321,17 @@ def _derive(spec, pin, load_verified, joint_spec, load_change):
                               expected_checkpoint=p["expected_checkpoint"])
     report = _report(p, pin, frozen, inputs)
     files = {"source_spec": spec, "plan": frozen, "report": report, **inputs}
-    return _index(p, pin, files), files
+    if expected_entries is not None:
+        workflow.check_member("plan", frozen, expected_entries)
+        workflow.check_member("report", report, expected_entries)
+    result = _index(p, pin, files)
+    if retained_index is not None:
+        structure._same(result, retained_index, "intake derivation differs from retained index")
+    return result, files
 
 
-def derive(spec, pin, snapshots, *, joint_spec=None, native_changes=None):
+def derive(spec, pin, snapshots, *, joint_spec=None, native_changes=None,
+           retained_index=None, retained_pin=None):
     """Public in-memory adapter over native detached transport triples."""
     p = open_spec(spec, pin)
     pins, loader = history._memory_loader(snapshots)
@@ -322,7 +341,8 @@ def derive(spec, pin, snapshots, *, joint_spec=None, native_changes=None):
     roles = {i for i, cp in enumerate(p["native_change_sha256s"]) if cp is not None}
     qual.require(isinstance(native_changes, dict) and set(native_changes) == roles and
                  all(type(i) is int for i in native_changes), "intake native change position roster differs")
-    return _derive(spec, pin, loader, joint_spec, lambda position, cp: native_changes[position])
+    return _derive(spec, pin, loader, joint_spec, lambda position, cp: native_changes[position],
+                   retained_index=retained_index, retained_pin=retained_pin)
 
 
 def index_header(index, pin, source_spec, source_pin):
@@ -429,10 +449,12 @@ def build_dossier(index, pin, source_spec, source_pin, files):
     return workflow.build(frozen, frozen["sha256"], {role: files[role] for role in plan.input_roles(p)})
 
 
-def replay(spec, pin, snapshots, expected_index_pin, *, joint_spec=None, native_changes=None):
+def replay(spec, pin, snapshots, expected_index_pin, *, joint_spec=None, native_changes=None,
+           retained_index=None):
     """Freshly inspect original detached transports and compare the retained intake pin."""
     expected = qual.digest(expected_index_pin)
-    index, files = derive(spec, pin, snapshots, joint_spec=joint_spec, native_changes=native_changes)
+    index, files = derive(spec, pin, snapshots, joint_spec=joint_spec, native_changes=native_changes,
+                          retained_index=retained_index, retained_pin=expected if retained_index is not None else None)
     return _replay_receipt(index, expected, files)
 
 
