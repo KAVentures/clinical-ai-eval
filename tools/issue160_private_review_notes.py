@@ -15,9 +15,9 @@ from pathlib import Path
 import re
 import sys
 
-from . import issue160_candidate_review_worklist as worklist
 from . import issue160_dependency_branch_audit as audit
 from . import issue160_integration_gate as gate
+from . import issue160_integration_review_brief as brief
 from . import issue160_native_provider_review as review
 from . import issue160_private_combined_replay as bundle
 from . import issue160_source_review_packets as packets
@@ -131,7 +131,6 @@ def _task_roster(value, pin):
     p = _review_header(value, pin)
     packet = gate.open_envelope(p["derived_source_packet"], packets.SCHEMA,
                                 p["derived_source_packet_sha256"])
-    from . import issue160_integration_review_brief as brief
     q = gate.open_envelope(p["derived_integration_brief"], brief.SCHEMA,
                            p["derived_integration_brief_sha256"])
     same(q["identity"], p["identity"], "nested review identity differs")
@@ -157,6 +156,8 @@ def _task_roster(value, pin):
         number = audit._number(branch["dependency_pr"])
         gate.require(number not in branch_ids, "duplicate branch review subject")
         source_id = gate._digest(branch["branch_review_task_id"])
+        same(source_id, packets._branch_task_id(packet["audit_sha256"], number),
+             "branch source task commitment differs")
         branch_ids[number] = source_id
         rows.append(_task(pin, "dependency_branch", {
             "dependency_pr": number,
@@ -169,6 +170,8 @@ def _task_roster(value, pin):
         key = (number, gate._path(path["path"]))
         gate.require(number in branch_ids and key not in path_ids, "unknown or duplicate path review subject")
         source_id = gate._digest(path["task_id"])
+        same(source_id, packets._path_task_id(packet["audit_sha256"], number, key[1]),
+             "path source task commitment differs")
         path_ids[key] = source_id
         rows.append(_task(pin, "dependency_path", {
             "dependency_pr": number, "path": key[1],
@@ -187,6 +190,11 @@ def _task_roster(value, pin):
                      and set(declared) == by_branch[branch["dependency_pr"]], "branch path task roster differs")
     same(sorted(branch_ids), sorted(row["dependency_pr"] for row in q["dependency_reviews"]),
          "brief dependency roster differs")
+    for row in q["dependency_reviews"]:
+        number = row["dependency_pr"]
+        same(row["branch_review_task_id"], branch_ids[number], "brief branch task identity differs")
+        same(sorted(row["path_review_task_ids"]), sorted(by_branch[number]),
+             "brief path task roster differs")
     blocker_keys = set()
     for blocker in q["observed_blockers"]:
         gate.fields(blocker, ("origin", "label"))
