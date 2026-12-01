@@ -208,3 +208,61 @@ def test_cli_derived_member_mismatch_stops_subsequent_source_directory_reads(pre
                      "--intake-index-pin", bad["sha256"], "--out", str(out)]) == 2
     assert reads == [p["first"], p["second"]]
     assert not out.exists()
+
+
+@pytest.mark.parametrize("position", [1, 2, 3, 4])
+def test_retained_snapshot_role_commitment_is_checked_before_transport_members(prepared_intake, monkeypatch, position):
+    spec, snapshots, computation, changes, index, _ = inputs(prepared_intake)
+    bad = alter_entry(index, intake._role("snapshot", position), "role_bound_sha256", d("wrong role binding"))
+    calls = []
+    original = export.inspect
+    def track(index, pin, files):
+        calls.append(pin)
+        return original(index, pin, files)
+    monkeypatch.setattr(export, "inspect", track)
+    with pytest.raises(ValueError, match="authenticated index"):
+        replay(prepared_intake, bad)
+    assert calls == [snapshot[1] for snapshot in snapshots[:position - 1]]
+
+
+def test_cli_retained_header_refuses_first_snapshot_before_member_reader(prepared, tmp_path, monkeypatch):
+    p = prepared
+    bad = alter_entry(p["expected"], "snapshot_01", "role_bound_sha256", d("wrong role binding"))
+    path = put(tmp_path, "wrong-snapshot-binding.json", bad)
+    # The source spec and retained intake index themselves are private
+    # single-file reads. The native indexed reader must fail in its
+    # roster callback before attempting any source transport members.
+    if private.supported():
+        monkeypatch.setattr(private, "_read_members", lambda *a, **kw: pytest.fail("native members opened"))
+    else:
+        monkeypatch.setattr(private, "_read_path", lambda *a, **kw: pytest.fail("native members opened"))
+    out = tmp_path / "refused.json"
+    assert cli.main(["replay-source", *p["source"], *p["transport"],
+                     "--retained-intake-index", str(path),
+                     "--intake-index-pin", bad["sha256"], "--out", str(out)]) == 2
+    assert not out.exists()
+
+
+def test_retained_header_wrong_source_spec_association_refused_before_any_source_read(prepared_intake, monkeypatch):
+    _, _, _, _, index, _ = inputs(prepared_intake)
+    bad = reseal(index, lambda p: p.update(source_spec_sha256=d("different source specification")))
+    monkeypatch.setattr(export, "inspect", lambda *a: pytest.fail("source transport opened"))
+    with pytest.raises(ValueError, match="different source spec"):
+        replay(prepared_intake, bad)
+
+
+def test_retained_header_byte_denominator_mismatch_refused_before_source_read(prepared_intake, monkeypatch):
+    _, _, _, _, index, _ = inputs(prepared_intake)
+    bad = reseal(index, lambda p: p.update(
+        aggregate_canonical_member_bytes=p["aggregate_canonical_member_bytes"] + 1))
+    monkeypatch.setattr(export, "inspect", lambda *a: pytest.fail("source transport opened"))
+    with pytest.raises(ValueError, match="byte denominator"):
+        replay(prepared_intake, bad)
+
+
+def test_retained_header_cannot_claim_original_scientific_replay(prepared_intake, monkeypatch):
+    _, _, _, _, index, _ = inputs(prepared_intake)
+    bad = reseal(index, lambda p: p.update(original_scientific_replay_established=True))
+    monkeypatch.setattr(export, "inspect", lambda *a: pytest.fail("source transport opened"))
+    with pytest.raises(ValueError, match="unestablished authority"):
+        replay(prepared_intake, bad)

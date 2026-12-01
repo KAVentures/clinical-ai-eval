@@ -167,8 +167,17 @@ class _Collector:
         self.inputs[role] = value
 
     def load(self, position, pin, validate):
-        index, files = self.loader(position, pin, validate)
-        self.add(_role("snapshot", position + 1), index)
+        role = _role("snapshot", position + 1)
+
+        def preflight(index):
+            validate(index)
+            # The native directory reader invokes this callback on its
+            # original descriptor before opening any transport members.
+            if self.expected_entries is not None:
+                workflow.check_member(role, index, self.expected_entries)
+
+        index, files = self.loader(position, pin, preflight)
+        self.add(role, index)
         if self.previous is not None:
             old_index, old_files = self.previous
             key = old_index["sha256"], index["sha256"]
