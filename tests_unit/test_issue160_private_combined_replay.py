@@ -8,10 +8,12 @@ import zipfile
 import pytest
 
 from tools import issue160_combined_candidate_evidence as combined
+from tools import issue160_ci_provider_export as exporter
 from tools import issue160_integration_gate as gate
 from tools import issue160_private_combined_replay as bundle
 from tests_unit.test_issue160_combined_candidate_evidence import prepared, observe, reseal
 from tests_unit.test_issue160_citation_traceability import graph, git
+from tests_unit.test_issue160_ci_provider_export import fixture_export
 
 
 def members(prepared, prior=True):
@@ -24,6 +26,7 @@ def members(prepared, prior=True):
         "combined-plan.json": plan, "run.json": run, "jobs.json": jobs, "artifacts.json": artifacts,
     }
     pins = dict(zip(bundle.PIN_FIELDS, (cp, mp, sp, roster_pin, extension_pin, ci_pin, plan_pin)))
+    pins.update({name: None for name in bundle.CI_EXPORT_PINS})
     if prior:
         value = observe(prepared)
         docs[bundle.OPTIONAL_REPORT] = value
@@ -327,3 +330,74 @@ def test_private_replay_cli_build_and_verify(retained, tmp_path, capsys):
     assert bundle.main(["replay", *flags, "--output", str(out)]) == 2
     assert bundle.main(["replay", *flags, "--output", str(root / "forbidden.json")]) == 2
     assert str(root) not in capsys.readouterr().out
+
+
+
+def with_provenance(prepared):
+    plan, plan_pin, value = fixture_export(prepared)
+    receipt = exporter.assess(plan, plan_pin, value, exporter.input_pin(value))
+    projected = receipt["payload"]["normalized_native_inputs"]
+    native = list(prepared)
+    native[10:13] = [projected[key] for key in ("run", "jobs", "artifacts")]
+    data, pins = members(native)
+    data[bundle.CI_EXPORT_NAMES[0]] = gate.canonical(value)
+    data[bundle.CI_EXPORT_NAMES[1]] = gate.canonical(receipt)
+    pins[bundle.CI_EXPORT_PINS[0]] = exporter.input_pin(value)
+    pins[bundle.CI_EXPORT_PINS[1]] = receipt["sha256"]
+    return data, pins
+
+
+def test_replay_package_preserves_ci_export_provenance(prepared):
+    data, pins = with_provenance(prepared)
+    manifest, raw = bundle.build(data, pins, authorized=True)
+    p = bundle.replay(prepared[0], raw, manifest["sha256"], authorized=True)["payload"]
+    assert p["ci_export_provenance_replayed"]
+    assert p["ci_export_observation_sha256"] == pins[bundle.CI_EXPORT_PINS[1]]
+    assert p["retained_observation_reproduced"]
+    assert p["reported_observation_complete"]
+
+
+def test_missing_optional_provenance_still_reports_no_replay(retained):
+    root, _, _, manifest, raw = retained
+    p = bundle.replay(root, raw, manifest["sha256"], authorized=True)["payload"]
+    assert p["ci_export_provenance_replayed"] is False
+    assert p["ci_export_observation_sha256"] is None
+
+
+@pytest.mark.parametrize("index", [0, 1])
+def test_provenance_pair_and_both_independent_pins_required(prepared, index):
+    data, pins = with_provenance(prepared)
+    changed = dict(data)
+    del changed[bundle.CI_EXPORT_NAMES[index]]
+    with pytest.raises(ValueError, match="exact pair"):
+        bundle.build(changed, pins, authorized=True)
+    with pytest.raises(ValueError):
+        bundle.build(data, dict(pins, **{bundle.CI_EXPORT_PINS[index]: "f"*64}), authorized=True)
+
+
+def test_native_input_must_match_replayed_export(prepared):
+    data, pins = with_provenance(prepared)
+    run = bundle._json(data["run.json"])
+    run.update(status="queued", conclusion=None)
+    data["run.json"] = gate.canonical(run)
+    with pytest.raises(ValueError, match="native input differs"):
+        bundle.build(data, pins, authorized=True)
+
+
+def test_changed_provenance_cannot_be_resealed_to_bypass_replay(prepared):
+    data, pins = with_provenance(prepared)
+    prior = bundle._json(data[bundle.CI_EXPORT_NAMES[1]])
+    bad = reseal(prior, lambda p: p.update(provider_exports_authenticated=True))
+    data[bundle.CI_EXPORT_NAMES[1]] = gate.canonical(bad)
+    pins[bundle.CI_EXPORT_PINS[1]] = bad["sha256"]
+    with pytest.raises(ValueError, match="does not reproduce"):
+        bundle.build(data, pins, authorized=True)
+
+
+@pytest.mark.parametrize("name", list(bundle.ARCHIVES))
+def test_supplied_archive_digest_must_match_before_packaging(retained, name):
+    _, data, pins, _, _ = retained
+    data = dict(data)
+    data[name] += b"alteration"
+    with pytest.raises(ValueError, match="provider digest"):
+        bundle.build(data, pins, authorized=True)
