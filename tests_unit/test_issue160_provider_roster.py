@@ -352,3 +352,85 @@ def test_cli_exact_export_pin_and_replay(frozen, export, tmp_path, capsys):
     assert gate.read_json(paths["verified"]) == report
     assert provider.main(["assess", *flags, "--output", str(paths["out"])]) == 2
     assert str(tmp_path) not in capsys.readouterr().out
+
+
+
+def write_raw(directory, export):
+    directory.mkdir()
+    gate.write_json(directory / "repository.json", dict(export["repository"], private_field="drop"))
+    for name in ("before", "after"):
+        value = export[name]
+        gate.write_json(directory / (name+"-main.json"), value["main_ref"])
+        for page in value["pages"]:
+            gate.write_json(directory / ("%s-%03d.json" % (name, page["page"])), page["items"])
+    for row in export["details"]:
+        gate.write_json(directory / ("detail-%d.json" % row["number"]), row)
+
+
+def test_raw_rest_assembly_preserves_assessed_scope_but_drops_unrelated_prose(frozen, export, tmp_path):
+    directory = tmp_path / "raw"
+    write_raw(directory, export)
+    value = provider.assemble_export(directory)
+    assert value["schema"] == provider.EXPORT
+    assert "private_field" not in value["repository"]
+    assert all("body" not in item for item in value["details"])
+    assert all("body" not in item for page in value["before"]["pages"] for item in page["items"])
+    assert all("merged" not in item for page in value["before"]["pages"] for item in page["items"])
+    assert assess(frozen, value)["payload"]["declared_scope_metadata_matches_observed_export"]
+    assert provider.export_pin(value) != provider.export_pin(export)
+
+
+@pytest.mark.parametrize("mode", ["extra", "symlink", "missing_main", "page_gap", "wrong_detail_filename",
+                                  "noncanonical_detail_filename", "noncanonical_page_filename", "directory"])
+def test_raw_assembly_refuses_unexpected_or_ambiguous_inputs(export, tmp_path, mode):
+    directory = tmp_path / "raw"
+    write_raw(directory, export)
+    if mode == "extra":
+        gate.write_json(directory / "notes.json", {})
+    elif mode == "symlink":
+        (directory / "detail-162.json").unlink()
+        (directory / "detail-162.json").symlink_to(directory / "detail-163.json")
+    elif mode == "missing_main":
+        (directory / "before-main.json").unlink()
+    elif mode == "page_gap":
+        (directory / "before-001.json").rename(directory / "before-002.json")
+    elif mode == "wrong_detail_filename":
+        (directory / "detail-162.json").rename(directory / "detail-999.json")
+    elif mode == "noncanonical_detail_filename":
+        (directory / "detail-162.json").rename(directory / "detail-0162.json")
+    elif mode == "noncanonical_page_filename":
+        (directory / "before-001.json").rename(directory / "before-1.json")
+    else:
+        (directory / "unexpected").mkdir()
+    with pytest.raises((ValueError, OSError)):
+        provider.assemble_export(directory)
+
+
+def test_missing_detail_remains_visible_after_raw_assembly(frozen, export, tmp_path):
+    directory = tmp_path / "raw"
+    write_raw(directory, export)
+    (directory / "detail-162.json").unlink()
+    value = provider.assemble_export(directory)
+    assert assess(frozen, value)["payload"]["missing_detail_numbers"] == [162]
+
+
+def test_raw_assembly_cli_outputs_exact_minimal_export_pin(export, tmp_path, capsys):
+    directory = tmp_path / "raw"
+    write_raw(directory, export)
+    output = tmp_path / "assembled.json"
+    assert provider.main(["assemble-export", "--directory", str(directory), "--output", str(output)]) == 0
+    value = gate.read_json(output)
+    assert value == provider.assemble_export(directory)
+    assert capsys.readouterr().out.strip() == provider.export_pin(value)
+    assert provider.main(["assemble-export", "--directory", str(directory), "--output", str(output)]) == 2
+    assert provider.main(["assemble-export", "--directory", str(directory), "--output",
+                          str(directory / "forbidden.json")]) == 2
+    assert not (directory / "forbidden.json").exists()
+
+
+def test_refreshed_proposal_never_loses_external_repository_identity(frozen, export):
+    data = {"sha": "5"*40, "ref": "branch-162", "repo": {"id": 99, "full_name": "other/fork"}}
+    update_all(export, 162, head=data)
+    p = assess(frozen, export)["payload"]
+    assert p["refreshed_roster_proposal"] is None
+    assert p["proposal_unavailable_reason"] == "external_head_repository_requires_independent_scope_review"
