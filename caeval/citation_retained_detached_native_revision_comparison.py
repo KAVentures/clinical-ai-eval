@@ -107,6 +107,16 @@ def _margins(rebuilt, marginal):
         structure._same(rebuilt[field], marginal[field], "native exact revision reference margin differs")
 
 
+def _same_matrix(actual, expected, message):
+    # Matrices are internal Counters indexed by tuple coordinates, not
+    # JSON objects. Every constituent cell has already passed strict
+    # integer validation. Compare all nine canonical coordinates.
+    qual.require(set(actual) <= set(bounds.PAIRS) and set(expected) <= set(bounds.PAIRS),
+                 "native revision matrix coordinate roster differs")
+    qual.require(all(type(actual[cell]) is int and type(expected[cell]) is int
+                     and actual[cell] == expected[cell] for cell in bounds.PAIRS), message)
+
+
 def _strata(rows, outcomes, expected, total, key, values_key):
     indexed = {}
     for row in qual.array(rows, len(expected), len(expected)):
@@ -127,7 +137,7 @@ def _strata(rows, outcomes, expected, total, key, values_key):
             _margins(rebuilt, marginal)
             checks += _within(counts, bounds.intervals(marginal))
             aggregate.update(counts)
-        structure._same(dict(aggregate), dict(total), "native revision conditioned transition sum differs")
+        _same_matrix(aggregate, total, "native revision conditioned transition sum differs")
         checks += _within(aggregate, projected)
     return checks
 
@@ -192,7 +202,7 @@ def _view(partition, native, expected, arms):
             arm_counts, arm_checks = arm[domain]
             summed.update(arm_counts)
             checked += arm_checks
-        structure._same(dict(summed), dict(counts), "native exact revision disjoint arm transition sum differs")
+        _same_matrix(summed, counts, "native exact revision disjoint arm transition sum differs")
     return {
         "partition": partition,
         "target_arm_count": len(arms),
