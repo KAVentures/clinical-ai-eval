@@ -5,6 +5,7 @@ They neither authenticate GitHub nor demonstrate scientific qualification.
 """
 import copy
 import hashlib
+from pathlib import Path
 
 import pytest
 
@@ -215,7 +216,7 @@ def test_one_parent_commit_cannot_be_substituted_for_synthetic_merge(prepared):
     i = p["identity"]
     i["checkout_sha"] = i["base_sha"]
     i["checkout_tree_sha"] = git(prepared[0], "rev-parse", i["base_sha"] + "^{tree}")
-    with pytest.raises(ValueError, match="checkout parents differ"):
+    with pytest.raises(ValueError, match="local merge parents differ"):
         combined.checkout_binding(prepared[0], p)
 
 
@@ -483,3 +484,32 @@ def test_source_binding_refuses_incomplete_claim_even_when_native_arithmetic_is_
     with pytest.raises(ValueError):
         combined._source_payload_binding(prepared[0], binding, docs,
                                         {"core": result["core_release_id"], "signing": result["signing_release_id"]})
+
+
+@pytest.mark.parametrize("archive_flag", ["original-archive", "citation-archive", "payload-archive"])
+def test_cli_assess_missing_single_archive_retains_incomplete_observation(tmp_path, prepared, archive_flag):
+    _, full = paths(tmp_path, prepared)
+    index = full.index("--" + archive_flag)
+    del full[index:index + 2]
+    out = tmp_path / "incomplete.json"
+    assert combined.main(["assess", *full, "--output", str(out)]) == 3
+    result = gate.read_json(out)
+    assert result["payload"]["declared_source_and_ci_observations_complete"] is False
+    assert result["payload"]["integration_observation_blockers"]
+    verify = tmp_path / "verified-incomplete.json"
+    assert combined.main(["verify", *full, "--report", str(out), "--report-sha256",
+                          result["sha256"], "--output", str(verify)]) == 3
+    assert gate.read_json(verify) == result
+
+
+def test_cli_verify_refuses_retained_report_with_changed_payload_archive(tmp_path, prepared):
+    _, full = paths(tmp_path, prepared)
+    report = tmp_path / "retained.json"
+    value = observe(prepared)
+    gate.write_json(report, value)
+    archive_path = Path(full[full.index("--payload-archive") + 1])
+    archive_path.write_bytes(archive_path.read_bytes() + b"altered")
+    out = tmp_path / "refused.json"
+    assert combined.main(["verify", *full, "--report", str(report), "--report-sha256",
+                          value["sha256"], "--output", str(out)]) == 2
+    assert not out.exists()
