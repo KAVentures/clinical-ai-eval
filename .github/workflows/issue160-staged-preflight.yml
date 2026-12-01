@@ -1,0 +1,73 @@
+name: Issue 160 staged evidence preflight
+
+# This supplemental workflow runs only on the staging branch. It does
+# not replace the required main-target PR CI matrix or its wheel jobs.
+on:
+  push:
+    branches:
+      - integration/issue-160-private-replay-custody
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: issue160-staged-preflight-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  focused:
+    if: github.ref == 'refs/heads/integration/issue-160-private-replay-custody'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: native-replay
+            files: >-
+              tests_unit/test_issue160_private_combined_replay.py
+              tests_unit/test_issue160_ci_provider_export.py
+              tests_unit/test_issue160_native_replay_history.py
+              tests_unit/test_issue160_native_local_release_replay.py
+              tests_unit/test_issue160_native_provider_review.py
+          - group: review-journal
+            files: >-
+              tests_unit/test_issue160_private_review_notes.py
+              tests_unit/test_issue160_private_review_handoff.py
+              tests_unit/test_issue160_private_review_batch.py
+              tests_unit/test_issue160_private_review_snapshot.py
+              tests_unit/test_issue160_private_review_transition.py
+          - group: capability-and-tests
+            files: >-
+              tests_unit/test_issue160_native_capability_matrix.py
+              tests_unit/test_issue160_native_capability_worklist.py
+              tests_unit/test_issue160_retained_pytest_report.py
+              tests_unit/test_issue160_ci_pytest_matrix.py
+              tests_unit/test_issue160_ci_pytest_raw_replay.py
+              tests_unit/test_issue160_ci_pytest_transition.py
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install existing development dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+      - name: Compile staged evidence modules
+        run: python -m compileall -q tools tests_unit
+      - name: Collect focused tests
+        env:
+          FOCUSED_FILES: ${{ matrix.files }}
+        run: |
+          read -r -a tests <<< "$FOCUSED_FILES"
+          python -m pytest --collect-only -q "${tests[@]}"
+      - name: Run focused staged tests
+        env:
+          FOCUSED_FILES: ${{ matrix.files }}
+        run: |
+          read -r -a tests <<< "$FOCUSED_FILES"
+          python -m pytest -q "${tests[@]}"
