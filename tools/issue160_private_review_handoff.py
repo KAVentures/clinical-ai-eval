@@ -12,6 +12,7 @@ import argparse
 from pathlib import Path
 import sys
 
+from . import issue160_ci_evidence as ci
 from . import issue160_integration_gate as gate
 from . import issue160_private_combined_replay as bundle
 from . import issue160_private_review_notes as notes
@@ -154,12 +155,55 @@ def verify(value, pin, *inputs, authorized=False):
 def _handoff(value, pin):
     p = gate.open_envelope(value, HANDOFF, pin)
     gate.require(len(gate.canonical(value)) <= MAX_HANDOFF_BYTES, "handoff exceeds budget")
+    gate.fields(p, ("journal_sha256", "plan_sha256", "native_provider_review_sha256", "identity",
+                    "journal_event_count", "journal_head_sha256", "intended_reviewer_label",
+                    "selected_task_ids", "selected_tasks", "selected_task_count",
+                    "unselected_task_count", "private_custody_required", "independent_review_required",
+                    "closed_requirement_count", *FLAGS, "limitations"))
     for field in ("journal_sha256", "plan_sha256", "native_provider_review_sha256"):
         gate._digest(p[field])
+    ci._identity_fields(p["identity"])
+    count = p["journal_event_count"]
+    gate.require(type(count) is int and 0 <= count <= notes.MAX_EVENTS, "invalid handoff journal count")
+    if count:
+        gate._digest(p["journal_head_sha256"])
+    else:
+        gate.require(p["journal_head_sha256"] is None, "empty handoff journal must have no head")
     reviewer = notes._reviewer(p["intended_reviewer_label"])
     selected = _selection(p["selected_task_ids"])
-    same([row["task_id"] for row in p["selected_tasks"]], selected, "handoff task selection differs")
+    tasks = p["selected_tasks"]
+    gate.require(isinstance(tasks, list) and len(tasks) == len(selected), "handoff task roster differs")
+    all_active = set()
+    for row in tasks:
+        gate.fields(row, ("task_id", "kind", "subject", "source_context_sha256", "role_proposed",
+                          "active_note_sha256", "active_note_count", "active_disagreement_count",
+                          "active_followup_count", "independent_review_required"))
+        gate._digest(row["task_id"])
+        gate.require(row["kind"] in notes.TASK_KINDS and isinstance(row["subject"], dict),
+                     "invalid selected task kind or subject")
+        if row["source_context_sha256"] is not None:
+            gate._digest(row["source_context_sha256"])
+        notes._text(row["role_proposed"], 512)
+        same(row["independent_review_required"], True, "selected task review requirement differs")
+        active = row["active_note_sha256"]
+        gate.require(isinstance(active, list) and len(active) <= count, "invalid selected active note roster")
+        for digest in active:
+            gate._digest(digest)
+            gate.require(digest not in all_active, "duplicate selected active note")
+            all_active.add(digest)
+        same(row["active_note_count"], len(active), "selected active note count differs")
+        for key in ("active_disagreement_count", "active_followup_count"):
+            gate.require(type(row[key]) is int and 0 <= row[key] <= len(active),
+                         "selected note subtype count differs")
+        gate.require(row["active_disagreement_count"] + row["active_followup_count"] <= len(active),
+                     "selected note subtype counts exceed active notes")
+    gate.require(len(all_active) <= count, "selected note roster exceeds journal count")
+    same([row["task_id"] for row in tasks], selected, "handoff task selection differs")
     same(p["selected_task_count"], len(selected), "handoff task count differs")
+    gate.require(type(p["unselected_task_count"]) is int and
+                 0 <= p["unselected_task_count"] <= notes.MAX_TASKS - len(selected),
+                 "invalid unselected task count")
+    same(p["limitations"], list(LIMITATIONS), "handoff limitations differ")
     gate.require(p["private_custody_required"] is True and p["independent_review_required"] is True
                  and type(p["closed_requirement_count"]) is int and p["closed_requirement_count"] == 0
                  and all(p[key] is False for key in FLAGS), "handoff claims unestablished authority")
