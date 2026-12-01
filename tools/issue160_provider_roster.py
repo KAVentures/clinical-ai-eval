@@ -361,6 +361,9 @@ def _proposed_roster(frozen, identity, after, observations, stable):
         return None, "no_other_open_prs_native_roster_requires_nonempty_scope"
     if len(numbers) > audit.MAX_BRANCHES:
         return None, "open_pr_count_exceeds_native_roster_limit"
+    if any(not _same_repo(observations[n]["detail"]["head"]["repository"],
+                          observations[n]["detail"]["base"]["repository"]) for n in numbers):
+        return None, "external_head_repository_requires_independent_scope_review"
     branches = [_frozen_row(observations[n]["detail"]) for n in numbers]
     proposed = audit.normalize({
         "schema": audit.ROSTER,
