@@ -142,7 +142,7 @@ def _read_regular(path, maximum):
     return raw
 
 
-def _read_directory(directory):
+def _read_directory(directory, *, from_ci_export=False):
     root = Path(directory)
     gate.require(root.is_dir() and not root.is_symlink(), "private replay directory required")
     entries = {}
@@ -153,7 +153,14 @@ def _read_directory(directory):
         gate.require(entry.name != MANIFEST_NAME and entry.name not in entries,
                      "unexpected private replay input")
         entries[entry.name] = entry
-    names = _names(list(entries))
+    if from_ci_export:
+        generated = {"run.json", "jobs.json", "artifacts.json"}
+        gate.require(not generated & set(entries) and set(CI_EXPORT_NAMES) <= set(entries),
+                     "CI export assembly requires provenance and forbids preexisting generated inputs")
+        _names([*entries, *generated])
+        names = sorted(entries)
+    else:
+        names = _names(list(entries))
     result, total = {}, 0
     for name in names:
         raw = _read_regular(entries[name], min(_limit(name), MAX_AGGREGATE - total))
@@ -297,6 +304,41 @@ def build(members, pins, *, authorized=False):
     return manifest, data
 
 
+def build_from_ci_export(members, pins, *, authorized=False):
+    """Derive exact native inputs from a replayed two-pass CI export receipt.
+
+    The caller must supply a source/plan directory and both independently
+    pinned CI provenance documents. Never overwrite pre-existing run, job
+    or artifact inputs, because that would silently alter a retained package.
+    A retained combined report, if included, must later reproduce using
+    these exact derived documents.
+    """
+    gate.require(authorized is True, "explicit private package authorization required")
+    generated = ("run.json", "jobs.json", "artifacts.json")
+    gate.require(not set(generated) & set(members) and set(CI_EXPORT_NAMES) <= set(members),
+                 "CI export assembly requires provenance and forbids preexisting generated inputs")
+    _names([*members, *generated])
+    pins = _pins(pins, OPTIONAL_REPORT in members, True)
+    # Enforce input budgets before decoding any provenance documents.
+    total = 0
+    for name, raw in members.items():
+        gate.require(isinstance(raw, bytes) and 0 < len(raw) <= _limit(name),
+                     "private replay member length differs")
+        total += len(raw)
+        gate.require(total <= MAX_AGGREGATE, "private replay aggregate budget exceeded")
+    plan = _json(members["ci-plan.json"])
+    raw_export = _json(members[CI_EXPORT_NAMES[0]])
+    observed = _json(members[CI_EXPORT_NAMES[1]])
+    result = exporter.verify(observed, pins[CI_EXPORT_PINS[1]], plan,
+                             pins["citation_ci_plan_sha256"], raw_export, pins[CI_EXPORT_PINS[0]])
+    projection = result["payload"]["normalized_native_inputs"]
+    gate.require(projection is not None, "CI export provenance has no consistent native inputs")
+    enriched = dict(members)
+    for name in generated:
+        enriched[name] = gate.canonical(projection[name[:-5]]) + b"\n"
+    return build(enriched, pins, authorized=True)
+
+
 def _member_info(entry):
     name = entry.filename
     gate.require(entry.orig_filename == name and not entry.is_dir() and
@@ -434,9 +476,10 @@ def _write_private(path, raw):
 def parser():
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest="action", required=True)
-    create = sub.add_parser("build")
-    for key in ("directory", "semantic-pins", "output"):
-        create.add_argument("--" + key, required=True)
+    for action in ("build", "build-from-ci-export"):
+        create = sub.add_parser(action)
+        for key in ("directory", "semantic-pins", "output"):
+            create.add_argument("--" + key, required=True)
     for action in ("replay", "verify"):
         command = sub.add_parser(action)
         for key in ("repository", "package", "manifest-sha256", "output"):
@@ -453,10 +496,12 @@ def parser():
 def main(argv=None):
     a = parser().parse_args(argv)
     try:
-        if a.action == "build":
+        if a.action in ("build", "build-from-ci-export"):
             target = _target(a.output, a.directory)
-            manifest, raw = build(_read_directory(a.directory), gate.read_json(a.semantic_pins),
-                                  authorized=a.confirm_private_custody)
+            derived = a.action == "build-from-ci-export"
+            maker = build_from_ci_export if derived else build
+            manifest, raw = maker(_read_directory(a.directory, from_ci_export=derived),
+                                  gate.read_json(a.semantic_pins), authorized=a.confirm_private_custody)
             _write_private(target, raw)
             print(manifest["sha256"])
             print(_sha(raw))
