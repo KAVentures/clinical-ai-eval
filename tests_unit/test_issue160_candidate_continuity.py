@@ -1,13 +1,11 @@
 """Continuity tests use synthetic Git objects and provider exports only."""
-import copy
-
 import pytest
 
 from tools import issue160_candidate_continuity as continuity
 from tools import issue160_combined_candidate_evidence as combined
 from tools import issue160_integration_gate as gate
 from tests_unit.test_issue160_combined_candidate_evidence import prepared, observe, reseal
-from tests_unit.test_issue160_citation_traceability import git
+from tests_unit.test_issue160_citation_traceability import graph, git
 
 
 @pytest.fixture
