@@ -379,9 +379,9 @@ def _execute(a):
         if a.action == "verify":
             gate._digest(a.report_sha256)
             prior = gate.read_json(a.report)
-            payload = gate.open_envelope(prior, REPORT, a.report_sha256)
-            _same(payload["plan_sha256"], a.plan_sha256, "combined observation belongs to different plan")
-            gate.require(all(payload[k] is False for k in FLAGS), "combined observation claims unestablished authority")
+            prior_payload = gate.open_envelope(prior, REPORT, a.report_sha256)
+            _same(prior_payload["plan_sha256"], a.plan_sha256, "combined observation belongs to different plan")
+            gate.require(all(prior_payload[k] is False for k in FLAGS), "combined observation claims unestablished authority")
         plan = gate.read_json(a.plan)
         _header(plan, a.plan_sha256)
     baseline = tuple(item for key in ("checklist", "mapping", "spec")
