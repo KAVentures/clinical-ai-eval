@@ -17,6 +17,9 @@ environment requires the usual `.[dev]` dependencies.
 It first rechecks the approved core wheelhouse and installed release
 using the original offline release verifier, and requires the source
 checkout HEAD to agree with the approved release's source commit.
+Tracked changes to the source reference and fixture code are refused,
+and source fixture assertions must be enabled. This does not detect
+arbitrary untracked code or authenticate local executables.
 It also probes the installed interpreter prefix, isolated import flag,
 and the actual application module origins. A passing probe is not a
 cryptographic attestation of installed executable bytes.
@@ -74,7 +77,9 @@ all 43 stage outcomes per synthetic scope. Refusal stages carry no
 success receipt. The report does not include filesystem paths, full
 review text, source case content, raw CLI logs or provider data.
 A failed or incomplete rehearsal refuses and does not publish a passing
-report. The validator checks the complete fixed roster and authority
+report. The validator checks positive review, brief and continuity replay
+commitments against their original stage pins. It also checks the
+complete fixed roster and authority
 boundaries; it is not evidence that a forged report was actually run.
 The actual CI process and independent artifact custody remain separate.
 

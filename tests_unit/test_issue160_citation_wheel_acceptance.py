@@ -22,6 +22,15 @@ def digest(value):
     return gate.digest({"synthetic": value})
 
 
+def original_stage(name):
+    if name.endswith("-verify-review"):
+        return name.replace("-verify-review", "-review")
+    if "-verify-brief-" in name:
+        return name.replace("-verify-brief-", "-brief-")
+    return {"verify-continuity": "compare-continuity",
+            "verify-selection-change": "disclose-selection-change"}.get(name, name)
+
+
 def make_report():
     return gate.seal(acceptance.SCHEMA, {
         "release_id": digest("release"), "source_commit": "a" * 40,
@@ -32,7 +41,7 @@ def make_report():
             {"scope": scope, "stages": [
                 {"stage": name,
                  "state": "expected_refusal" if name in acceptance.REFUSALS else "passed",
-                 "receipt_sha256": None if name in acceptance.REFUSALS else digest([scope, name])}
+                 "receipt_sha256": None if name in acceptance.REFUSALS else digest([scope, original_stage(name)])}
                 for name in acceptance.SCOPE_STAGES
             ]} for scope in acceptance.SCOPES
         ],
@@ -420,3 +429,53 @@ def test_selection_change_refusal_is_required_even_if_positive_stages_pass():
         {"stage": "strict-selection-change-refused", "state": "passed", "receipt_sha256": digest("bad")}))
     with pytest.raises(ValueError, match="expected refusal"):
         acceptance.validate(bad, bad["sha256"])
+
+
+@pytest.mark.parametrize("stage", [
+    "initial-verify-review", "extended-verify-review", "unselected-verify-review",
+    "initial-verify-brief-overview", "initial-verify-brief-complete",
+    "extended-verify-brief-overview", "extended-verify-brief-complete",
+    "verify-continuity", "verify-selection-change",
+])
+def test_resealed_success_must_reproduce_same_stage_commitment(stage):
+    def edit(payload):
+        row = next(r for r in payload["scopes"][0]["stages"] if r["stage"] == stage)
+        row["receipt_sha256"] = digest("different replay")
+    forged = mutate(make_report(), edit)
+    with pytest.raises(ValueError, match="replay commitment differs"):
+        acceptance.validate(forged, forged["sha256"])
+
+
+@pytest.mark.parametrize("status", [1, 2, 128])
+def test_tracked_source_changes_or_git_errors_refuse_before_installed_code(monkeypatch, status):
+    monkeypatch.setattr(acceptance.offline_release, "verify", lambda *a: {"source_commit": "a"*40})
+    seen = []
+    def git(args, **kw):
+        seen.append(args)
+        if args[1] == "rev-parse":
+            return subprocess.CompletedProcess(args, 0, "a"*40+"\n", "")
+        return subprocess.CompletedProcess(args, status, b"", b"")
+    monkeypatch.setattr(subprocess, "run", git)
+    monkeypatch.setattr(acceptance.offline_release, "check_install", lambda *a: pytest.fail("installed code ran"))
+    with pytest.raises(ValueError, match="tracked synthetic source checkout differs"):
+        acceptance.run("unused", digest("release"), "unused", "a"*40, confirmed=True)
+    assert seen == [
+        ["git", "rev-parse", "HEAD"],
+        ["git", "diff", "--no-ext-diff", "--no-textconv", "--quiet", "a"*40,
+         "--", "caeval", "tests_unit", "tools"],
+    ]
+
+
+def test_clean_tracked_source_checkout_preflight_uses_exact_retained_commit(monkeypatch):
+    calls = []
+    def git(args, **kw):
+        calls.append((args, kw))
+        if args[1] == "rev-parse":
+            return subprocess.CompletedProcess(args, 0, "a"*40+"\n", "")
+        return subprocess.CompletedProcess(args, 0, b"", b"")
+    monkeypatch.setattr(subprocess, "run", git)
+    acceptance._check_source_checkout("a"*40)
+    assert len(calls) == 2
+    assert all(kw["cwd"] == acceptance.ROOT for _, kw in calls)
+    assert calls[1][1]["stdin"] == subprocess.DEVNULL
+    assert calls[1][1]["timeout"] == 30

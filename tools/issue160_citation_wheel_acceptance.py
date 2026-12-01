@@ -479,7 +479,38 @@ def validate(receipt, pin):
             else:
                 gate.require(stage["state"] == "passed", "citation acceptance stage not passed")
                 gate._digest(stage["receipt_sha256"])
+        pins = {stage["stage"]: stage["receipt_sha256"] for stage in row["stages"]}
+        for phase in ("initial", "extended", "unselected"):
+            gate.require(pins[phase + "-review"] == pins[phase + "-verify-review"],
+                         "citation review replay commitment differs")
+        for phase in ("initial", "extended"):
+            for mode in ("overview", "complete"):
+                gate.require(pins[phase + "-brief-" + mode] == pins[phase + "-verify-brief-" + mode],
+                             "citation brief replay commitment differs")
+        for first, checked in (("compare-continuity", "verify-continuity"),
+                               ("disclose-selection-change", "verify-selection-change")):
+            gate.require(pins[first] == pins[checked], "citation continuity replay commitment differs")
     return p
+
+
+def _check_source_checkout(source_commit):
+    """Refuse tracked edits to the trusted source fixture/reference code.
+
+    This is a local checkout consistency check, not source authentication.
+    Generated ignored build files may exist. Untracked code or compromised
+    local executables are outside the assurance of this check.
+    """
+    gate._oid(source_commit, "sha1")
+    gate.require(sys.flags.optimize == 0, "source fixture assertions must remain enabled")
+    observed = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, check=True,
+                              capture_output=True, text=True, timeout=10).stdout.strip()
+    gate.require(observed == source_commit, "synthetic source checkout commit differs")
+    changed = subprocess.run(
+        ["git", "diff", "--no-ext-diff", "--no-textconv", "--quiet", source_commit,
+         "--", "caeval", "tests_unit", "tools"],
+        cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, timeout=30,
+    )
+    gate.require(changed.returncode == 0, "tracked synthetic source checkout differs")
 
 
 def run(bundle, release_id, installed, source_commit, timeout=120, *, confirmed=False):
@@ -492,9 +523,7 @@ def run(bundle, release_id, installed, source_commit, timeout=120, *, confirmed=
     # Reject an installation/checkout mismatch before executing installed code.
     manifest = offline_release.verify(bundle, release_id)
     gate.require(manifest["source_commit"] == source_commit, "approved citation source commit differs")
-    observed = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, check=True,
-                              capture_output=True, text=True, timeout=10).stdout.strip()
-    gate.require(observed == source_commit, "synthetic source checkout commit differs")
+    _check_source_checkout(source_commit)
     check = offline_release.check_install(bundle, release_id, installed)
     gate.require(check["source_commit"] == source_commit and check["rechecked"] is True,
                  "approved citation installation differs")
