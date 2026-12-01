@@ -296,7 +296,7 @@ def extend(repository, prior, prior_pin, prior_plan, prior_plan_pin,
     preflight(current_plan, current_plan_pin, observations)
     verify(prior, prior_pin, repository, prior_plan, prior_plan_pin, observations[:n])
     current = capture(repository, current_plan, current_plan_pin, observations)
-    return gate.seal(EXTENSION, {
+    result = gate.seal(EXTENSION, {
         "prior_plan_sha256": prior_plan_pin,
         "prior_history_sha256": prior_pin,
         "current_plan_sha256": current_plan_pin,
@@ -310,6 +310,8 @@ def extend(repository, prior, prior_pin, prior_plan, prior_plan_pin,
         **{flag: False for flag in FLAGS},
         "limitations": list(LIMITATIONS),
     })
+    gate.require(len(gate.canonical(result)) < gate.MAX_DOC_BYTES, "history extension exceeds limit")
+    return result
 
 
 def verify_extension(receipt, pin, *inputs):
