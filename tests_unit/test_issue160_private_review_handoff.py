@@ -343,3 +343,69 @@ def test_cli_handoff_response_and_import(ready, journal, tmp_path, capsys):
     for refused in (output, directory / "forbidden.json", native[0][0] / "forbidden.json"):
         assert handoff.main(["propose-import", *flags, *import_flags, "--output", str(refused)]) == 2
     assert "Collect a fresh provider observation." not in capsys.readouterr().out
+
+
+
+@pytest.mark.parametrize("mode", [
+    "unknown_field", "bad_identity", "boolean_count", "missing_head", "empty_with_head",
+    "unlisted_task", "extra_task_field", "bad_task_kind", "bad_context",
+    "duplicate_active_note", "wrong_active_count", "excess_disagreement",
+    "excess_subtype_sum", "negative_unselected_count", "changed_limitations",
+])
+def test_recipient_side_handoff_shape_refuses_malformed_independent_input(ready, mode):
+    _, receipt = ready
+
+    def change(p):
+        row = p["selected_tasks"][0]
+        if mode == "unknown_field":
+            p["unrelated_private_data"] = "not allowed"
+        elif mode == "bad_identity":
+            p["identity"]["head_sha"] = "HEAD"
+        elif mode == "boolean_count":
+            p["journal_event_count"] = True
+        elif mode == "missing_head":
+            p["journal_head_sha256"] = None
+        elif mode == "empty_with_head":
+            p["journal_event_count"] = 0
+        elif mode == "unlisted_task":
+            row["task_id"] = "f"*64
+        elif mode == "extra_task_field":
+            row["note_body"] = "must not appear in handoff"
+        elif mode == "bad_task_kind":
+            row["kind"] = "approval"
+        elif mode == "bad_context":
+            row["source_context_sha256"] = "HEAD"
+        elif mode == "duplicate_active_note":
+            row["active_note_sha256"].append(row["active_note_sha256"][0])
+            row["active_note_count"] += 1
+        elif mode == "wrong_active_count":
+            row["active_note_count"] = 999
+        elif mode == "excess_disagreement":
+            row["active_disagreement_count"] = 999
+        elif mode == "excess_subtype_sum":
+            row["active_disagreement_count"] = len(row["active_note_sha256"])
+            row["active_followup_count"] = len(row["active_note_sha256"])
+        elif mode == "negative_unselected_count":
+            p["unselected_task_count"] = -1
+        else:
+            p["limitations"] = []
+    bad = reseal(receipt, change)
+    with pytest.raises(ValueError):
+        handoff.seal_response(bad, bad["sha256"], "reviewer-c",
+                              response_rows(receipt), authorized=True)
+
+
+def test_empty_journal_handoff_accepts_observation_but_not_disagreement(native):
+    journal = capture(native, [])
+    ident = task(native[2], "dependency_branch")
+    receipt = handoff.capture(journal, journal["sha256"], [ident], "reviewer-c",
+                              capture_args(native, []), authorized=True)
+    assert receipt["payload"]["journal_head_sha256"] is None
+    assert receipt["payload"]["journal_event_count"] == 0
+    row = {"task_id": ident, "action": "observation", "note": "Synthetic initial observation.",
+           "evidence_references": [], "responds_to_event_sha256": None}
+    result = seal(receipt, [row])
+    assert result["payload"]["observation_count"] == 1
+    row["action"] = "disagreement"
+    with pytest.raises(ValueError, match="requires an active prior note"):
+        seal(receipt, [row])
