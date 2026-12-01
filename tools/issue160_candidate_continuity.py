@@ -143,6 +143,8 @@ def _snapshot(repository, report, pin):
                  and p["master_requirements_without_source_anchors_remain_open"] is True
                  and _count(p["closed_requirement_count"]) == 0,
                  "observation cannot close master requirements")
+    gate.require(p["checkout_binding"]["source_candidate_commit"] in (ident["head_sha"], ident["checkout_sha"]),
+                 "invalid retained source candidate")
     binding = combined.checkout_binding(repository, {
         "identity": ident, "source_candidate_commit": p["checkout_binding"]["source_candidate_commit"]})
     _same(binding, p["checkout_binding"], "retained checkout binding differs from local Git")
