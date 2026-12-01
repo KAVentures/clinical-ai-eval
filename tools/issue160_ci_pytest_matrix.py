@@ -20,7 +20,7 @@ import zipfile
 
 from . import issue160_capability_gate as cap
 from . import issue160_ci_evidence as ci
-from . import issue160_combined_candidate_evidence as combined
+from . import issue160_independent_replay as independent
 from . import issue160_integration_gate as gate
 from . import issue160_native_capability_matrix as matrix
 from . import issue160_private_combined_replay as bundle
@@ -74,9 +74,7 @@ def artifact_name(identity, version):
 
 def _checkout(repository, identity):
     i = ci._identity_fields(identity)
-    tree_oid, parents = ci._git_headers(repository, i["checkout_sha"])
-    same(tree_oid, i["checkout_tree_sha"], "local test checkout tree differs")
-    same(parents, [i["base_sha"], i["head_sha"]], "local test checkout parents differ")
+    independent.local_merge_identity(repository, i)
     git = gate.Git(repository)
     gate.require(git.object_format == "sha1", "GitHub checkout requires SHA-1")
     tree = git.tree(i["checkout_sha"])
