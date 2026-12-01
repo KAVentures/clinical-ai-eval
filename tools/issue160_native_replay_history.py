@@ -19,6 +19,7 @@ from . import issue160_private_combined_replay as bundle
 
 PLAN = "issue160-native-replay-history-plan/1"
 REPORT = "issue160-native-replay-history/1"
+EXTENSION = "issue160-native-replay-history-extension/1"
 MAX_PACKAGES = 12
 MAX_TOTAL_PACKAGE_BYTES = 768 * 1024 * 1024
 FLAGS = tuple(sorted(set(history.FLAGS) | set(worklist.FLAGS) | set(bundle.FLAGS) | {
@@ -209,17 +210,115 @@ def verify(report, pin, *inputs, authorized=False):
     return result
 
 
+def _extension_plans(prior_plan, prior_plan_pin, current_plan, current_plan_pin):
+    old = _plan(prior_plan, prior_plan_pin)
+    new = _plan(current_plan, current_plan_pin)
+    same(old["scope"], new["scope"], "native history extension scope differs")
+    count = len(old["package_roster"])
+    gate.require(len(new["package_roster"]) > count, "native history extension must append packages")
+    same(old["package_roster"], new["package_roster"][:count],
+         "native history extension changes retained package prefix")
+    old_canonical = old["canonical_history_plan"]["payload"]
+    new_canonical = new["canonical_history_plan"]["payload"]
+    same(old_canonical["scope"], new_canonical["scope"], "canonical history extension scope differs")
+    same(old_canonical["observation_sha256"], new_canonical["observation_sha256"][:count],
+         "canonical history extension changes retained observation prefix")
+    return old, new, count
+
+
+def extend(repository, prior, prior_pin, prior_plan, prior_plan_pin,
+           current_plan, current_plan_pin, read_package, *, authorized=False):
+    """Replay the whole historical prefix and prove the append is exact.
+
+    A retained package commitment includes bytes, manifest, and prior
+    native observation. A matching summary is insufficient if any of those
+    commitments changed. Do not silently rewrite corrected historical
+    inputs; create and independently review a separate history instead.
+    """
+    gate.require(authorized is True, "explicit private history replay authorization required")
+    old, new, count = _extension_plans(prior_plan, prior_plan_pin, current_plan, current_plan_pin)
+    retained = gate.open_envelope(prior, REPORT, prior_pin)
+    same(retained["plan_sha256"], prior_plan_pin, "retained native history belongs to different plan")
+    same(retained["scope"], old["scope"], "retained native history scope differs")
+    same(retained["package_count"], count, "retained native history package count differs")
+    gate.require(all(retained[key] is False for key in FLAGS), "retained native history claims unestablished authority")
+    # Check every byte commitment before replaying either the old history
+    # or the expanded one. The new capture also checks the bytes again.
+    _preflight(read_package, new["package_roster"])
+    replayed = capture(repository, prior_plan, prior_plan_pin, read_package, authorized=True)
+    same(replayed, prior, "retained native history does not reproduce")
+    current = capture(repository, current_plan, current_plan_pin, read_package, authorized=True)
+    now = current["payload"]
+    before = retained["native_replay_observations"]
+    after = now["native_replay_observations"]
+    same(before, after[:count], "native replay extension changes earlier replay receipts")
+    # The canonical history is already recomputed from native observations
+    # by capture. Check its ordered prefix, not its aggregate blocker
+    # history, which correctly changes as more observations arrive.
+    prior_native = retained["canonical_history"]["payload"]
+    next_native = now["canonical_history"]["payload"]
+    same(prior_native["observation_sha256"], next_native["observation_sha256"][:count],
+         "canonical observation history prefix differs")
+    same(prior_native["observations"], next_native["observations"][:count],
+         "canonical observation rows differ in preserved prefix")
+    same(prior_native["transitions"], next_native["transitions"][:count - 1],
+         "canonical transition rows differ in preserved prefix")
+    result = gate.seal(EXTENSION, {
+        "prior_plan_sha256": prior_plan_pin,
+        "prior_history_sha256": prior_pin,
+        "current_plan_sha256": current_plan_pin,
+        "current_history_sha256": current["sha256"],
+        "prior_canonical_history_sha256": retained["canonical_history_sha256"],
+        "current_canonical_history_sha256": now["canonical_history_sha256"],
+        "prior_package_count": count,
+        "appended_package_count": len(new["package_roster"]) - count,
+        "preserved_native_replay_receipt_sha256": [row["native_replay_report_sha256"] for row in before],
+        "retained_prefix_independently_recomputed": True,
+        "current_history": current,
+        "latest_observation_complete": now["latest_observation_complete"],
+        "private_custody_required": True,
+        "independent_review_required": True,
+        "closed_requirement_count": 0,
+        **{flag: False for flag in FLAGS},
+        "limitations": list(LIMITATIONS),
+    })
+    gate.require(len(gate.canonical(result)) <= gate.MAX_DOC_BYTES, "native history extension exceeds limit")
+    return result
+
+
+def extend_directory(repository, prior, prior_pin, prior_plan, prior_plan_pin,
+                     current_plan, current_plan_pin, directory, *, authorized=False):
+    gate.require(authorized is True, "explicit private history replay authorization required")
+    _, new, _ = _extension_plans(prior_plan, prior_plan_pin, current_plan, current_plan_pin)
+    paths = _files(directory, new["package_roster"])
+    return extend(repository, prior, prior_pin, prior_plan, prior_plan_pin,
+                  current_plan, current_plan_pin,
+                  lambda index: bundle._read_regular(paths[index], bundle.MAX_PACKAGE),
+                  authorized=True)
+
+
+def verify_extension(report, pin, *inputs, authorized=False):
+    gate.require(authorized is True, "explicit private history replay authorization required")
+    gate.open_envelope(report, EXTENSION, pin)
+    result = extend_directory(*inputs, authorized=True)
+    same(report, result, "native replay history extension does not reproduce")
+    return result
+
+
 def parser():
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest="action", required=True)
     init = sub.add_parser("freeze")
     for key in ("scope", "roster", "output"):
         init.add_argument("--" + key, required=True)
-    for action in ("capture", "verify"):
+    for action in ("capture", "verify", "extend", "verify-extension"):
         command = sub.add_parser(action)
         for key in ("repository", "plan", "plan-sha256", "packages", "output"):
             command.add_argument("--" + key, required=True)
-        if action == "verify":
+        if action in ("extend", "verify-extension"):
+            for key in ("prior", "prior-sha256", "prior-plan", "prior-plan-sha256"):
+                command.add_argument("--" + key, required=True)
+        if action in ("verify", "verify-extension"):
             command.add_argument("--report", required=True)
             command.add_argument("--report-sha256", required=True)
     for cmd in sub.choices.values():
@@ -237,10 +336,19 @@ def main(argv=None):
             target = bundle._target(a.output, a.repository, a.packages)
             plan = gate.read_json(a.plan)
             inputs = (a.repository, plan, a.plan_sha256, a.packages)
-            result = (capture_directory(*inputs, authorized=a.confirm_private_custody)
-                      if a.action == "capture" else
-                      verify(gate.read_json(a.report), a.report_sha256, *inputs,
-                             authorized=a.confirm_private_custody))
+            if a.action == "capture":
+                result = capture_directory(*inputs, authorized=a.confirm_private_custody)
+            elif a.action == "verify":
+                result = verify(gate.read_json(a.report), a.report_sha256, *inputs,
+                                authorized=a.confirm_private_custody)
+            else:
+                extension = (a.repository, gate.read_json(a.prior), a.prior_sha256,
+                             gate.read_json(a.prior_plan), a.prior_plan_sha256,
+                             plan, a.plan_sha256, a.packages)
+                result = (extend_directory(*extension, authorized=a.confirm_private_custody)
+                          if a.action == "extend" else
+                          verify_extension(gate.read_json(a.report), a.report_sha256, *extension,
+                                           authorized=a.confirm_private_custody))
         gate.write_json(target, result)
         print(result["sha256"])
         if a.action == "freeze":
