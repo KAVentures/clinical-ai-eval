@@ -76,6 +76,36 @@ The private filesystem readers require independent pins and exact
 rosters. No raw clinical or source transport directory is opened in
 this review operation, and no scientific replay is established.
 
+## Human-readable companion
+
+Use the same pinned dossier inputs with the `brief` command, and
+`--view-mode overview` or `--view-mode complete`. The output is a
+private JSON receipt containing deterministic plain text in
+`payload.text`, suitable for display by a local approved viewer.
+The default overview includes all pair/partition/arm/domain aggregate
+rows and historical views, exact native matrices when supplied, and
+explicitly counts conditioned strata omitted from the text. The
+complete mode includes every fixed evaluator and fixed policy stratum,
+including its own reference margins, transition constraints and
+disclosed exact native matrix if available. The structured review
+remains the complete underlying projection.
+
+```sh
+python -m caeval.citation_retained_detached_workflow_review_cli brief \
+  --plan "$RETAINED_PLAN" --plan-pin "$PLAN_PIN" \
+  --dossier-dir "$PRIVATE_DOSSIER" --index-pin "$INDEX_PIN" \
+  --view-mode overview --out "$PRIVATE_BRIEF"
+```
+
+Use `verify-brief` with the same mode, `--receipt "$PRIVATE_BRIEF"`
+and independent `--receipt-pin "$BRIEF_PIN"` to reproduce the text.
+The brief refuses excessive text rather than silently truncating
+rows. No clinical passages or source case contents are rendered;
+opaque identifiers and small counts remain restricted. The CLI
+does not print the report to stdout or make it public. Exact
+disclosed counts are not independently replayed clinical evidence,
+and a completed aggregate search is not a clinical validation.
+
 ## Installed interface inventory and synthetic acceptance
 
 ```sh
