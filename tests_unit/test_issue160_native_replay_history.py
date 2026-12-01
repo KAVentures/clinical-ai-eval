@@ -219,3 +219,126 @@ def test_resealed_native_history_cannot_promote_authority(series, tmp_path):
     forged = reseal(value, lambda p: p.update(merge_authorized=True))
     with pytest.raises(ValueError, match="does not reproduce"):
         native.verify(forged, forged["sha256"], root, plan, pin, directory, authorized=True)
+
+
+
+@pytest.fixture
+def appendable(series):
+    root, scope, first, second = series
+    old = native.freeze(scope, [first[0]])
+    new = native.freeze(scope, [first[0], second[0]])
+    raw = [first[1], second[1]]
+    prior = native.capture(root, old, old["sha256"], lambda index: raw[index], authorized=True)
+    return root, prior, prior["sha256"], old, old["sha256"], new, new["sha256"], raw
+
+
+def append(args):
+    return native.extend(*args[:-1], lambda i: args[-1][i], authorized=True)
+
+
+def test_native_extension_replays_exact_retained_prefix(appendable):
+    result = append(appendable)
+    p = result["payload"]
+    assert p["prior_history_sha256"] == appendable[2]
+    assert p["prior_plan_sha256"] == appendable[4]
+    assert p["current_plan_sha256"] == appendable[6]
+    assert p["prior_package_count"] == 1
+    assert p["appended_package_count"] == 1
+    assert p["retained_prefix_independently_recomputed"]
+    assert p["current_history"]["payload"]["package_count"] == 2
+    assert p["current_history"]["payload"]["native_replay_observations"][:1] == (
+        appendable[1]["payload"]["native_replay_observations"])
+    assert not p["latest_observation_complete"]
+    assert all(p[k] is False for k in native.FLAGS)
+    assert p["closed_requirement_count"] == 0
+
+
+def test_native_extension_rejects_reordering_before_package_access(appendable):
+    root, prior, pin, old, old_pin, new, _, raw = appendable
+    reversed_plan = native.freeze(new["payload"]["scope"], list(reversed(new["payload"]["package_roster"])))
+    with pytest.raises(ValueError, match="changes retained package prefix"):
+        native.extend(root, prior, pin, old, old_pin, reversed_plan, reversed_plan["sha256"],
+                      lambda i: pytest.fail("package read for invalid prefix"), authorized=True)
+
+
+def test_native_extension_rejects_unchanged_plan(appendable):
+    root, prior, pin, old, old_pin, _, _, _ = appendable
+    with pytest.raises(ValueError, match="must append"):
+        native.extend(root, prior, pin, old, old_pin, old, old_pin,
+                      lambda i: pytest.fail("unchanged plan read packages"), authorized=True)
+
+
+def test_native_extension_rejects_repackaged_historical_bytes(appendable):
+    root, prior, pin, old, old_pin, new, _, _ = appendable
+    records = [dict(row) for row in new["payload"]["package_roster"]]
+    records[0]["package_sha256"] = "e"*64
+    changed = native.freeze(new["payload"]["scope"], records)
+    with pytest.raises(ValueError, match="changes retained package prefix"):
+        native.extend(root, prior, pin, old, old_pin, changed, changed["sha256"],
+                      lambda i: pytest.fail("repackaged prefix read"), authorized=True)
+
+
+def test_native_extension_does_not_accept_resealed_prior(appendable):
+    root, prior, _, old, old_pin, new, new_pin, raw = appendable
+    forged = reseal(prior, lambda p: p.update(aggregate_package_bytes=1))
+    with pytest.raises(ValueError, match="retained native history does not reproduce"):
+        native.extend(root, forged, forged["sha256"], old, old_pin, new, new_pin,
+                      lambda i: raw[i], authorized=True)
+
+
+def test_native_extension_preflights_new_bytes_before_replaying_old(appendable, monkeypatch):
+    args = list(appendable)
+    args[-1] = [args[-1][0], args[-1][1] + b"alteration"]
+    monkeypatch.setattr(native, "capture", lambda *a, **k: pytest.fail("replay before all byte pins"))
+    with pytest.raises(ValueError, match="package digest differs"):
+        append(args)
+
+
+def test_native_extension_rejects_wrong_scope_before_package_access(appendable):
+    root, prior, pin, old, old_pin, new, _, _ = appendable
+    changed = native.freeze(dict(new["payload"]["scope"], pr_number=999), new["payload"]["package_roster"])
+    with pytest.raises(ValueError, match="extension scope differs"):
+        native.extend(root, prior, pin, old, old_pin, changed, changed["sha256"],
+                      lambda i: pytest.fail("wrong scope accessed package"), authorized=True)
+
+
+def test_native_extension_rejects_unconfirmed_custody(appendable):
+    args = appendable
+    with pytest.raises(ValueError, match="authorization"):
+        native.extend(*args[:-1], lambda i: pytest.fail("unconfirmed access"))
+
+
+def test_native_extension_verification_and_cli(appendable, tmp_path, capsys):
+    root, prior, prior_pin, old, old_pin, new, new_pin, raw = appendable
+    directory = tmp_path / "extended"
+    write_packages(directory, raw)
+    prior_path = tmp_path / "prior.json"
+    old_path = tmp_path / "old.json"
+    new_path = tmp_path / "new.json"
+    for path, value in ((prior_path, prior), (old_path, old), (new_path, new)):
+        gate.write_json(path, value)
+    flags = ["--repository", str(root), "--prior", str(prior_path), "--prior-sha256", prior_pin,
+             "--prior-plan", str(old_path), "--prior-plan-sha256", old_pin,
+             "--plan", str(new_path), "--plan-sha256", new_pin, "--packages", str(directory),
+             "--confirm-private-custody"]
+    out = tmp_path / "extension.json"
+    assert native.main(["extend", *flags, "--output", str(out)]) == 3
+    value = gate.read_json(out)
+    assert value == append(appendable)
+    verified = tmp_path / "verified-extension.json"
+    assert native.main(["verify-extension", *flags, "--report", str(out),
+                        "--report-sha256", value["sha256"], "--output", str(verified)]) == 3
+    assert gate.read_json(verified) == value
+    assert native.main(["extend", *flags, "--output", str(directory / "forbidden.json")]) == 2
+    assert str(root) not in capsys.readouterr().out
+
+
+def test_native_extension_refuses_resealed_review_authority(appendable, tmp_path):
+    root, prior, prior_pin, old, old_pin, new, new_pin, raw = appendable
+    directory = tmp_path / "extended"
+    write_packages(directory, raw)
+    result = append(appendable)
+    forged = reseal(result, lambda p: p.update(merge_authorized=True))
+    with pytest.raises(ValueError, match="does not reproduce"):
+        native.verify_extension(forged, forged["sha256"], root, prior, prior_pin, old, old_pin,
+                                new, new_pin, directory, authorized=True)
