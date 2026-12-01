@@ -20,6 +20,8 @@ import zipfile
 
 from . import issue160_ci_evidence as ci
 from . import issue160_citation_ci_evidence as citation
+from . import issue160_ci_provider_export as exporter
+from . import issue160_release_evidence as release
 from . import issue160_combined_candidate_evidence as combined
 from . import issue160_integration_gate as gate
 from . import issue160_payload_receipts as payload
@@ -32,6 +34,9 @@ JSON_NAMES = (
     "run.json", "jobs.json", "artifacts.json",
 )
 OPTIONAL_REPORT = "combined-observation.json"
+CI_EXPORT_NAMES = ("ci-export-input.json", "ci-export-observation.json")
+OPTIONAL_JSON = (OPTIONAL_REPORT, *CI_EXPORT_NAMES)
+CI_EXPORT_PINS = ("ci_export_input_sha256", "ci_export_observation_sha256")
 ARCHIVES = {
     "original.zip": ci.MAX_ARCHIVE,
     "citation.zip": citation.MAX_ARCHIVE,
@@ -61,6 +66,7 @@ LIMITATIONS = (
     "The package is private and is not encrypted by this tool.",
     "Local Git objects and native validation code must be obtained and trusted separately.",
     "Native combined source and CI evidence is replayed; original runner execution and installed runtime are not independently reproduced.",
+    "Optional two-pass CI export provenance is separately replayed and must exactly match all normalized native inputs.",
     "No clinical qualification, external governance approval, merge or deployment authority is established.",
 )
 
@@ -76,17 +82,19 @@ def _sha(raw):
 def _limit(name):
     if name == MANIFEST_NAME:
         return MAX_MANIFEST
-    if name in JSON_NAMES or name == OPTIONAL_REPORT:
+    if name in JSON_NAMES or name in OPTIONAL_JSON:
         return MAX_JSON
     gate.require(name in ARCHIVES, "unsupported private replay member")
     return ARCHIVES[name]
 
 
 def _names(names):
-    allowed = set(JSON_NAMES) | {OPTIONAL_REPORT} | set(ARCHIVES)
+    allowed = set(JSON_NAMES) | set(OPTIONAL_JSON) | set(ARCHIVES)
     gate.require(isinstance(names, (list, tuple, set)) and len(names) == len(set(names)),
                  "duplicate replay members")
     gate.require(set(JSON_NAMES) <= set(names) <= allowed, "incorrect replay input roster")
+    gate.require(not set(CI_EXPORT_NAMES) & set(names) or set(CI_EXPORT_NAMES) <= set(names),
+                 "CI export provenance must be supplied as an exact pair")
     return sorted(names)
 
 
@@ -100,8 +108,8 @@ def _json(raw):
         raise gate.GateError("invalid private replay JSON") from exc
 
 
-def _pins(value, has_report):
-    expected = (*PIN_FIELDS, "combined_observation_sha256")
+def _pins(value, has_report, has_ci_export):
+    expected = (*PIN_FIELDS, "combined_observation_sha256", *CI_EXPORT_PINS)
     gate.fields(value, expected)
     for name in PIN_FIELDS:
         gate._digest(value[name])
@@ -110,6 +118,11 @@ def _pins(value, has_report):
     else:
         gate.require(value["combined_observation_sha256"] is None,
                      "unexpected combined observation pin without retained report")
+    for name in CI_EXPORT_PINS:
+        if has_ci_export:
+            gate._digest(value[name])
+        else:
+            gate.require(value[name] is None, "unexpected CI export pin without provenance pair")
     return dict(value)
 
 
@@ -134,7 +147,7 @@ def _read_directory(directory):
     gate.require(root.is_dir() and not root.is_symlink(), "private replay directory required")
     entries = {}
     for entry in root.iterdir():
-        gate.require(len(entries) < len(JSON_NAMES) + len(ARCHIVES) + 1,
+        gate.require(len(entries) < len(JSON_NAMES) + len(ARCHIVES) + len(OPTIONAL_JSON),
                      "too many private replay members")
         _limit(entry.name)
         gate.require(entry.name != MANIFEST_NAME and entry.name not in entries,
@@ -158,7 +171,7 @@ def _decode(members, pins):
     canonical native document digest. Both remain independently bound.
     """
     names = _names(list(members))
-    pins = _pins(pins, OPTIONAL_REPORT in members)
+    pins = _pins(pins, OPTIONAL_REPORT in members, CI_EXPORT_NAMES[0] in members)
     docs = {}
     total = 0
     for name in names:
@@ -188,6 +201,24 @@ def _decode(members, pins):
     # Validate that the provider artifact roster is structurally complete.
     # Exact artifact identity and archive contents are replayed by assess.
     ci._records(docs["artifacts.json"], "artifacts")
+    # A supplied archive is checked against the native attempt's exact
+    # expected artifact metadata before packaging; absent archives remain
+    # legitimate incomplete observations.
+    getters = (ci._artifact, citation._artifact, release.artifact_metadata)
+    for name, getter in zip(ARCHIVES, getters):
+        if name in members:
+            linked = getter(docs["artifacts.json"], identity)
+            gate.require(linked is not None, "archive lacks matching provider metadata")
+            same(_sha(members[name]), linked["archive_sha256"], "archive differs from provider digest")
+    if CI_EXPORT_NAMES[0] in docs:
+        exported = exporter.verify(
+            docs[CI_EXPORT_NAMES[1]], pins[CI_EXPORT_PINS[1]], docs["ci-plan.json"],
+            pins["citation_ci_plan_sha256"], docs[CI_EXPORT_NAMES[0]], pins[CI_EXPORT_PINS[0]],
+        )
+        projected = exported["payload"]["normalized_native_inputs"]
+        gate.require(projected is not None, "CI export provenance has no consistent native inputs")
+        for key in ("run", "jobs", "artifacts"):
+            same(projected[key], docs[key + ".json"], "native input differs from replayed CI export")
     prior = None
     if OPTIONAL_REPORT in docs:
         prior = docs[OPTIONAL_REPORT]
@@ -238,7 +269,7 @@ def _manifest_rows(manifest, pin):
         gate.require(total <= MAX_AGGREGATE, "private replay aggregate budget exceeded")
         index[name] = row
     same(list(index), _names(list(index)), "noncanonical manifest member order")
-    _pins(p["semantic_pins"], OPTIONAL_REPORT in index)
+    _pins(p["semantic_pins"], OPTIONAL_REPORT in index, CI_EXPORT_NAMES[0] in index)
     return p, index
 
 
@@ -296,7 +327,7 @@ def open_package(raw, manifest_pin, *, authorized=False):
     try:
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
             entries = archive.infolist()
-            gate.require(len(entries) <= len(JSON_NAMES) + len(ARCHIVES) + 2,
+            gate.require(len(entries) <= len(JSON_NAMES) + len(ARCHIVES) + len(OPTIONAL_JSON) + 1,
                          "too many private replay archive members")
             index = {}
             total = 0
@@ -351,6 +382,8 @@ def replay(repository, raw, manifest_pin, *, authorized=False, expected_package_
         "native_assessment_recomputed": True,
         "retained_observation_reproduced": prior is not None,
         "member_count": len(members),
+        "ci_export_provenance_replayed": CI_EXPORT_NAMES[0] in members,
+        "ci_export_observation_sha256": manifest["payload"]["semantic_pins"][CI_EXPORT_PINS[1]],
         "supplied_archives": [name for name in ARCHIVES if name in members],
         "reported_observation_complete": p["declared_source_and_ci_observations_complete"],
         "private_custody_required": True,
