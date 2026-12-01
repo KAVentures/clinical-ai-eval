@@ -25,6 +25,7 @@ from . import issue160_integration_gate as gate
 from . import issue160_independent_replay as independent
 from . import issue160_release_evidence as release
 from . import issue160_payload_receipts as payload
+from . import issue160_release_payload as app
 
 PLAN = "issue160-combined-candidate-evidence-plan/1"
 REPORT = "issue160-combined-candidate-evidence/1"
@@ -38,6 +39,7 @@ LIMITATIONS = (
     "Source observations and exported CI metadata refer to the same exact Git checkout tree.",
     "A source-head observation is accepted only if its complete tree equals the tested checkout tree.",
     "Both canonical acceptance archives and the payload comparison archive are required and bound to the separate approved core and signing releases.",
+    "Declared application source paths and blob commitments are compared to local Git objects; installed bytes are not independently replayed.",
     "Exact source equality and successful exported CI are software observations, not independent review.",
     "Every clinical and external governance gate remains open; no PR closure or deployment is authorized.",
     "Repository objects and provider exports are operator supplied; authenticity and completeness are not independently established.",
@@ -193,6 +195,8 @@ def _ci_summary(value, p):
         "jobs": op["jobs"],
         "citation_steps": result["citation_steps"],
         "original_installed_report_sha256": None if old is None else old["report_sha256"],
+        "original_installed_version": result["original_installed_version"],
+        "citation_installed_version": None if new is None else new["version"],
         "citation_installed_report_sha256": None if new is None else new["report_sha256"],
         "citation_interface_inventory_sha256": None if new is None else new["interface_inventory_sha256"],
         "original_installed_archive_supplied": old is not None,
@@ -202,7 +206,55 @@ def _ci_summary(value, p):
     }
 
 
-def _payload_summary(value, p, citation_value, binding):
+def _source_payload_binding(repository, binding, documents, release_ids):
+    """Match every declared application source blob to the exact local tree.
+
+    The native receipt validator checks the archive's internal arithmetic;
+    this helper additionally verifies the complete source-side declaration.
+    It does not read the original wheel bytes, execute candidate code, or
+    inspect installed files. A genuine adverse wheel observation is kept
+    adverse; only a contradiction in the claimed source roster is refused.
+    """
+    if not documents:
+        return {profile: None for profile in payload.PROFILES}
+    git = gate.Git(repository)
+    tree = git.tree(binding["checkout_commit"])
+    _same(gate._tree_digest(tree), binding["checkout_complete_tree_sha256"],
+          "source payload binding tree changed")
+    result = {}
+    expected = None
+    for profile in payload.PROFILES:
+        document = documents.get(profile + "-application.json")
+        if document is None:
+            result[profile] = None
+            continue
+        if expected is None:
+            expected = app.expected_sources(tree)
+        native = payload.validate_application(document, binding["checkout_commit"], release_ids[profile])
+        _same(native["source_tree_sha256"], binding["checkout_complete_tree_sha256"],
+              "payload source tree differs from tested checkout")
+        declared = {row["path"]: row["source"] for row in native["source_rows"] if row["source"] is not None}
+        _same(declared, expected, "payload application source roster or blob commitments differ from tested checkout")
+        result[profile] = {
+            "application_receipt_sha256": document["sha256"],
+            "source_path_count": len(expected),
+            "source_roster_sha256": gate.digest(expected),
+            "all_declared_source_paths_and_blob_ids_match_checkout": True,
+            "source_payload_matches": native["source_payload_matches"],
+            "original_wheel_bytes_independently_read": False,
+        }
+    return result
+
+
+def _step_order(payload_steps, citation_steps):
+    """Check the actual combined wheel workflow's cross-lane ordering."""
+    left = [r["number"] for r in payload_steps if r["number"] is not None]
+    right = [r["number"] for r in citation_steps if r["number"] is not None]
+    gate.require(not left or not right or max(left) < min(right),
+                 "citation acceptance precedes required payload comparison")
+
+
+def _payload_summary(value, p, citation_value, binding, repository, raw):
     result = gate.open_envelope(value, release.REPORT, value["sha256"])
     _same(result["identity"], p["identity"], "payload observation identity differs")
     _same(result["release_ids"], {"core": p["core_release_id"], "signing": p["signing_release_id"]},
@@ -210,7 +262,10 @@ def _payload_summary(value, p, citation_value, binding):
     _same(result["original_ci_report"], citation_value["payload"]["original_ci_evidence"],
           "canonical original CI observations differ")
     gate.require(all(result[k] is False for k in release.FLAGS), "payload observation claims unestablished authority")
+    _step_order(result["required_payload_steps"], citation_value["payload"]["citation_steps"])
     retained = result["payload_consistency_report"]
+    documents = {} if raw is None else payload.read_archive(raw, result["payload_artifact"]["archive_sha256"])
+    source_binding = _source_payload_binding(repository, binding, documents, result["release_ids"])
     if retained is not None:
         checked = gate.open_envelope(retained, payload.SCHEMA, retained["sha256"])
         for profile in payload.PROFILES:
@@ -221,13 +276,17 @@ def _payload_summary(value, p, citation_value, binding):
                   "payload source tree differs from tested checkout")
             selected = [r for r in pair["distributions"] if r["distribution"] == "clinical-ai-eval"]
             gate.require(len(selected) == 1, "payload application distribution roster differs")
-            acceptance = citation_value["payload"]["citation_acceptance"]
-            if acceptance is not None:
-                _same(selected[0]["version"], acceptance["version"], "payload and citation package versions differ")
+            observed = citation_value["payload"]
+            versions = (observed["original_installed_version"],
+                        None if observed["citation_acceptance"] is None else observed["citation_acceptance"]["version"])
+            for version in versions:
+                if version is not None:
+                    _same(selected[0]["version"], version, "payload and installed acceptance package versions differ")
     return {
         "report_sha256": value["sha256"],
         "payload_consistency_sha256": None if retained is None else retained["sha256"],
         "payload_archive_supplied": retained is not None,
+        "application_source_bindings": source_binding,
         "required_payload_steps": result["required_payload_steps"],
         "required_combined_evidence_observed": result["required_combined_evidence_observed"],
         "blockers": result["blockers"],
@@ -248,7 +307,7 @@ def assess(repository, plan, plan_pin, roster, roster_pin, extension, extension_
                                    original_archive, payload_archive)
     observed = source.capture(repository, roster, roster_pin, extension, extension_pin, *baseline)
     ss, cs = _source_summary(observed, p, binding), _ci_summary(ci_value, p)
-    ps = _payload_summary(payload_value, p, ci_value, binding)
+    ps = _payload_summary(payload_value, p, ci_value, binding, repository, payload_archive)
     blockers = ["source_dependency_review_required:" + str(n) for n in ss["dependency_prs_requiring_source_review"]]
     blockers.extend("source_anchor_unavailable:" + ident for ident in ss["master_requirements_with_unavailable_anchors"])
     blockers.extend("ci:" + value for value in cs["blockers"])
