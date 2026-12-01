@@ -167,6 +167,10 @@ def assess(plan, plan_pin, run, jobs, artifacts, original_archive=None, citation
     identity = _pinned(plan, plan_pin)
     old_plan = plan["ci_plan"]
     base = ci.assess(old_plan, ci.pin_plan(old_plan), run, jobs, artifacts, original_archive)
+    original = base["payload"]["installed"]
+    if original is not None:
+        gate.require(original["release_id"] == plan["core_release_id"],
+                     "original installed core release pin differs")
     _, steps = _step_records(jobs, identity)
     artifact = _artifact(artifacts, identity)
     observed = None
@@ -178,6 +182,14 @@ def assess(plan, plan_pin, run, jobs, artifacts, original_archive=None, citation
         ci._same(docs["manifest.json"], expected, "citation custody manifest differs")
         payload = acceptance.validate(report, report["sha256"])
         gate.require(payload["release_id"] == plan["core_release_id"], "citation core release pin differs")
+        if original is not None:
+            # The original evidence has already verified the full archive.
+            # Reopen its bounded in-memory bytes to bind the version as
+            # well, without modifying the original versioned report schema.
+            old_docs, _ = ci._read_archive(original_archive, base["payload"]["artifact"]["archive_sha256"])
+            old_payload = ci._report_payload(old_docs["report.json"], identity)
+            gate.require(payload["version"] == old_payload["version"],
+                         "citation and original installed versions differ")
         observed = {
             "manifest_sha256": expected["sha256"], "report_sha256": report["sha256"],
             "release_id": payload["release_id"], "version": payload["version"],
