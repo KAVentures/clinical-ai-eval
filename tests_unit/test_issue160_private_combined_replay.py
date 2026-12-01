@@ -401,3 +401,63 @@ def test_supplied_archive_digest_must_match_before_packaging(retained, name):
     data[name] += b"alteration"
     with pytest.raises(ValueError, match="provider digest"):
         bundle.build(data, pins, authorized=True)
+
+
+
+def test_build_from_ci_export_derives_inputs_without_mutating_operator_files(prepared):
+    data, pins = with_provenance(prepared)
+    expected = bundle.build(data, pins, authorized=True)
+    stripped = {k: v for k, v in data.items() if k not in ("run.json", "jobs.json", "artifacts.json")}
+    assert bundle.build_from_ci_export(stripped, pins, authorized=True) == expected
+    assert set(stripped) == set(data) - {"run.json", "jobs.json", "artifacts.json"}
+
+
+@pytest.mark.parametrize("name", ["run.json", "jobs.json", "artifacts.json"])
+def test_build_from_ci_export_refuses_to_replace_native_input(prepared, name):
+    data, pins = with_provenance(prepared)
+    for generated in ("run.json", "jobs.json", "artifacts.json"):
+        if generated != name:
+            del data[generated]
+    with pytest.raises(ValueError, match="forbids preexisting"):
+        bundle.build_from_ci_export(data, pins, authorized=True)
+
+
+def test_build_from_ci_export_requires_private_authorization(prepared):
+    data, pins = with_provenance(prepared)
+    for name in ("run.json", "jobs.json", "artifacts.json"):
+        del data[name]
+    with pytest.raises(ValueError, match="authorization"):
+        bundle.build_from_ci_export(data, pins)
+
+
+def test_build_from_ci_export_refuses_unstable_metadata(prepared):
+    plan, plan_pin, value = fixture_export(prepared)
+    value["before"]["run"].update(status="in_progress", conclusion=None)
+    receipt = exporter.assess(plan, plan_pin, value, exporter.input_pin(value))
+    data, pins = members(prepared, prior=False)
+    for name in ("run.json", "jobs.json", "artifacts.json"):
+        del data[name]
+    data[bundle.CI_EXPORT_NAMES[0]] = gate.canonical(value)
+    data[bundle.CI_EXPORT_NAMES[1]] = gate.canonical(receipt)
+    pins[bundle.CI_EXPORT_PINS[0]] = exporter.input_pin(value)
+    pins[bundle.CI_EXPORT_PINS[1]] = receipt["sha256"]
+    with pytest.raises(ValueError, match="no consistent native inputs"):
+        bundle.build_from_ci_export(data, pins, authorized=True)
+
+
+def test_cli_build_from_ci_export_does_not_materialize_unrequested_files(prepared, tmp_path, capsys):
+    data, pins = with_provenance(prepared)
+    expected = bundle.build(data, pins, authorized=True)
+    for name in ("run.json", "jobs.json", "artifacts.json"):
+        del data[name]
+    directory = tmp_path / "source"
+    write_inputs(directory, data)
+    pins_path = tmp_path / "pins.json"
+    gate.write_json(pins_path, pins)
+    target = tmp_path / "package.zip"
+    assert bundle.main(["build-from-ci-export", "--directory", str(directory),
+                        "--semantic-pins", str(pins_path), "--output", str(target),
+                        "--confirm-private-custody"]) == 0
+    assert target.read_bytes() == expected[1]
+    assert set(p.name for p in directory.iterdir()) == set(data)
+    assert capsys.readouterr().out.splitlines() == [expected[0]["sha256"], bundle._sha(expected[1])]
