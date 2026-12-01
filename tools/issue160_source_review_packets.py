@@ -199,8 +199,8 @@ def _components(tasks):
     return result
 
 
-def _branch_packet(report_pin, branch, tasks):
-    rows = [row for row in tasks if row["dependency_pr"] == branch["number"]]
+def _branch_packet(report_pin, branch, rows):
+    selected_paths = {row["path"] for row in rows}
     return {
         "branch_review_task_id": _branch_task_id(report_pin, branch["number"]),
         "dependency_pr": branch["number"],
@@ -221,7 +221,7 @@ def _branch_packet(report_pin, branch, tasks):
         "path_review_task_count": len(rows),
         "matching_paths_without_specific_path_task": sum(
             change["candidate_state"] == "matches_proposal" and
-            change["path"] not in {row["path"] for row in rows}
+            change["path"] not in selected_paths
             for change in branch["paths"].values()),
         "manual_branch_review_required": True,
         "semantic_review_still_required": True,
@@ -253,7 +253,10 @@ def _project(value):
                 tasks.append(task)
                 gate.require(len(tasks) <= MAX_TASKS, "source review task budget exceeded")
     gate.require(len({r["task_id"] for r in tasks}) == len(tasks), "duplicate source task commitment")
-    branch_packets = [_branch_packet(report_pin, branch, tasks) for _, branch in sorted(branches.items())]
+    by_branch = defaultdict(list)
+    for task in tasks:
+        by_branch[task["dependency_pr"]].append(task)
+    branch_packets = [_branch_packet(report_pin, branch, by_branch[n]) for n, branch in sorted(branches.items())]
     groups = _components(tasks)
     same(sum(row["task_count"] for row in groups), len(tasks), "navigation component task count differs")
     same(sum(row["path_review_task_count"] for row in branch_packets), len(tasks), "branch task count differs")
