@@ -363,6 +363,27 @@ def index_header(index, pin, source_spec, source_pin):
     return p, payload, entries
 
 
+def _plan_header(p, header, entries, frozen):
+    fp = plan.open_plan(frozen, header["workflow_plan_sha256"])
+    for key in SPEC_FIELDS:
+        structure._same(fp[key], p[key], "intake packaged plan differs from frozen source selection")
+    qual.require(fp["history_sha256"] == entries["history"]["native_sha256"],
+                 "intake packaged plan history commitment differs")
+    for i, sp in enumerate(fp["sensitivity_sha256s"], 1):
+        qual.require(sp == entries[_role("sensitivity", i)]["native_sha256"],
+                     "intake packaged plan sensitivity commitment differs")
+    return fp
+
+
+def _check_change_headers(p, inputs):
+    for i, cp in enumerate(p["native_change_sha256s"], 1):
+        if cp is not None:
+            value = inputs[_role("sensitivity", i)]
+            comparison._header(value, value["sha256"], inputs[_role("native_change", i)], cp,
+                               inputs[_role("snapshot", i)], p["snapshot_index_sha256s"][i - 1],
+                               inputs[_role("snapshot", i + 1)], p["snapshot_index_sha256s"][i])
+
+
 def inspect(index, pin, source_spec, source_pin, files):
     """Verify the preparation package, without reopening source transports."""
     p, header, entries = index_header(index, pin, source_spec, source_pin)
@@ -371,11 +392,12 @@ def inspect(index, pin, source_spec, source_pin, files):
         workflow.check_member(role, files[role], entries)
     structure._same(files["source_spec"], source_spec, "intake packaged source spec differs")
     frozen = files["plan"]
-    fp = plan.open_plan(frozen, header["workflow_plan_sha256"])
+    fp = _plan_header(p, header, entries, frozen)
     inputs = {role: files[role] for role in plan.input_roles(fp)}
     structure._same(frozen, _make_plan(p, inputs), "intake derived plan does not reproduce")
     _joint_spec(p, inputs.get("joint_spec"))
     plan.preflight(fp, inputs)
+    _check_change_headers(p, inputs)
     seq = [(inputs[_role("sensitivity", i)], sp) for i, sp in enumerate(fp["sensitivity_sha256s"], 1)]
     workflow.sequence.inspect(inputs["history"], fp["history_sha256"], seq,
                               expected_checkpoint=fp["expected_checkpoint"])
@@ -411,10 +433,10 @@ def replay(spec, pin, snapshots, expected_index_pin, *, joint_spec=None, native_
     """Freshly inspect original detached transports and compare the retained intake pin."""
     expected = qual.digest(expected_index_pin)
     index, files = derive(spec, pin, snapshots, joint_spec=joint_spec, native_changes=native_changes)
-    return replay_receipt(index, expected, files)
+    return _replay_receipt(index, expected, files)
 
 
-def replay_receipt(index, expected_index_pin, files):
+def _replay_receipt(index, expected_index_pin, files):
     qual.require(index["sha256"] == qual.digest(expected_index_pin), "intake derivation differs from retained index")
     return qual.seal(REPLAY, {
         "intake_index_sha256": expected_index_pin,
