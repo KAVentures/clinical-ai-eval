@@ -56,8 +56,8 @@ def test_receipt_requires_complete_ordered_synthetic_scope_and_stage_roster():
     assert [row["scope"] for row in payload["scopes"]] == ["matched", "protected"]
     for row in payload["scopes"]:
         assert [stage["stage"] for stage in row["stages"]] == list(acceptance.SCOPE_STAGES)
-        assert len(row["stages"]) == 28
-        assert sum(stage["state"] == "expected_refusal" for stage in row["stages"]) == 2
+        assert len(row["stages"]) == 43
+        assert sum(stage["state"] == "expected_refusal" for stage in row["stages"]) == 7
     assert all(payload[flag] is False for flag in acceptance.FLAGS)
 
 
@@ -328,8 +328,7 @@ def test_scope_orchestration_replays_real_native_synthetic_receipts(runner, caps
     assert result["scope"] == scope
     assert [r["stage"] for r in result["stages"]] == list(acceptance.SCOPE_STAGES)
     assert adapter.n == len(acceptance.SCOPE_STAGES)
-    assert result["stages"][-2]["state"] == "expected_refusal"
-    assert result["stages"][-1]["state"] == "expected_refusal"
+    assert {r["stage"] for r in result["stages"] if r["state"] == "expected_refusal"} == set(acceptance.REFUSALS)
     assert not (root / "wrong-index.json").exists()
     assert not (root / "tampered-member.json").exists()
 
@@ -376,3 +375,48 @@ def test_cli_refuses_output_inside_approved_release_directories(tmp_path, monkey
                                 "--approve-release", digest("release"), "--source-commit", "a"*40,
                                 "--confirm-trusted-wheels", "--output", str(output)]) == 2
         assert not output.exists()
+
+
+def test_selection_fixture_does_not_invent_optional_receipts():
+    old, new = {"sha256": digest("a")}, {"sha256": digest("b")}
+    snapshots = [(old, old["sha256"], {}), (new, new["sha256"], {})]
+    change = {"sha256": digest("change")}
+    computation = {"sha256": digest("joint")}
+    selected, receipts = acceptance._selection(snapshots, change, computation, None)
+    assert selected["native_change_sha256s"] == [change["sha256"]]
+    assert selected["joint_spec_sha256"] == computation["sha256"]
+    assert receipts == {0: change}
+    unselected, receipts = acceptance._selection(snapshots, change, computation, None, optional=False)
+    assert unselected["native_change_sha256s"] == [None]
+    assert unselected["joint_spec_sha256"] is None
+    assert receipts == {}
+    assert unselected["snapshot_index_sha256s"] == selected["snapshot_index_sha256s"]
+
+
+def test_repeated_pair_fixture_retains_selection_only_for_forward_direction():
+    a, b = {"sha256": digest("a")}, {"sha256": digest("b")}
+    snapshots = [(x, x["sha256"], {}) for x in (a, b, a, b)]
+    change, spec = {"sha256": digest("change")}, {"sha256": digest("joint")}
+    anchor = {"position": 2, "checkpoint_sha256": digest("anchor")}
+    selection, receipts = acceptance._selection(snapshots, change, spec, anchor)
+    assert selection["expected_checkpoint"] == anchor
+    assert selection["native_change_sha256s"] == [change["sha256"], None, change["sha256"]]
+    assert receipts == {0: change, 2: change}
+
+
+def test_scope_stage_roster_includes_all_negative_controls_without_success_digests():
+    stages = acceptance.SCOPE_STAGES
+    assert len(stages) == len(set(stages)) == 43
+    assert set(acceptance.REFUSALS) <= set(stages)
+    assert stages.index("strict-selection-change-refused") < stages.index("disclose-selection-change")
+    assert stages.index("extra-member-refused") < stages.index("tampered-member-refused")
+    assert "unselected-brief-complete" not in stages
+
+
+def test_selection_change_refusal_is_required_even_if_positive_stages_pass():
+    report = make_report()
+    bad = mutate(report, lambda p: p["scopes"][1]["stages"].__setitem__(
+        acceptance.SCOPE_STAGES.index("strict-selection-change-refused"),
+        {"stage": "strict-selection-change-refused", "state": "passed", "receipt_sha256": digest("bad")}))
+    with pytest.raises(ValueError, match="expected refusal"):
+        acceptance.validate(bad, bad["sha256"])

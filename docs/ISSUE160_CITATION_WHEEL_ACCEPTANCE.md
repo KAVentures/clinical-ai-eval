@@ -58,15 +58,19 @@ source replay, dossier build and exact member comparison, dossier
 verification, structured review and replay, overview brief and replay,
 and complete brief and replay. It then verifies continuity of the
 original checkpoint prefix and the distinction between new declared
-positions and independent index commitments. Finally a wrong index pin
-and a tampered disposable dossier member must be rejected without
-publishing a receipt. Each positive installed stdout response must be
+positions and independent index commitments. A third two-snapshot dossier leaves both optional analyses unselected.
+Strict continuity must refuse this selection change, and the explicit
+disclosure mode must report the changed selection without changing the
+historical prefix. Wrong index and plan pins, an incorrect review
+receipt pin, a mismatched brief mode, an unselected dossier member and
+a tampered disposable dossier member must be rejected without publishing
+a receipt. Each positive installed stdout response must be
 the exact permitted metadata envelope; every receipt is compared
 against a source-generated expected value, not just its embedded hash.
 
 The retained summary includes the approved release and source pins,
 version, installed module name roster, interface inventory digest and
-all 28 stage outcomes per synthetic scope. Refusal stages carry no
+all 43 stage outcomes per synthetic scope. Refusal stages carry no
 success receipt. The report does not include filesystem paths, full
 review text, source case content, raw CLI logs or provider data.
 A failed or incomplete rehearsal refuses and does not publish a passing

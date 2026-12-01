@@ -218,15 +218,15 @@ def _fixture(scope):
     return values, change
 
 
-def _selection(snapshots, change, computation, anchor):
+def _selection(snapshots, change, computation, anchor, *, optional=True):
     # Old -> new and repeated old -> new have exactly the same selected
     # native change. Reverse direction is deliberately not selected.
-    changes = {i: change for i in range(len(snapshots) - 1) if i % 2 == 0}
+    changes = {i: change for i in range(len(snapshots) - 1) if optional and i % 2 == 0}
     return {
         "snapshot_index_sha256s": [item[1] for item in snapshots],
         "native_change_sha256s": [changes[i]["sha256"] if i in changes else None
                                   for i in range(len(snapshots) - 1)],
-        "joint_spec_sha256": computation["sha256"], "expected_checkpoint": anchor,
+        "joint_spec_sha256": computation["sha256"] if optional else None, "expected_checkpoint": anchor,
     }, changes
 
 
@@ -235,13 +235,21 @@ PHASE_STAGES = (
     "build-dossier", "verify-dossier", "review", "verify-review",
     "brief-overview", "verify-brief-overview", "brief-complete", "verify-brief-complete",
 )
+SELECTION_PHASE_STAGES = PHASE_STAGES[:8]
 SCOPE_STAGES = (
     *("initial-" + name for name in PHASE_STAGES),
     *("extended-" + name for name in PHASE_STAGES),
     "compare-continuity", "verify-continuity",
-    "wrong-index-refused", "tampered-member-refused",
+    *("unselected-" + name for name in SELECTION_PHASE_STAGES),
+    "strict-selection-change-refused", "disclose-selection-change", "verify-selection-change",
+    "wrong-index-refused", "wrong-plan-refused", "wrong-review-receipt-refused",
+    "wrong-brief-mode-refused", "extra-member-refused", "tampered-member-refused",
 )
-REFUSALS = ("wrong-index-refused", "tampered-member-refused")
+REFUSALS = (
+    "strict-selection-change-refused", "wrong-index-refused", "wrong-plan-refused",
+    "wrong-review-receipt-refused", "wrong-brief-mode-refused",
+    "extra-member-refused", "tampered-member-refused",
+)
 
 
 def _record(rows, name, pin=None):
@@ -275,7 +283,7 @@ class Scope:
         pin = self.runner.command(module, action, args, expected, directory=directory, files=files)
         _record(self.rows, name, pin)
 
-    def phase(self, phase, positions, anchor):
+    def phase(self, phase, positions, anchor, *, optional=True, briefs=True):
         from caeval import citation_retained_detached_workflow_intake as intake
         from caeval import citation_retained_detached_workflow as workflow
         from caeval import citation_retained_detached_workflow_review as review
@@ -284,7 +292,8 @@ class Scope:
         work = self.root / phase
         work.mkdir(mode=0o700)
         snapshots = [self.native[i] for i in positions]
-        selection, changes = _selection(snapshots, self.change, self.computation, anchor)
+        selection, changes = _selection(snapshots, self.change, self.computation, anchor, optional=optional)
+        computation = self.computation if optional else None
         source = intake.freeze_spec(selection)
         raw = _put(work / "selection.json", selection)
         source_path = work / "source.json"
@@ -298,9 +307,10 @@ class Scope:
             transport += ["--snapshot-dir", str(self.exports[i])]
         for i in changes:
             transport += ["--native-change", str(i + 1), str(self.change_path)]
-        transport += ["--joint-spec", str(self.joint_path)]
+        if optional:
+            transport += ["--joint-spec", str(self.joint_path)]
         index, files = intake.derive(source, source["sha256"], snapshots,
-                                     joint_spec=self.computation, native_changes=changes)
+                                     joint_spec=computation, native_changes=changes)
         preparation = work / "intake"
         self.call(phase + "-derive-intake", "intake", "derive",
                   [*source_args, *transport, "--out-dir", str(preparation)], index,
@@ -311,7 +321,7 @@ class Scope:
         self.call(phase + "-inspect-intake", "intake", "inspect-intake",
                   [*intake_args, "--out", str(work / "intake-inspection.json")], inspected)
         replayed = intake.replay(source, source["sha256"], snapshots, index["sha256"],
-                                 joint_spec=self.computation, native_changes=changes, retained_index=index)
+                                 joint_spec=computation, native_changes=changes, retained_index=index)
         self.call(phase + "-replay-source", "intake", "replay-source",
                   [*source_args, *transport, "--intake-index-pin", index["sha256"],
                    "--retained-intake-index", str(retained_index), "--out", str(work / "source-replay.json")],
@@ -334,7 +344,7 @@ class Scope:
         self.call(phase + "-verify-review", "review", "verify",
                   [*args, "--receipt", str(review_path), "--receipt-pin", reviewed["sha256"],
                    "--out", str(work / "review-verified.json")], reviewed)
-        for mode in brief.MODES:
+        for mode in brief.MODES if briefs else ():
             expected = brief.brief(*values, mode=mode)
             target = work / ("brief-" + mode + ".json")
             self.call(phase + "-brief-" + mode, "review", "brief",
@@ -352,11 +362,37 @@ class Scope:
             result += ["--" + side + "-" + args[i][2:], args[i + 1]]
         return result
 
+
+    def selection_change(self, old, a):
+        from caeval import citation_retained_detached_workflow_continuity as continuity
+
+        changed, b, _, reviewed = self.phase("unselected", (0, 1), None, optional=False, briefs=False)
+        gate.require(reviewed["payload"]["coverage"]["joint_diagnostic_domain_view_status_counts"]["not_selected"] > 0,
+                     "synthetic unselected joint analysis was hidden")
+        flags = [*self._prefixed("previous", a), *self._prefixed("current", b)]
+        target = self.root / "strict-selection-change.json"
+        self.runner.refuse("continuity", "compare", [*flags, "--out", str(target)], target)
+        _record(self.rows, "strict-selection-change-refused")
+        expected = continuity.compare(*old, *changed, selection_mode="disclose_changes")
+        p = expected["payload"]
+        gate.require(p["selection_change_requires_operator_review"] is True and
+                     p["entire_declared_history_prefix_preserved"] is True and
+                     p["joint_specification_selection_status"] == "no_longer_selected" and
+                     p["native_exact_selection_status_counts"]["no_longer_selected"] == 1,
+                     "synthetic selection change was not disclosed")
+        receipt = self.root / "disclosed-selection-change.json"
+        args = [*flags, "--selection-mode", "disclose_changes"]
+        self.call("disclose-selection-change", "continuity", "compare",
+                  [*args, "--out", str(receipt)], expected)
+        self.call("verify-selection-change", "continuity", "verify",
+                  [*args, "--receipt", str(receipt), "--receipt-pin", expected["sha256"],
+                   "--out", str(self.root / "verified-selection-change.json")], expected)
+
     def run(self):
         from caeval import citation_retained_detached_workflow_continuity as continuity
         old, a, _, first_review = self.phase("initial", (0, 1), None)
         anchor = {"position": 2, "checkpoint_sha256": first_review["payload"]["latest_checkpoint_sha256"]}
-        new, b, directory, _ = self.phase("extended", (0, 1, 0, 1), anchor)
+        new, b, directory, new_review = self.phase("extended", (0, 1, 0, 1), anchor)
         expected = continuity.compare(*old, *new)
         args = [*self._prefixed("previous", a), *self._prefixed("current", b)]
         receipt = self.root / "continuity.json"
@@ -368,11 +404,36 @@ class Scope:
         gate.require(expected["payload"]["appended_revisited_index_count"] == 2 and
                      expected["payload"]["new_distinct_index_commitment_count"] == 0,
                      "synthetic history did not preserve repeated index distinction")
-        invalid = list(b)
-        invalid[invalid.index("--index-pin") + 1] = "0" * 64
-        target = self.root / "wrong-index.json"
-        self.runner.refuse("review", "review", [*invalid, "--out", str(target)], target)
-        _record(self.rows, "wrong-index-refused")
+
+        self.selection_change(old, a)
+        for option, name in (("--index-pin", "wrong-index-refused"), ("--plan-pin", "wrong-plan-refused")):
+            invalid = list(b)
+            invalid[invalid.index(option) + 1] = "0" * 64
+            target = self.root / (name + ".json")
+            self.runner.refuse("review", "review", [*invalid, "--out", str(target)], target)
+            _record(self.rows, name)
+        target = self.root / "wrong-review-receipt.json"
+        review_path = self.root / "extended" / "review.json"
+        self.runner.refuse("review", "verify", [
+            *b, "--receipt", str(review_path), "--receipt-pin", "0" * 64, "--out", str(target),
+        ], target)
+        _record(self.rows, "wrong-review-receipt-refused")
+        target = self.root / "wrong-brief-mode.json"
+        brief_path = self.root / "extended" / "brief-complete.json"
+        complete = _document(brief_path)
+        self.runner.refuse("review", "verify-brief", [
+            *b, "--receipt", str(brief_path), "--receipt-pin", complete["sha256"],
+            "--view-mode", "overview", "--out", str(target),
+        ], target)
+        _record(self.rows, "wrong-brief-mode-refused")
+        extra = directory / "unselected.json"
+        _put(extra, {"synthetic_unselected": True})
+        target = self.root / "extra-member.json"
+        self.runner.refuse("review", "review", [*b, "--out", str(target)], target)
+        _record(self.rows, "extra-member-refused")
+        extra.unlink()
+        gate.require(new_review["payload"]["declared_snapshot_count"] == 4,
+                     "installed extended review denominator differs")
         # Tamper only with the disposable generated package, not the
         # independently held source expectations or approved installation.
         member = directory / "report.json"
