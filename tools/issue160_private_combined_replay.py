@@ -253,7 +253,7 @@ def _manifest_rows(manifest, pin):
     gate.require(p["private_custody_required"] is True and p["encrypted_by_tool"] is False,
                  "incorrect private package custody flags")
     rows = p["members"]
-    gate.require(isinstance(rows, list) and len(rows) <= len(JSON_NAMES) + len(ARCHIVES) + 1,
+    gate.require(isinstance(rows, list) and len(rows) <= len(JSON_NAMES) + len(ARCHIVES) + len(OPTIONAL_JSON),
                  "bounded replay member manifest required")
     index = {}
     total = 0
@@ -303,7 +303,7 @@ def _member_info(entry):
                  entry.compress_type == zipfile.ZIP_STORED and not entry.flag_bits & 1 and
                  stat.S_IFMT(entry.external_attr >> 16) in (0, stat.S_IFREG),
                  "unsupported private replay archive member")
-    gate.require(name == MANIFEST_NAME or name in JSON_NAMES or name == OPTIONAL_REPORT or name in ARCHIVES,
+    gate.require(name == MANIFEST_NAME or name in JSON_NAMES or name in OPTIONAL_JSON or name in ARCHIVES,
                  "unexpected private replay archive member")
     gate.require(0 < entry.file_size <= _limit(name) and entry.compress_size == entry.file_size,
                  "invalid private replay archive member size")
