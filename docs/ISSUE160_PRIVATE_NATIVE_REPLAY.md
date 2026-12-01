@@ -202,7 +202,72 @@ Ordering is reviewer declared, not independently authenticated chronology.
 Keep the source repository and packages private. No prior history is
 rewritten or deleted by the tool.
 
-## 5. Associate independent selected local installed-byte replay
+### Extend a retained history without rewriting the prefix
+
+Freeze a new plan whose roster starts with the exact previous package
+records and then appends at least one new independently retained record.
+Use the complete expanded numbered package directory. The old plan and
+native history receipt must also be retained with independent pins.
+
+```sh
+python -m tools.issue160_native_replay_history extend \
+  --repository "$TRUSTED_REPO" \
+  --prior "$NATIVE_HISTORY" --prior-sha256 "$NATIVE_HISTORY_PIN" \
+  --prior-plan "$HISTORY_PLAN" --prior-plan-sha256 "$HISTORY_PLAN_PIN" \
+  --plan "$EXPANDED_PLAN" --plan-sha256 "$EXPANDED_PLAN_PIN" \
+  --packages "$EXPANDED_PACKAGE_DIR" --confirm-private-custody \
+  --output "$HISTORY_EXTENSION"
+```
+
+All expanded package byte commitments are checked before replaying the
+prior history. The prior history must reproduce exactly; the expanded
+history is separately recomputed. The new receipt commits both histories,
+both plans and the exact native replay receipts for the preserved prefix.
+Changing any earlier package bytes, manifest or observation pin is not an
+append operation, even if a human considers the new observation equivalent.
+Retain the original and make a separately reviewed corrected history
+instead. Use verify-extension with the same arguments and the independently
+retained extension report and pin. The extension status refers only to the
+latest observation and never approves a deployment.
+
+## 5. Associate exact dependency provider review with native replay
+
+The native provider-review adapter combines the independently retained
+private replay package and provider roster observation. Obtain the provider
+plan, export and report using the existing source review instructions in
+[ISSUE160_PROVIDER_ROSTER_AND_SOURCE_REVIEW.md](ISSUE160_PROVIDER_ROSTER_AND_SOURCE_REVIEW.md).
+The native package must include the independently retained combined
+observation, not merely a plan from which a new observation can be generated.
+
+```sh
+python -m tools.issue160_native_provider_review capture \
+  --repository "$TRUSTED_REPO" --package "$PRIVATE_PACKAGE" \
+  --manifest-sha256 "$MANIFEST_PIN" --package-sha256 "$PACKAGE_PIN" \
+  --provider-plan "$PROVIDER_PLAN" --provider-plan-sha256 "$PROVIDER_PLAN_PIN" \
+  --provider-observation "$PROVIDER_REPORT" --provider-observation-sha256 "$PROVIDER_REPORT_PIN" \
+  --provider-export "$PROVIDER_EXPORT" --provider-export-sha256 "$PROVIDER_EXPORT_PIN" \
+  --confirm-private-custody --output "$NATIVE_PROVIDER_REVIEW"
+```
+
+The provider inputs must match the exact tested checkout, frozen source
+roster and independently retained export. The provider report reproduces
+before local source review begins. The native package is then replayed,
+and the exact source audit is derived from immutable Git objects and
+compared to the digest committed by the original native combined report.
+The canonical source-packet and integration-brief tools are invoked on
+these inputs. Their newly derived commitments are not a second independent
+trust anchor or evidence of review completion.
+
+This adapter emits no private source text. It retains branch/path task
+identifiers and metadata, which may themselves be private. Keep its output
+under the same custody rules as the input package. It reports native and
+provider blockers with separate origins, including new open PRs, changed
+heads and missing native evidence. It does not declare that a source
+proposal is semantically preserved, or that a historical provider listing
+is the live roster. Replay via verify using the same inputs and the
+independently retained report pin.
+
+## 6. Associate independent selected local installed-byte replay
 
 The optional independent local release replay requires two separately
 approved, stopped local installations and their exact retained wheelhouses.
@@ -238,14 +303,15 @@ proven quiescent. No full runtime integrity or clinical validation claim
 is made. Output is written outside all five reviewed roots. Use verify
 with the same inputs and the independently retained receipt and pin.
 
-## 6. Regression checks
+## 7. Regression checks
 
 ```sh
 python -m pytest -q \
   tests_unit/test_issue160_ci_provider_export.py \
   tests_unit/test_issue160_private_combined_replay.py \
   tests_unit/test_issue160_native_replay_history.py \
-  tests_unit/test_issue160_native_local_release_replay.py
+  tests_unit/test_issue160_native_local_release_replay.py \
+  tests_unit/test_issue160_native_provider_review.py
 ```
 
 The tests use synthetic local Git graphs, native synthetic receipts and
