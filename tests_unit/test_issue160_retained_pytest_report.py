@@ -378,3 +378,36 @@ def test_cli_freeze_capture_verify_output_protection(retained, tmp_path, capsys)
     for target in (out, root / "forbidden.json"):
         assert report.main(["capture", *flags, "--output", str(target)]) == 2
     assert "private-case-one" not in capsys.readouterr().out
+
+
+
+@pytest.mark.parametrize("parent,child", [
+    ("system-out", "failure"), ("system-err", "error"),
+    ("failure", "skipped"), ("properties", "error"),
+    ("property", "failure"), ("system-out", "arbitrary"),
+])
+def test_nested_markup_cannot_hide_reported_outcomes(roster, parent, child):
+    row = case("one")
+    # Start with a simple outcome-free testcase.
+    for node in list(row):
+        row.remove(node)
+    if parent == "property":
+        node = ET.SubElement(ET.SubElement(row, "properties"), "property", {"name": "x", "value": "y"})
+    else:
+        node = ET.SubElement(row, parent)
+    ET.SubElement(node, child)
+    with pytest.raises(ValueError):
+        report.parse(xml([row]), roster)
+
+
+def test_properties_and_escaped_output_remain_accepted_and_private(roster):
+    row = case("private-name", file="tests_unit/test_first.py")
+    properties = ET.SubElement(row, "properties")
+    ET.SubElement(properties, "property", {"name": "private-key", "value": "private-value"})
+    output = next(node for node in row if node.tag == "system-out")
+    output.text = "escaped <failure>text</failure>, not a reported failure"
+    value = report.parse(xml([row]), roster)
+    assert value["reported_outcome_counts"]["passed"] == 1
+    assert "private-name" not in str(value)
+    assert "private-value" not in str(value)
+    assert "escaped" not in str(value)
