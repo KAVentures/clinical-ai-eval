@@ -46,6 +46,7 @@ jobs:
               tests_unit/test_issue160_ci_pytest_matrix.py
               tests_unit/test_issue160_ci_pytest_raw_replay.py
               tests_unit/test_issue160_ci_pytest_transition.py
+              tests_unit/test_issue160_private_capability_review_html.py
     steps:
       - uses: actions/checkout@v4
         with:
