@@ -202,7 +202,7 @@ def _ci_summary(value, p):
     }
 
 
-def _payload_summary(value, p, citation_value):
+def _payload_summary(value, p, citation_value, binding):
     result = gate.open_envelope(value, release.REPORT, value["sha256"])
     _same(result["identity"], p["identity"], "payload observation identity differs")
     _same(result["release_ids"], {"core": p["core_release_id"], "signing": p["signing_release_id"]},
@@ -211,6 +211,19 @@ def _payload_summary(value, p, citation_value):
           "canonical original CI observations differ")
     gate.require(all(result[k] is False for k in release.FLAGS), "payload observation claims unestablished authority")
     retained = result["payload_consistency_report"]
+    if retained is not None:
+        checked = gate.open_envelope(retained, payload.SCHEMA, retained["sha256"])
+        for profile in payload.PROFILES:
+            pair = checked["pairs"][profile]
+            if pair is None:
+                continue
+            _same(pair["source_tree_sha256"], binding["checkout_complete_tree_sha256"],
+                  "payload source tree differs from tested checkout")
+            selected = [r for r in pair["distributions"] if r["distribution"] == "clinical-ai-eval"]
+            gate.require(len(selected) == 1, "payload application distribution roster differs")
+            acceptance = citation_value["payload"]["citation_acceptance"]
+            if acceptance is not None:
+                _same(selected[0]["version"], acceptance["version"], "payload and citation package versions differ")
     return {
         "report_sha256": value["sha256"],
         "payload_consistency_sha256": None if retained is None else retained["sha256"],
@@ -235,7 +248,7 @@ def assess(repository, plan, plan_pin, roster, roster_pin, extension, extension_
                                    original_archive, payload_archive)
     observed = source.capture(repository, roster, roster_pin, extension, extension_pin, *baseline)
     ss, cs = _source_summary(observed, p, binding), _ci_summary(ci_value, p)
-    ps = _payload_summary(payload_value, p, ci_value)
+    ps = _payload_summary(payload_value, p, ci_value, binding)
     blockers = ["source_dependency_review_required:" + str(n) for n in ss["dependency_prs_requiring_source_review"]]
     blockers.extend("source_anchor_unavailable:" + ident for ident in ss["master_requirements_with_unavailable_anchors"])
     blockers.extend("ci:" + value for value in cs["blockers"])

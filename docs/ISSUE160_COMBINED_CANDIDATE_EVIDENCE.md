@@ -48,7 +48,8 @@ freeze a new roster observing the checkout itself.
 The original and citation archives must refer to their respective independently
 retained signing and core releases, with the same package version. The existing
 payload comparison gate replays both profiles and requires the complete payload
-archive. The original validator remains required; a passed supplementary citation
+archive. Each complete profile must also report the exact tested checkout tree
+and the same package version as the citation acceptance. The original validator remains required; a passed supplementary citation
 run is not a replacement. Incomplete CI or absent archives remain visible.
 
 All source dependencies and selected anchors are checked using the

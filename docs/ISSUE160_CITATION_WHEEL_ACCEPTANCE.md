@@ -122,7 +122,8 @@ An independent operator retains a plan with this schema:
     "identity": "<the complete existing canonical CI identity>",
     "workflow_id": 123
   },
-  "core_release_id": "<independently retained approved core release digest>"
+  "core_release_id": "<independently retained approved core release digest>",
+  "signing_release_id": "<independently retained approved signing release digest>"
 }
 ```
 

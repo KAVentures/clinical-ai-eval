@@ -15,6 +15,9 @@ from tools import issue160_combined_candidate_evidence as combined
 from tools import issue160_dependency_branch_audit as audit
 from tools import issue160_integration_gate as gate
 from tools import issue160_citation_traceability as source
+from tools import issue160_release_evidence as release
+from tests_unit.test_issue160_payload_receipts import make_reports
+from tests_unit.test_issue160_release_payload import wheel
 from tests_unit.test_issue160_citation_traceability import graph, git, write, commit
 from tests_unit.test_issue160_citation_ci_evidence import fixture
 from tests_unit.test_issue160_ci_evidence import receipt, native_receipts, receipt_members, archive
@@ -26,7 +29,7 @@ def reseal(value, edit):
     return gate.seal(value["schema"], payload)
 
 
-def export_ci(identity):
+def export_ci(identity, tree_digest, scratch):
     args, report, _ = fixture()
     plan, _, run, jobs, artifacts, _, _ = args
     plan["ci_plan"]["identity"] = identity
@@ -52,7 +55,30 @@ def export_ci(identity):
         item.update(name=name, digest="sha256:" + hashlib.sha256(raw).hexdigest(),
                     workflow_run={"id": identity["run_id"], "repository_id": identity["repository_id"],
                                   "head_sha": identity["head_sha"]})
-    return plan, citation.pin_plan(plan), run, jobs, artifacts, old, new
+    # Exercise the canonical payload validator with actual synthetic wheels
+    # and internally consistent payload reports; bind them to this graph.
+    application = scratch / "clinical_ai_eval-0.22.1-py3-none-any.whl"
+    digest = wheel(application)
+    reports = {**make_reports(scratch / "core", "core", application, digest),
+               **make_reports(scratch / "signing", "signing", application, digest)}
+    for key, value in list(reports.items()):
+        profile = key.split("-", 1)[0]
+        updated = dict(value["payload"], source_commit=identity["checkout_sha"],
+                       release_id=plan[profile + "_release_id"])
+        if key.endswith("-application.json"):
+            updated["source_tree_sha256"] = tree_digest
+        reports[key] = gate.seal(value["schema"], updated)
+    payload_raw = archive(reports.items())
+    wheel_job = next(row for row in jobs["jobs"] if row["name"] == "wheel")
+    last = max(step["number"] for step in wheel_job["steps"])
+    wheel_job["steps"].extend({"number": last + i, "name": name, "status": "completed", "conclusion": "success"}
+                              for i, name in enumerate(release.STEPS, 1))
+    artifacts["artifacts"].append({"id": 91, "name": release.artifact_name(identity), "expired": False,
+        "digest": "sha256:" + hashlib.sha256(payload_raw).hexdigest(),
+        "workflow_run": {"id": identity["run_id"], "repository_id": identity["repository_id"],
+                         "head_sha": identity["head_sha"]}})
+    artifacts["total_count"] += 1
+    return plan, citation.pin_plan(plan), run, jobs, artifacts, old, new, payload_raw
 
 
 def prepare(graph, *, checkout_differs=False, source_checkout=False, run_attempt=2):
@@ -75,10 +101,11 @@ def prepare(graph, *, checkout_differs=False, source_checkout=False, run_attempt
                 "run_attempt": run_attempt}
     if source_checkout:
         roster["candidate_commit"] = checkout
-    plan, pin, run, jobs, artifacts, old, new = export_ci(identity)
+    tree_digest = gate._tree_digest(gate.Git(root).tree(checkout))
+    plan, pin, run, jobs, artifacts, old, new, payload_raw = export_ci(identity, tree_digest, root.parent)
     inputs = (roster, audit.pin_roster(roster), extension, extension["sha256"], plan, pin)
     frozen = combined.freeze(*inputs, *baseline)
-    return root, frozen, frozen["sha256"], *inputs, baseline, run, jobs, artifacts, old, new
+    return root, frozen, frozen["sha256"], *inputs, baseline, run, jobs, artifacts, old, new, payload_raw
 
 
 @pytest.fixture
@@ -105,6 +132,9 @@ def test_same_candidate_complete_source_and_ci_replay(prepared):
     assert p["ci"]["required_success_evidence_observed"]
     assert p["ci"]["original_installed_archive_supplied"]
     assert p["ci"]["citation_installed_archive_supplied"]
+    assert p["release_payload"]["payload_archive_supplied"]
+    assert p["release_payload"]["required_combined_evidence_observed"]
+    assert p["core_release_id"] != p["signing_release_id"]
     assert p["independent_review_required"]
     assert all(p[k] is False for k in combined.FLAGS)
     assert combined.verify(value, value["sha256"], *prepared) == value
@@ -148,7 +178,7 @@ def test_wrong_parent_order_refused_even_when_git_objects_exist(prepared):
     p = copy.deepcopy(prepared[1]["payload"])
     i = p["identity"]
     i["head_sha"], i["base_sha"] = i["base_sha"], i["head_sha"]
-    with pytest.raises(ValueError, match="checkout parents differ"):
+    with pytest.raises(ValueError, match="local merge parents differ"):
         combined.checkout_binding(prepared[0], p)
 
 
@@ -185,7 +215,7 @@ def test_pending_workflow_and_missing_archives_remain_visible(prepared):
     changed[10] = dict(changed[10], status="in_progress", conclusion=None)
     changed[11] = {"jobs": [], "total_count": 0}
     changed[12] = {"artifacts": [], "total_count": 0}
-    changed[13:] = [None, None]
+    changed[13:] = [None, None, None]
     p = observe(changed)["payload"]
     assert not p["declared_source_and_ci_observations_complete"]
     assert "ci:workflow_success_not_observed" in p["integration_observation_blockers"]
@@ -198,6 +228,7 @@ def test_pending_workflow_and_missing_archives_remain_visible(prepared):
 @pytest.mark.parametrize("index,blocker", [
     (13, "ci:installed_receipt_archive_not_supplied"),
     (14, "ci:citation_receipt_archive_not_supplied"),
+    (15, "release:payload_comparison_archive_not_supplied"),
 ])
 def test_missing_archive_cannot_be_replaced_by_green_jobs(prepared, index, blocker):
     changed = list(prepared)
@@ -274,7 +305,7 @@ def test_resealed_observation_cannot_hide_source_or_ci_gap(prepared):
 
 
 def paths(tmp_path, prepared):
-    root, frozen, pin, roster, rp, extension, ep, ci_plan, cp, baseline, run, jobs, artifacts, old, new = prepared
+    root, frozen, pin, roster, rp, extension, ep, ci_plan, cp, baseline, run, jobs, artifacts, old, new, payload_raw = prepared
     def put(name, value):
         path = tmp_path / (name + ".json")
         gate.write_json(path, value)
@@ -287,7 +318,7 @@ def paths(tmp_path, prepared):
     full = [*flags, "--repository", str(root), "--plan", put("plan", frozen), "--plan-sha256", pin]
     for key, value in (("run", run), ("jobs", jobs), ("artifacts", artifacts)):
         full.extend(("--" + key, put(key, value)))
-    for key, raw in (("original-archive", old), ("citation-archive", new)):
+    for key, raw in (("original-archive", old), ("citation-archive", new), ("payload-archive", payload_raw)):
         path = tmp_path / (key + ".zip")
         path.write_bytes(raw)
         full.extend(("--" + key, str(path)))
@@ -328,3 +359,41 @@ def test_cli_wrong_run_is_rejected_before_archive_reads(tmp_path, prepared, monk
     out = tmp_path / "refused.json"
     assert combined.main(["assess", *full, "--output", str(out)]) == 2
     assert not out.exists()
+
+
+def test_payload_report_must_describe_the_exact_tested_tree(prepared):
+    from tools import issue160_payload_receipts as payload
+    changed = list(prepared)
+    artifacts = copy.deepcopy(changed[12])
+    row = next(item for item in artifacts["artifacts"] if item["name"].startswith("issue160-payload-comparison-"))
+    docs = payload.read_archive(changed[15], row["digest"][7:])
+    for name in ("core-application.json", "signing-application.json"):
+        docs[name] = reseal(docs[name], lambda p: p.update(source_tree_sha256="f"*64))
+    raw = archive(docs.items())
+    row["digest"] = "sha256:" + hashlib.sha256(raw).hexdigest()
+    changed[12], changed[15] = artifacts, raw
+    with pytest.raises(ValueError, match="payload source tree differs"):
+        observe(changed)
+
+
+def test_combined_source_does_not_replace_payload_acceptance(prepared):
+    changed = list(prepared)
+    changed[12] = copy.deepcopy(changed[12])
+    changed[12]["artifacts"] = [r for r in changed[12]["artifacts"]
+                               if not r["name"].startswith("issue160-payload-comparison-")]
+    changed[12]["total_count"] -= 1
+    changed[15] = None
+    p = observe(changed)["payload"]
+    assert p["ci"]["required_success_evidence_observed"]
+    assert not p["release_payload"]["required_combined_evidence_observed"]
+    assert "release:payload_comparison_artifact_not_observed" in p["integration_observation_blockers"]
+    assert not p["declared_source_and_ci_observations_complete"]
+
+
+def test_inconsistent_canonical_original_ci_reports_refuse(prepared, monkeypatch):
+    original = release.assess
+    def changed(*args):
+        return reseal(original(*args), lambda p: p["original_ci_report"]["payload"].update(blockers=["mismatch"]))
+    monkeypatch.setattr(release, "assess", changed)
+    with pytest.raises(ValueError, match="canonical original CI observations differ"):
+        observe(prepared)
