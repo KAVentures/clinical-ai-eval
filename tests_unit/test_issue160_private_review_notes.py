@@ -9,8 +9,8 @@ from tools import issue160_integration_review_brief as brief
 from tools import issue160_native_provider_review as review
 from tools import issue160_private_review_notes as notes
 from tools import issue160_source_review_packets as packets
-from tests_unit.test_issue160_combined_candidate_evidence import prepared, reseal
-from tests_unit.test_issue160_citation_traceability import graph, git
+from tests_unit.test_issue160_combined_candidate_evidence import prepare, prepared, reseal
+from tests_unit.test_issue160_citation_traceability import graph, git, write, commit
 from tests_unit.test_issue160_native_provider_review import inputs
 
 
@@ -587,3 +587,101 @@ def test_cli_extend_and_verify_extension(native, tmp_path):
     assert notes.main(["verify-extension", *flags, "--report", str(output), "--report-sha256", value["sha256"],
                        "--output", str(verified)]) == 0
     assert gate.read_json(verified) == value
+
+
+
+@pytest.fixture
+def changed_source(graph):
+    root, _, _, _ = graph
+    write(root, "caeval/old.py", "not executed\n")
+    (root / "caeval/citation_fixture.py").unlink()
+    commit(root, "synthetic reverted source and missing anchor")
+    prepared = prepare(graph)
+    args = inputs(prepared, new_open=True)
+    value = review.capture(*args, authorized=True)
+    return args, value, notes.freeze(value, value["sha256"], authorized=True)
+
+
+def test_path_specific_tasks_preserve_proposals_and_requirement_gaps(changed_source):
+    _, value, plan = changed_source
+    packet = value["payload"]["derived_source_packet"]["payload"]
+    rows = plan["payload"]["tasks"]
+    paths = [row for row in rows if row["kind"] == "dependency_path"]
+    assert {row["subject"]["path"] for row in paths} >= {"caeval/old.py", "caeval/citation_fixture.py"}
+    source = {row["task_id"]: row for row in packet["path_review_tasks"]}
+    for row in paths:
+        subject = row["subject"]
+        original = source[subject["source_task_id"]]
+        assert original["dependency_pr"] == subject["dependency_pr"]
+        assert original["path"] == subject["path"]
+        assert row["source_context_sha256"] == gate.digest(original)
+    assert any(row["kind"] == "missing_anchor" and row["subject"]["requirement_or_anchor_id"] == "r001"
+               for row in rows)
+    assert any(row["kind"] == "unanchored_requirement" for row in rows)
+    assert any(row["kind"] == "reported_blocker" and row["subject"]["origin"] == "combined"
+               for row in rows)
+
+
+def test_branch_and_path_notes_remain_distinct(changed_source):
+    _, _, plan = changed_source
+    branch = task(plan, "dependency_branch")
+    path = task(plan, "dependency_path")
+    a = note(plan, branch)
+    b = note(plan, path, 2, a["sha256"], action="followup_requested")
+    value = capture(changed_source, [a, b])
+    assert by_id(value, branch)["active_note_sha256"] == [a["sha256"]]
+    assert by_id(value, path)["active_note_sha256"] == [b["sha256"]]
+    assert value["payload"]["reported_blocker_count"] >= 3
+    assert value["payload"]["closed_task_count"] == 0
+
+
+def replace_nested(value, key, pin_key, edit):
+    def change(p):
+        p[key] = reseal(p[key], edit)
+        p[pin_key] = p[key]["sha256"]
+    return reseal(value, change)
+
+
+def test_source_task_identity_cannot_be_substituted_even_if_resealed(native):
+    _, value, _ = native
+    changed = replace_nested(value, "derived_source_packet", "derived_source_packet_sha256",
+                             lambda p: p["branch_review_packets"][0].update(branch_review_task_id="f"*64))
+    changed = replace_nested(changed, "derived_integration_brief", "derived_integration_brief_sha256",
+                             lambda p: p.update(source_packet_sha256=changed["payload"]["derived_source_packet_sha256"]))
+    with pytest.raises(ValueError, match="branch source task commitment differs"):
+        notes.freeze(changed, changed["sha256"], authorized=True)
+
+
+def test_brief_branch_task_must_match_packet(native):
+    _, value, _ = native
+    changed = replace_nested(value, "derived_integration_brief", "derived_integration_brief_sha256",
+                             lambda p: p["dependency_reviews"][0].update(branch_review_task_id="f"*64))
+    with pytest.raises(ValueError, match="brief branch task identity differs"):
+        notes.freeze(changed, changed["sha256"], authorized=True)
+
+
+def test_brief_path_task_roster_must_match_packet(changed_source):
+    _, value, _ = changed_source
+    def edit(p):
+        row = next(row for row in p["dependency_reviews"] if row["path_review_task_ids"])
+        row["path_review_task_ids"] = []
+    changed = replace_nested(value, "derived_integration_brief", "derived_integration_brief_sha256", edit)
+    with pytest.raises(ValueError, match="brief path task roster differs"):
+        notes.freeze(changed, changed["sha256"], authorized=True)
+
+
+def test_note_from_different_candidate_cannot_be_reused(native, monkeypatch):
+    prior = notes.make_note("f"*64, task(native[2], "dependency_branch"), 1, None,
+                            "reviewer-a", "observation", "Another candidate.", [])
+    monkeypatch.setattr(review, "verify", lambda *a, **k: pytest.fail("cross-candidate note replayed"))
+    with pytest.raises(ValueError, match="another review plan"):
+        capture(native, [prior])
+
+
+def test_notes_cannot_remove_source_gap(changed_source):
+    _, _, plan = changed_source
+    anchor = task(plan, "missing_anchor")
+    value = capture(changed_source, [note(plan, anchor, text="Reviewer recorded a favorable observation.")])
+    assert by_id(value, anchor)["active_observation_count"] == 1
+    assert by_id(value, anchor)["task_closed"] is False
+    assert value["payload"]["closed_requirement_count"] == 0
