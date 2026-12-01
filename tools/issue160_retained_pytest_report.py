@@ -225,6 +225,15 @@ def parse(raw, selected):
                 elif parent == "testsuite":
                     gate.require(tag in ("properties", "system-out", "system-err"),
                                  "unsupported JUnit suite child")
+                elif parent == "testcase":
+                    gate.require(tag in ("failure", "error", "skipped", "system-out", "system-err", "properties"),
+                                 "unsupported JUnit testcase child")
+                elif parent == "properties":
+                    gate.require(tag == "property", "unsupported JUnit property child")
+                elif parent in ("failure", "error", "skipped", "system-out", "system-err", "property"):
+                    raise gate.GateError("nested markup in JUnit text-only element")
+                else:
+                    gate.require(False, "unsupported JUnit XML structure")
                 stack.append(tag)
                 continue
             if tag == "testcase":
