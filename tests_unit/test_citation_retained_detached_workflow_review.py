@@ -232,3 +232,76 @@ def test_output_budget_fails_closed(sequence, monkeypatch):
     monkeypatch.setattr(review, "LIMIT", 1)
     with pytest.raises(ValueError, match="review projection byte budget"):
         review.review(*current)
+
+
+def test_exact_native_matrices_expose_only_aggregate_counts_and_preserve_range_membership(optional_changes):
+    current = optional_changes["exact"]
+    value = review.review(*current)
+    for pair, row, domain in domains(value):
+        matrix = domain["disclosed_exact_native_matrix"]
+        assert matrix is not None
+        assert matrix["planned_semantic_task_count"] == domain["planned_semantic_task_count"]
+        assert matrix["previous_reference_counts"] == domain["previous_reference_counts"]
+        assert matrix["current_reference_counts"] == domain["current_reference_counts"]
+        assert sum(r["count"] for r in matrix["exact_transition_counts"]) == domain["planned_semantic_task_count"]
+        assert [(r["previous"], r["current"]) for r in matrix["exact_transition_counts"]] == list(bounds.PAIRS)
+        for event, count in matrix["exact_event_counts"].items():
+            allowed = domain["necessary_outer_event_count_ranges"][event]
+            assert allowed["lower"] <= count <= allowed["upper"]
+        assert not matrix["original_native_revision_independently_replayed"]
+        assert set(matrix) == {"planned_semantic_task_count", "previous_reference_counts", "current_reference_counts",
+                               "exact_transition_counts", "exact_event_counts", "original_native_revision_independently_replayed"}
+
+
+def test_missing_native_comparison_keeps_exact_counts_null_not_zero(optional_changes):
+    value = review.review(*optional_changes["none"])
+    for _, _, domain in domains(value):
+        assert domain["disclosed_exact_native_matrix"] is None
+        for key in ("by_fixed_evaluator_prediction", "by_fixed_policy_route"):
+            for conditioned in domain[key]:
+                for stratum in conditioned["strata"]:
+                    assert stratum["disclosed_exact_native_matrix"] is None
+
+
+def test_conditioned_exact_counts_reconcile_with_each_individual_aggregate_view(optional_changes):
+    value = review.review(*optional_changes["exact"])
+    for _, _, domain in domains(value):
+        exact = domain["disclosed_exact_native_matrix"]
+        expected = {(r["previous"], r["current"]): r["count"] for r in exact["exact_transition_counts"]}
+        for key, count_key in (("by_fixed_evaluator_prediction", "fixed_evaluator_stratification_count"),
+                               ("by_fixed_policy_route", "fixed_policy_stratification_count")):
+            assert len(domain[key]) == domain[count_key]
+            for conditioned in domain[key]:
+                assert not conditioned["overlapping_outcome_strata_jointly_reconstructed"]
+                assert sum(r["planned_semantic_task_count"] for r in conditioned["strata"]) == domain["planned_semantic_task_count"]
+                counts = Counter()
+                for stratum in conditioned["strata"]:
+                    matrix = stratum["disclosed_exact_native_matrix"]
+                    assert matrix is not None
+                    counts.update({(r["previous"], r["current"]): r["count"] for r in matrix["exact_transition_counts"]})
+                    for name, count in matrix["exact_event_counts"].items():
+                        bound = stratum["necessary_event_count_ranges"][name]
+                        assert bound["lower"] <= count <= bound["upper"]
+                assert all(counts[cell] == expected[cell] for cell in bounds.PAIRS)
+
+
+def test_conditioned_margins_and_ids_match_native_sensitivity_source(result):
+    current, value = result
+    for pair, row, domain in domains(value):
+        source = current[4]["sensitivity_{:02d}".format(pair["position"])]["payload"]
+        view = next(v for v in source["views"] if v["partition"] == row["partition"])
+        arm = row["arm_id"]
+        summary = view["overall"] if arm is None else next(a for a in view["by_arm"] if a["arm_id"] == arm)
+        original = summary["domains"][domain["domain"]]
+        for key, ident, roster_field in (
+            ("by_fixed_evaluator_prediction", "evaluator_id", "fixed_prediction_strata"),
+            ("by_fixed_policy_route", "policy_id", "fixed_route_strata"),
+        ):
+            assert [r[ident] for r in domain[key]] == [r[ident] for r in original[key]]
+            for a, b in zip(domain[key], original[key]):
+                assert a["stratified_necessary_event_count_ranges"] == b["stratified_count_ranges"]["event_count_ranges"]
+                for x, y in zip(a["strata"], b[roster_field]):
+                    assert x["fixed_outcome"] == y["fixed_outcome"]
+                    assert x["previous_reference_counts"] == y["previous_reference_counts"]
+                    assert x["current_reference_counts"] == y["current_reference_counts"]
+                    assert x["necessary_event_count_ranges"] == y["event_count_ranges"]

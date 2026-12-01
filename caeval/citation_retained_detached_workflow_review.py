@@ -16,6 +16,7 @@ from collections import Counter
 
 from . import citation_applicability as qual
 from . import citation_retained_detached_revision_bounds as bounds
+from . import citation_retained_detached_native_revision_comparison as comparison
 from . import citation_retained_detached_sensitivity_structure as structure
 from . import citation_retained_detached_workflow as workflow
 from . import citation_retained_detached_workflow_plan as plan
@@ -32,6 +33,7 @@ LIMITATIONS = (
     "Necessary outer intervals are integer count constraints, not clinical failure rates or confidence intervals.",
     "Aggregate enumeration completion does not establish a joint assignment across arms, evaluators or policies.",
     "A native exact matrix comparison checks disclosed arithmetic, not original scientific replay.",
+    "Fixed evaluator and policy strata are overlapping views; their counts must not be added together.",
     "Repeated ordered pairs are retained but must not be treated as independent evidence.",
     "No review recommendation, clinical score, clinical qualification, or authorization is established.",
     "Opaque identifiers, counts, digests and this entire projection remain restricted research metadata.",
@@ -96,7 +98,77 @@ def _joint_projection(value, partition, domain, arm):
     }
 
 
-def _domain(value, joint_value, partition, domain, arm):
+def _native_view(change, partition, arm):
+    """Select only aggregate native view; never copy child or group rows."""
+    if change is None:
+        return None
+    report = change["payload"]["revision_report"]["payload"]
+    if partition is not None:
+        matches = [row for row in report["by_partition"] if row["partition"] == partition]
+        qual.require(len(matches) == 1, "review native partition roster differs")
+        report = matches[0]
+    if arm is None:
+        return report["overall"]
+    matches = [row for row in report["by_arm"] if row["arm_id"] == arm]
+    qual.require(len(matches) == 1, "review native arm roster differs")
+    return matches[0]
+
+
+def _exact(value, projection):
+    if value is None:
+        return None
+    counts, rebuilt = comparison._counts(value)
+    comparison._within(counts, projection)
+    values = comparison._values(counts)
+    return {
+        "planned_semantic_task_count": rebuilt["planned_task_count"],
+        "previous_reference_counts": rebuilt["previous_reference_counts"],
+        "current_reference_counts": rebuilt["current_reference_counts"],
+        "exact_transition_counts": rebuilt["reference_transition_counts"],
+        "exact_event_counts": {name: values["event", name] for name in bounds.EVENTS},
+        "original_native_revision_independently_replayed": False,
+    }
+
+
+def _conditioned(values, native, *, key, roster, strata_field):
+    by_id = {}
+    if native is not None:
+        for row in native:
+            ident = row[key]
+            qual.require(ident not in by_id, "review native conditioned roster contains duplicate")
+            by_id[ident] = row
+        qual.require(set(by_id) == set(values), "review native conditioned roster differs")
+    result = []
+    for ident, (identity, records, projected) in values.items():
+        native_strata = None if native is None else by_id[ident][strata_field]
+        if native_strata is not None:
+            qual.require(len(native_strata) == len(roster), "review native conditioned outcome roster differs")
+        strata = []
+        for i, (outcome, record) in enumerate(zip(roster, records)):
+            exact = None
+            if native_strata is not None:
+                source = native_strata[i]
+                qual.require(source["fixed_outcome"] == outcome, "review native conditioned order differs")
+                exact = _exact(source, bounds.intervals(record))
+            strata.append({
+                "fixed_outcome": outcome,
+                "planned_semantic_task_count": record["planned_task_count"],
+                "previous_reference_counts": record["previous_reference_counts"],
+                "current_reference_counts": record["current_reference_counts"],
+                "necessary_event_count_ranges": _event_projection(record),
+                "disclosed_exact_native_matrix": exact,
+            })
+        result.append({
+            key: ident,
+            "identity_sha256" if key == "evaluator_id" else "rule": identity,
+            "stratified_necessary_event_count_ranges": _events(projected),
+            "strata": strata,
+            "overlapping_outcome_strata_jointly_reconstructed": False,
+        })
+    return result
+
+
+def _domain(value, joint_value, partition, domain, arm, native=None):
     marginal = value["marginal"]
     selected = _joint_projection(joint_value, partition, domain, arm)
     return {
@@ -108,6 +180,13 @@ def _domain(value, joint_value, partition, domain, arm):
         "current_reference_counts": marginal["current_reference_counts"],
         "marginal_only_event_count_ranges": _event_projection(marginal),
         "necessary_outer_event_count_ranges": _events(value["outer"]),
+        "disclosed_exact_native_matrix": _exact(native, value["outer"]),
+        "by_fixed_evaluator_prediction": _conditioned(
+            value["models"], None if native is None else native["by_fixed_evaluator_prediction"],
+            key="evaluator_id", roster=structure.aggregates.ev.PREDICTIONS, strata_field="predictions"),
+        "by_fixed_policy_route": _conditioned(
+            value["policies"], None if native is None else native["by_fixed_policy_route"],
+            key="policy_id", roster=structure.aggregates.routing.ROUTES, strata_field="routes"),
         "fixed_evaluator_stratification_count": len(value["models"]),
         "fixed_policy_stratification_count": len(value["policies"]),
         "response_reference_margins_supplied": value["response"] is not None,
@@ -183,10 +262,15 @@ def _pairs(files, p):
         j = files.get(plan._position_role("joint", i))
         jp = None if j is None else j["payload"]
         exact = files.get(plan._position_role("native_comparison", i))
+        change = files.get(plan._position_role("native_change", i))
+        qual.require((exact is None) == (change is None), "review native matrix selection differs")
         rows = []
         for partition, overall, arms in views:
             for arm, (meta, domains) in [(None, overall), *arms.items()]:
-                projected = [_domain(value, jp, partition, domain, arm) for domain, value in domains.items()]
+                native = _native_view(change, partition, arm)
+                projected = [_domain(value, jp, partition, domain, arm,
+                                     None if native is None else native["domains"][domain])
+                             for domain, value in domains.items()]
                 rows.append({
                     "partition": partition, "arm_id": arm,
                     "response_denominators": _response(meta),
