@@ -17,7 +17,8 @@ from tools import issue160_integration_gate as gate
 from tools import issue160_citation_traceability as source
 from tools import issue160_release_evidence as release
 from tests_unit.test_issue160_payload_receipts import make_reports
-from tests_unit.test_issue160_release_payload import wheel
+from tests_unit.test_issue160_release_payload import wheel, APP, META, DIST
+from tools import issue160_release_payload as app
 from tests_unit.test_issue160_citation_traceability import graph, git, write, commit
 from tests_unit.test_issue160_citation_ci_evidence import fixture
 from tests_unit.test_issue160_ci_evidence import receipt, native_receipts, receipt_members, archive
@@ -29,7 +30,11 @@ def reseal(value, edit):
     return gate.seal(value["schema"], payload)
 
 
-def export_ci(identity, tree_digest, scratch):
+def export_ci(identity, root, scratch):
+    git_reader = gate.Git(root)
+    actual_tree = git_reader.tree(identity["checkout_sha"])
+    tree_digest = gate._tree_digest(actual_tree)
+    expected_sources = app.expected_sources(actual_tree)
     args, report, _ = fixture()
     plan, _, run, jobs, artifacts, _, _ = args
     plan["ci_plan"]["identity"] = identity
@@ -58,7 +63,10 @@ def export_ci(identity, tree_digest, scratch):
     # Exercise the canonical payload validator with actual synthetic wheels
     # and internally consistent payload reports; bind them to this graph.
     application = scratch / "clinical_ai_eval-0.22.1-py3-none-any.whl"
-    digest = wheel(application)
+    files = {path: git_reader._run("cat-file", "blob", row["git_blob_sha1"])
+             for path, row in expected_sources.items()}
+    digest = wheel(application, {**files, **META})
+    wheel_rows = app.inspect_wheel(application, digest, DIST)
     reports = {**make_reports(scratch / "core", "core", application, digest),
                **make_reports(scratch / "signing", "signing", application, digest)}
     for key, value in list(reports.items()):
@@ -67,12 +75,22 @@ def export_ci(identity, tree_digest, scratch):
                        release_id=plan[profile + "_release_id"])
         if key.endswith("-application.json"):
             updated["source_tree_sha256"] = tree_digest
+            rows = app.compare_source(expected_sources, wheel_rows, DIST)
+            updated["source_rows"] = rows
+            updated.update(app.summarize(rows, updated["installed_rows"]))
         reports[key] = gate.seal(value["schema"], updated)
     payload_raw = archive(reports.items())
     wheel_job = next(row for row in jobs["jobs"] if row["name"] == "wheel")
-    last = max(step["number"] for step in wheel_job["steps"])
-    wheel_job["steps"].extend({"number": last + i, "name": name, "status": "completed", "conclusion": "success"}
-                              for i, name in enumerate(release.STEPS, 1))
+    # Match the real workflow: original acceptance, payload comparisons,
+    # then the separate citation rehearsal.
+    steps = wheel_job["steps"]
+    first = min(step["number"] for step in steps if step["name"] in citation.STEPS)
+    for step in steps:
+        if step["number"] >= first:
+            step["number"] += len(release.STEPS)
+    steps.extend({"number": first + i, "name": name, "status": "completed", "conclusion": "success"}
+                 for i, name in enumerate(release.STEPS))
+    steps.sort(key=lambda step: step["number"])
     artifacts["artifacts"].append({"id": 91, "name": release.artifact_name(identity), "expired": False,
         "digest": "sha256:" + hashlib.sha256(payload_raw).hexdigest(),
         "workflow_run": {"id": identity["run_id"], "repository_id": identity["repository_id"],
@@ -84,6 +102,13 @@ def export_ci(identity, tree_digest, scratch):
 def prepare(graph, *, checkout_differs=False, source_checkout=False, run_attempt=2):
     root, roster, extension, baseline = graph
     roster = copy.deepcopy(roster)
+    # Supply the required real application source layout on the combined head.
+    # The source gate fixture's own modules are also packaged into the wheel.
+    for path, raw in APP.items():
+        file = root / path.removeprefix("caeval/_data/")
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(raw)
+    roster["candidate_commit"] = commit(root, "add synthetic application sources")
     head, base = roster["candidate_commit"], roster["main_commit"]
     git(root, "checkout", "main")
     git(root, "merge", "--no-ff", "--no-edit", "combined")
@@ -101,8 +126,7 @@ def prepare(graph, *, checkout_differs=False, source_checkout=False, run_attempt
                 "run_attempt": run_attempt}
     if source_checkout:
         roster["candidate_commit"] = checkout
-    tree_digest = gate._tree_digest(gate.Git(root).tree(checkout))
-    plan, pin, run, jobs, artifacts, old, new, payload_raw = export_ci(identity, tree_digest, root.parent)
+    plan, pin, run, jobs, artifacts, old, new, payload_raw = export_ci(identity, root, root.parent)
     inputs = (roster, audit.pin_roster(roster), extension, extension["sha256"], plan, pin)
     frozen = combined.freeze(*inputs, *baseline)
     return root, frozen, frozen["sha256"], *inputs, baseline, run, jobs, artifacts, old, new, payload_raw
@@ -134,6 +158,10 @@ def test_same_candidate_complete_source_and_ci_replay(prepared):
     assert p["ci"]["citation_installed_archive_supplied"]
     assert p["release_payload"]["payload_archive_supplied"]
     assert p["release_payload"]["required_combined_evidence_observed"]
+    for item in p["release_payload"]["application_source_bindings"].values():
+        assert item["all_declared_source_paths_and_blob_ids_match_checkout"]
+        assert not item["original_wheel_bytes_independently_read"]
+        assert item["source_path_count"] > 0
     assert p["core_release_id"] != p["signing_release_id"]
     assert p["independent_review_required"]
     assert all(p[k] is False for k in combined.FLAGS)
@@ -397,3 +425,61 @@ def test_inconsistent_canonical_original_ci_reports_refuse(prepared, monkeypatch
     monkeypatch.setattr(release, "assess", changed)
     with pytest.raises(ValueError, match="canonical original CI observations differ"):
         observe(prepared)
+
+
+def test_original_version_is_retained_even_when_citation_archive_missing(prepared):
+    changed = list(prepared)
+    changed[14] = None
+    p = observe(changed)["payload"]
+    assert p["ci"]["original_installed_version"] == "0.22.1"
+    assert p["ci"]["citation_installed_version"] is None
+    assert not p["declared_source_and_ci_observations_complete"]
+
+
+def test_citation_steps_must_follow_payload_comparison_steps(prepared):
+    changed = list(prepared)
+    changed[11] = copy.deepcopy(changed[11])
+    steps = next(row["steps"] for row in changed[11]["jobs"] if row["name"] == "wheel")
+    left = [s for s in steps if s["name"] in release.STEPS]
+    right = [s for s in steps if s["name"] in citation.STEPS]
+    # Both component validators still see their individual steps in
+    # order, but the combined workflow has been reordered.
+    for a, b in zip(left, right):
+        a["number"], b["number"] = b["number"], a["number"]
+    steps.sort(key=lambda s: s["number"])
+    with pytest.raises(ValueError, match="citation acceptance precedes"):
+        observe(changed)
+
+
+def test_partial_payload_archive_still_checks_present_application_source(prepared):
+    from tools import issue160_payload_receipts as payload
+    changed = list(prepared)
+    artifacts = copy.deepcopy(changed[12])
+    row = next(item for item in artifacts["artifacts"] if item["name"].startswith("issue160-payload-comparison-"))
+    docs = payload.read_archive(changed[15], row["digest"][7:])
+    del docs["core-dependencies.json"]
+    raw = archive(docs.items())
+    row["digest"] = "sha256:" + hashlib.sha256(raw).hexdigest()
+    changed[12], changed[15] = artifacts, raw
+    p = observe(changed)["payload"]
+    assert "release:payload:missing_receipt:core-dependencies.json" in p["integration_observation_blockers"]
+    assert p["release_payload"]["application_source_bindings"]["core"]["all_declared_source_paths_and_blob_ids_match_checkout"]
+    assert not p["declared_source_and_ci_observations_complete"]
+
+
+def test_source_binding_refuses_incomplete_claim_even_when_native_arithmetic_is_consistent(prepared):
+    from tools import issue160_payload_receipts as payload
+    result = observe(prepared)["payload"]
+    binding = result["checkout_binding"]
+    artifact = next(item for item in prepared[12]["artifacts"] if item["name"].startswith("issue160-payload-comparison-"))
+    docs = payload.read_archive(prepared[15], artifact["digest"][7:])
+    document = docs["core-application.json"]
+    # Removing a source row can make a smaller internally consistent
+    # declaration. The native source-roster binding must still reject it.
+    raw = copy.deepcopy(document["payload"])
+    raw["source_rows"] = [row for row in raw["source_rows"] if row["path"] != "caeval/analysis.py"]
+    raw.update(app.summarize(raw["source_rows"], raw["installed_rows"]))
+    docs["core-application.json"] = gate.seal(document["schema"], raw)
+    with pytest.raises(ValueError):
+        combined._source_payload_binding(prepared[0], binding, docs,
+                                        {"core": result["core_release_id"], "signing": result["signing_release_id"]})

@@ -170,9 +170,15 @@ def assess(plan, plan_pin, run, jobs, artifacts, original_archive=None, citation
     old_plan = plan["ci_plan"]
     base = ci.assess(old_plan, ci.pin_plan(old_plan), run, jobs, artifacts, original_archive)
     original = base["payload"]["installed"]
+    original_version = None
     if original is not None:
         gate.require(original["release_id"] == plan["signing_release_id"],
                      "original installed signing release pin differs")
+        # The canonical original validator has already checked the full
+        # archive. Reopen its bounded bytes to retain the version even
+        # when the supplementary acceptance archive is not available.
+        old_docs, _ = ci._read_archive(original_archive, base["payload"]["artifact"]["archive_sha256"])
+        original_version = ci._report_payload(old_docs["report.json"], identity)["version"]
     _, steps = _step_records(jobs, identity)
     artifact = _artifact(artifacts, identity)
     observed = None
@@ -184,13 +190,8 @@ def assess(plan, plan_pin, run, jobs, artifacts, original_archive=None, citation
         ci._same(docs["manifest.json"], expected, "citation custody manifest differs")
         payload = acceptance.validate(report, report["sha256"])
         gate.require(payload["release_id"] == plan["core_release_id"], "citation core release pin differs")
-        if original is not None:
-            # The original evidence has already verified the full archive.
-            # Reopen its bounded in-memory bytes to bind the version as
-            # well, without modifying the original versioned report schema.
-            old_docs, _ = ci._read_archive(original_archive, base["payload"]["artifact"]["archive_sha256"])
-            old_payload = ci._report_payload(old_docs["report.json"], identity)
-            gate.require(payload["version"] == old_payload["version"],
+        if original_version is not None:
+            gate.require(payload["version"] == original_version,
                          "citation and original installed versions differ")
         observed = {
             "manifest_sha256": expected["sha256"], "report_sha256": report["sha256"],
@@ -214,6 +215,7 @@ def assess(plan, plan_pin, run, jobs, artifacts, original_archive=None, citation
         "signing_release_id": plan["signing_release_id"],
         "original_ci_evidence_sha256": base["sha256"],
         "original_ci_evidence": base,
+        "original_installed_version": original_version,
         "citation_archive_sha256": hashlib.sha256(citation_archive).hexdigest() if citation_archive is not None else None,
         "citation_steps": steps,
         "citation_artifact": artifact,
