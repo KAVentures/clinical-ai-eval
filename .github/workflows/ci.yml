@@ -37,7 +37,25 @@ jobs:
       - name: Run the full self-test suite
         # pytest, not unittest discover: three modules use pytest fixtures and
         # raises, and discover cannot import them.
-        run: python -m pytest tests_unit -q
+        id: full_self_test
+        run: |
+          mkdir -m 700 "${RUNNER_TEMP}/issue160-pytest"
+          python -m pytest tests_unit -q -o junit_family=xunit1 -o junit_logging=no --junitxml="${RUNNER_TEMP}/issue160-pytest/raw.xml"
+
+      - name: Retain minimized pytest evidence
+        id: retain_pytest_evidence
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && github.base_ref == 'main' && (steps.full_self_test.outcome == 'success' || steps.full_self_test.outcome == 'failure') }}
+        run: |
+          python -m tools.issue160_ci_pytest_matrix capture-runner --repository . --python-version "${{ matrix.python-version }}" --raw-report "${RUNNER_TEMP}/issue160-pytest/raw.xml" --output "${RUNNER_TEMP}/issue160-pytest/pytest-summary.json"
+
+      - name: Upload minimized pytest evidence
+        if: ${{ !cancelled() && steps.retain_pytest_evidence.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: issue160-pytest-${{ matrix.python-version }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/issue160-pytest/pytest-summary.json
+          if-no-files-found: error
+          retention-days: 30
 
   capabilities:
     # Fails if the registries disagree or the README table has drifted. A family
