@@ -365,7 +365,7 @@ def _project(value, journal, matrix_value, source_report):
     return result
 
 
-def capture(plan, plan_pin, value, value_pin, events, event_pins, native_inputs, *, authorized=False):
+def _capture_components(plan, plan_pin, value, value_pin, events, event_pins, native_inputs, *, authorized=False):
     """Replay the original note chain and underlying exact source/provider evidence."""
     gate.require(authorized is True, "explicit private reconciliation authorization required")
     journal = notes.capture(plan, plan_pin, value, value_pin, events, event_pins,
@@ -376,7 +376,11 @@ def capture(plan, plan_pin, value, value_pin, events, event_pins, native_inputs,
     roster = bundle._json(members["roster.json"])
     roster_pin = manifest["payload"]["semantic_pins"]["dependency_roster_sha256"]
     source_report = audit.capture(repository, roster, roster_pin)
-    return _project(value, journal, matrix_value, source_report)
+    return _project(value, journal, matrix_value, source_report), roster, roster_pin, source_report
+
+
+def capture(*inputs, authorized=False):
+    return _capture_components(*inputs, authorized=authorized)[0]
 
 
 def verify(report, pin, *inputs, authorized=False):
