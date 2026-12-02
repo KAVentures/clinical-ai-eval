@@ -364,7 +364,7 @@ def test_resealed_resolution_cannot_claim_external_review(clean_union):
     args = ready(*clean_union)
     resolved = content.freeze_resolutions(args[0], args[1], {"rows": [row("first.py", None)]}, *args[2:])
     changed = reseal(resolved, lambda p: p.update(external_review_verified_by_software=True))
-    with pytest.raises(ValueError, match="does not reproduce"):
+    with pytest.raises(ValueError, match="resolutions do not reproduce"):
         content.check(*args, resolutions=changed, resolutions_pin=changed["sha256"])
 
 
