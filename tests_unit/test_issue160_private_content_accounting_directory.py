@@ -1,0 +1,342 @@
+"""Complete accounting directories retain native components and exact byte commitments."""
+import copy
+import hashlib
+import os
+
+import pytest
+
+from tools import issue160_integration_gate as gate
+from tools import issue160_multi_dependency_content as content
+from tools import issue160_native_content_accounting_view as accounting
+from tools import issue160_native_source_reconciliation_view as view
+from tools import issue160_private_combined_replay as bundle
+from tools import issue160_private_content_accounting_directory as export
+from tools import issue160_private_content_accounting_export as formats
+from tools import issue160_private_review_directory as directory
+from tests_unit.test_issue160_combined_candidate_evidence import prepared, reseal
+from tests_unit.test_issue160_citation_traceability import graph, git
+from tests_unit.test_issue160_native_content_accounting_view import explicit_spec
+from tests_unit.test_issue160_native_source_reconciliation_view import overlapping
+from tests_unit.test_issue160_private_review_notes import native, capture_args, event_chain, cli_files
+
+
+def args(native, events=()):
+    return capture_args(native, list(events))
+
+
+def build(native, events=(), **kwargs):
+    return export.build(*args(native, events), authorized=True, **kwargs)
+
+
+def write(root, files):
+    root.mkdir()
+    for name, raw in files.items():
+        (root / name).write_bytes(raw)
+
+
+def recommit(value, files):
+    p = copy.deepcopy(value["payload"])
+    for row in p["members"]:
+        raw = files[row["name"]]
+        row.update(size_bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest())
+    changed = gate.seal(export.SCHEMA, p)
+    files[export.MANIFEST] = directory._json(changed)
+    return changed, files
+
+
+def test_directory_reuses_canonical_component_replay_once(native, monkeypatch):
+    original = accounting.capture_components
+    calls = []
+
+    def spy(*inputs, **kwargs):
+        calls.append(True)
+        return original(*inputs, **kwargs)
+
+    monkeypatch.setattr(accounting, "capture_components", spy)
+    manifest, files = build(native)
+    assert len(calls) == 1
+    v, plan, checked, report = original(*args(native), authorized=True)
+    assert files[export.RECONCILIATION] == directory._json(v)
+    assert files[export.PLAN] == directory._json(plan)
+    assert files[export.CHECK] == directory._json(checked)
+    assert files[export.ACCOUNTING] == directory._json(report)
+    for fmt, name in export.FORMATS.items():
+        assert files[name] == formats._render(report, fmt)
+    p = manifest["payload"]
+    assert p["reconciliation_sha256"] == v["sha256"]
+    assert p["content_plan_sha256"] == plan["sha256"]
+    assert p["content_check_sha256"] == checked["sha256"]
+    assert p["accounting_view_sha256"] == report["sha256"]
+    assert p["resolutions_sha256"] is None
+    assert export.RESOLUTIONS not in files
+    assert set(files) == {*export.REQUIRED, export.MANIFEST}
+    assert [row["name"] for row in p["members"]] == sorted(export.REQUIRED)
+    for row in p["members"]:
+        data = files[row["name"]]
+        assert row["size_bytes"] == len(data)
+        assert row["sha256"] == hashlib.sha256(data).hexdigest()
+    assert p["closed_task_count"] == p["closed_requirement_count"] == 0
+    assert all(p[key] is False for key in export.FLAGS)
+    assert git(native[0][0], "status", "--porcelain") == ""
+
+
+def test_optional_explicit_resolution_is_retained_and_replayed(overlapping, tmp_path):
+    inputs, _, _, resolution = explicit_spec(overlapping)
+    kw = dict(resolutions=resolution, resolutions_pin=resolution["sha256"], authorized=True)
+    manifest, files = export.build(*inputs, **kw)
+    p = manifest["payload"]
+    assert p["resolutions_sha256"] == resolution["sha256"]
+    assert files[export.RESOLUTIONS] == directory._json(resolution)
+    assert p["exact_candidate_content_accounted_for"]
+    assert p["candidate_tree_sha256"] == p["expected_tree_sha256"]
+    assert p["candidate_difference_count"] == p["remaining_required_resolution_count"] == 0
+    target = tmp_path / "resolved"
+    assert export.prepare(target, *inputs, **kw) == manifest
+    assert export.verify(target, manifest["sha256"], *inputs, **kw) == manifest
+    receipt = export.inspect_custody(target, manifest["sha256"], authorized=True)["payload"]
+    assert receipt["resolutions_sha256"] == resolution["sha256"]
+    assert receipt["native_git_tree_replayed"] is False
+    assert receipt["derived_html_and_csv_regenerated"] is False
+
+
+def test_private_deterministic_output_and_original_input_preservation(native, tmp_path):
+    events = event_chain(native[2])
+    manifest, files = build(native, events)
+    a, b = tmp_path / "a", tmp_path / "b"
+    for target in (a, b):
+        assert export.prepare(target, *args(native, events), authorized=True) == manifest
+        assert {file.name: file.read_bytes() for file in target.iterdir()} == files
+        if os.name == "posix":
+            assert target.stat().st_mode & 0o077 == 0
+            assert all(file.stat().st_mode & 0o077 == 0 for file in target.iterdir())
+        for event in events:
+            for raw in files.values():
+                assert event["payload"]["note"].encode() not in raw
+                assert event["payload"]["reviewer_label"].encode() not in raw
+    assert export.verify(a, manifest["sha256"], *args(native, events), authorized=True) == manifest
+    assert git(native[0][0], "status", "--porcelain") == ""
+
+
+@pytest.mark.parametrize("kind", ["existing", "file", "symlink", "in_repo", "ancestor", "protected", "missing_parent"])
+def test_output_boundary_refused_before_native_replay(native, tmp_path, monkeypatch, kind):
+    target = tmp_path / "new"
+    protected = ()
+    if kind == "existing":
+        target.mkdir()
+    elif kind == "file":
+        target.write_text("unchanged")
+    elif kind == "symlink":
+        target.symlink_to(tmp_path / "missing", target_is_directory=True)
+    elif kind == "in_repo":
+        target = native[0][0] / "forbidden"
+    elif kind == "ancestor":
+        target = native[0][0].parent
+    elif kind == "protected":
+        protected = (tmp_path,)
+    else:
+        target = tmp_path / "missing" / "new"
+    monkeypatch.setattr(export, "build", lambda *a, **k: pytest.fail("invalid output replayed"))
+    with pytest.raises(ValueError):
+        export.prepare(target, *args(native), protected=protected, authorized=True)
+    if kind == "file":
+        assert target.read_text() == "unchanged"
+
+
+def test_interrupted_publication_never_has_completion_manifest(native, tmp_path, monkeypatch):
+    target = tmp_path / "interrupted"
+    original = bundle._write_private
+    names = []
+
+    def fail(path, raw):
+        names.append(path.name)
+        if len(names) == 3:
+            raise OSError("synthetic write failure")
+        return original(path, raw)
+
+    monkeypatch.setattr(bundle, "_write_private", fail)
+    with pytest.raises(OSError):
+        export.prepare(target, *args(native), authorized=True)
+    assert target.is_dir()
+    assert export.MANIFEST not in names
+    assert not (target / export.MANIFEST).exists()
+    with pytest.raises(ValueError):
+        export.inspect_custody(target, "f"*64, authorized=True)
+
+
+def test_manifest_is_written_only_after_all_members(native, tmp_path, monkeypatch):
+    original = bundle._write_private
+    names = []
+
+    def spy(path, raw):
+        names.append(path.name)
+        return original(path, raw)
+
+    monkeypatch.setattr(bundle, "_write_private", spy)
+    export.prepare(tmp_path / "review", *args(native), authorized=True)
+    assert names[-1] == export.MANIFEST
+    assert sorted(names[:-1]) == sorted(export.REQUIRED)
+
+
+@pytest.mark.parametrize("mode", ["missing", "extra", "modified", "symlink", "directory",
+                                  "wrong_pin", "noncanonical_manifest"])
+def test_directory_bytes_checked_before_native_replay(native, tmp_path, monkeypatch, mode):
+    target = tmp_path / "review"
+    manifest = export.prepare(target, *args(native), authorized=True)
+    pin = manifest["sha256"]
+    path = target / export.FORMATS["paths"]
+    if mode == "missing":
+        path.unlink()
+    elif mode == "extra":
+        (target / "unexpected.json").write_text("{}")
+    elif mode == "modified":
+        path.write_bytes(path.read_bytes() + b"\n")
+    elif mode == "symlink":
+        raw = path.read_bytes()
+        path.unlink()
+        (tmp_path / "outside.csv").write_bytes(raw)
+        path.symlink_to(tmp_path / "outside.csv")
+    elif mode == "directory":
+        path.unlink()
+        path.mkdir()
+    elif mode == "wrong_pin":
+        pin = "f"*64
+    else:
+        path = target / export.MANIFEST
+        path.write_bytes(path.read_bytes() + b" ")
+    monkeypatch.setattr(export, "build", lambda *a, **k: pytest.fail("invalid directory replayed"))
+    with pytest.raises(ValueError):
+        export.verify(target, pin, *args(native), authorized=True)
+    with pytest.raises(ValueError):
+        export.inspect_custody(target, pin, authorized=True)
+
+
+@pytest.mark.parametrize("mode", ["authority", "negative_count", "bool_count", "wrong_type", "bad_digest",
+                                  "extra_field", "bad_member", "bad_size", "duplicate_member",
+                                  "reverse_members", "fake_resolutions", "limitations"])
+def test_manifest_strict_shape(native, mode):
+    value, _ = build(native)
+
+    def edit(p):
+        if mode == "authority":
+            p["clinical_validation"] = True
+        elif mode == "negative_count":
+            p["candidate_difference_count"] = -1
+        elif mode == "bool_count":
+            p["remaining_required_resolution_count"] = True
+        elif mode == "wrong_type":
+            p["exact_candidate_content_accounted_for"] = 1
+        elif mode == "bad_digest":
+            p["content_plan_sha256"] = "HEAD"
+        elif mode == "extra_field":
+            p["note"] = "private"
+        elif mode == "bad_member":
+            p["members"][0]["name"] = "../outside"
+        elif mode == "bad_size":
+            p["members"][0]["size_bytes"] = 0
+        elif mode == "duplicate_member":
+            p["members"][1] = p["members"][0]
+        elif mode == "reverse_members":
+            p["members"].reverse()
+        elif mode == "fake_resolutions":
+            p["resolutions_sha256"] = "f"*64
+        else:
+            p["limitations"] = []
+
+    changed = reseal(value, edit)
+    with pytest.raises(ValueError):
+        export._manifest(changed, changed["sha256"])
+
+
+def test_custody_inspection_has_no_native_replay_claim(native, tmp_path, monkeypatch):
+    value, files = build(native)
+    target = tmp_path / "received"
+    write(target, files)
+    monkeypatch.setattr(accounting, "capture_components", lambda *a, **k: pytest.fail("transport replayed native inputs"))
+    p = export.inspect_custody(target, value["sha256"], authorized=True)["payload"]
+    assert p["member_count_including_manifest"] == len(files)
+    assert p["total_retained_bytes"] == sum(map(len, files.values()))
+    assert p["exact_retained_directory_bytes_match_independent_pin"]
+    assert p["retained_report_scope_commitments_agree"]
+    for field in ("native_git_tree_replayed", "native_provider_review_replayed",
+                  "native_journal_replayed", "derived_html_and_csv_regenerated", *export.FLAGS):
+        assert p[field] is False
+
+
+@pytest.mark.parametrize("name,field,replacement,pin_field", [
+    (export.PLAN, "candidate_tree_sha256", "f"*64, "content_plan_sha256"),
+    (export.CHECK, "difference_count", 999, "content_check_sha256"),
+    (export.ACCOUNTING, "review_journal_sha256", "f"*64, "accounting_view_sha256"),
+    (export.RECONCILIATION, "native_provider_review_sha256", "f"*64, "reconciliation_sha256"),
+    (export.ACCOUNTING, "clinical_validation", True, "accounting_view_sha256"),
+])
+def test_custody_rejects_resealed_inconsistent_inner_commitments(native, tmp_path, name, field, replacement, pin_field):
+    value, files = build(native)
+    child = bundle._json(files[name])
+    altered = reseal(child, lambda p: p.update({field: replacement}))
+    files[name] = directory._json(altered)
+    changed = reseal(value, lambda p: p.update({pin_field: altered["sha256"]}))
+    changed, files = recommit(changed, files)
+    target = tmp_path / "received"
+    write(target, files)
+    with pytest.raises(ValueError):
+        export.inspect_custody(target, changed["sha256"], authorized=True)
+
+
+def test_resealed_display_bytes_require_full_native_verification(native, tmp_path):
+    value, files = build(native)
+    files[export.FORMATS["html"]] += b"<!-- altered display -->"
+    changed, files = recommit(value, files)
+    target = tmp_path / "received"
+    write(target, files)
+    p = export.inspect_custody(target, changed["sha256"], authorized=True)["payload"]
+    assert p["exact_retained_directory_bytes_match_independent_pin"]
+    assert not p["derived_html_and_csv_regenerated"]
+    with pytest.raises(ValueError, match="does not reproduce"):
+        export.verify(target, changed["sha256"], *args(native), authorized=True)
+    with pytest.raises(ValueError):
+        export.inspect_custody(target, value["sha256"], authorized=True)
+
+
+def test_resolution_pin_mismatch_refused_before_replay(overlapping, tmp_path, monkeypatch):
+    inputs, _, _, resolution = explicit_spec(overlapping)
+    target = tmp_path / "resolved"
+    manifest = export.prepare(target, *inputs, resolutions=resolution, resolutions_pin=resolution["sha256"], authorized=True)
+    monkeypatch.setattr(export, "build", lambda *a, **k: pytest.fail("wrong resolution replayed"))
+    for kwargs in ({}, {"resolutions": resolution, "resolutions_pin": "f"*64},
+                   {"resolutions_pin": resolution["sha256"]}):
+        with pytest.raises(ValueError):
+            export.verify(target, manifest["sha256"], *inputs, authorized=True, **kwargs)
+
+
+def test_unapproved_or_oversized_directory_rejected(native, tmp_path, monkeypatch):
+    with pytest.raises(ValueError, match="authorization"):
+        export.build(*args(native))
+    with pytest.raises(ValueError, match="authorization"):
+        export.prepare(tmp_path / "review", *args(native))
+    with pytest.raises(ValueError, match="authorization"):
+        export.inspect_custody(tmp_path / "received", "f"*64)
+    monkeypatch.setattr(export, "MAX_DIRECTORY_BYTES", 1)
+    with pytest.raises(ValueError, match="byte budget"):
+        build(native)
+
+
+def test_cli_prepare_verify_and_transport_inspection(native, tmp_path, capsys):
+    flags, _ = cli_files(native, tmp_path, [])
+    target = tmp_path / "accounting"
+    flags += ["--directory", str(target)]
+    assert export.main(["prepare", *flags]) == 0
+    pin = capsys.readouterr().out.strip()
+    manifest = gate.read_json(target / export.MANIFEST)
+    assert manifest["sha256"] == pin
+    assert export.main(["verify", *flags, "--accounting-manifest-sha256", pin]) == 0
+    assert capsys.readouterr().out.strip() == pin
+    output = tmp_path / "custody.json"
+    common = ["inspect-custody", "--directory", str(target), "--accounting-manifest-sha256", pin,
+              "--confirm-private-custody", "--output"]
+    assert export.main([*common, str(output)]) == 0
+    result = gate.read_json(output)
+    assert capsys.readouterr().out.strip() == result["sha256"]
+    assert result == export.inspect_custody(target, pin, authorized=True)
+    assert export.main(["prepare", *flags]) == 2
+    assert export.main([*common, str(output)]) == 2
+    assert export.main([*common, str(target / "forbidden.json")]) == 2
