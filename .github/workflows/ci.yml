@@ -40,13 +40,13 @@ jobs:
         id: full_self_test
         run: |
           mkdir -m 700 "${RUNNER_TEMP}/issue160-pytest"
-          python -m pytest tests_unit -q -o junit_family=xunit1 -o junit_logging=no --junitxml="${RUNNER_TEMP}/issue160-pytest/raw.xml"
+          python -m pytest tests_unit -q -p tools.issue160_pytest_event_junit --issue160-event-junit="${RUNNER_TEMP}/issue160-pytest/events.xml"
 
       - name: Retain minimized pytest evidence
         id: retain_pytest_evidence
         if: ${{ !cancelled() && github.event_name == 'pull_request' && github.base_ref == 'main' && (steps.full_self_test.outcome == 'success' || steps.full_self_test.outcome == 'failure') }}
         run: |
-          python -m tools.issue160_ci_pytest_matrix capture-runner --repository . --python-version "${{ matrix.python-version }}" --raw-report "${RUNNER_TEMP}/issue160-pytest/raw.xml" --output "${RUNNER_TEMP}/issue160-pytest/pytest-summary.json"
+          python -m tools.issue160_ci_pytest_matrix capture-runner --repository . --python-version "${{ matrix.python-version }}" --raw-report "${RUNNER_TEMP}/issue160-pytest/events.xml" --require-event-report --output "${RUNNER_TEMP}/issue160-pytest/pytest-summary.json"
 
       - name: Upload minimized pytest evidence
         if: ${{ !cancelled() && steps.retain_pytest_evidence.outcome == 'success' }}
