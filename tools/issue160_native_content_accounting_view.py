@@ -280,11 +280,12 @@ def capture_components(*note_inputs, resolutions=None, resolutions_pin=None, aut
     """Return canonical components for one complete private export."""
     gate.require(authorized is True, "explicit private content accounting authorization required")
     gate.require((resolutions is None) == (resolutions_pin is None), "resolution and independent pin required together")
-    reconciliation = view.capture(*note_inputs, authorized=True)
-    native = _native_inputs(note_inputs)
-    plan = content.freeze(*native)
-    checked = content.check(plan, plan["sha256"], *native,
-                            resolutions=resolutions, resolutions_pin=resolutions_pin)
+    reconciliation, roster, roster_pin, retained = view._capture_components(*note_inputs, authorized=True)
+    repository = note_inputs[-1][0]
+    plan, provisional, candidate = content._from_replayed_audit(
+        repository, roster, roster_pin, retained, retained["sha256"])
+    checked = content._check_replayed(plan, plan["sha256"], provisional, candidate,
+                                     resolutions=resolutions, resolutions_pin=resolutions_pin)
     return reconciliation, plan, checked, _project(reconciliation, plan, checked, resolutions)
 
 
