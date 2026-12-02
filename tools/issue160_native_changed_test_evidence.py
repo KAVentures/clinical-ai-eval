@@ -321,12 +321,7 @@ def verify(report, pin, archives, *note_inputs, resolutions=None, resolutions_pi
 
 
 def parser(*, formats=None):
-    p = accounting.parser(formats=formats)
-    # Reuse the canonical native review CLI contract, with an explicit
-    # supplemental archive directory required for both actions.
-    for command in p._subparsers._group_actions[0].choices.values():
-        command.add_argument("--archives", required=True)
-    return p
+    return accounting.parser(formats=formats, archives_required=True)
 
 
 def main(argv=None):
