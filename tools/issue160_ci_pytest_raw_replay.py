@@ -141,6 +141,8 @@ def capture(value, pin, plan, plan_pin, raw_reports, observation_inputs, *, auth
                 "reported_outcome_counts": None,
                 "reported_case_count": None,
                 "original_execution_independently_reproduced": False,
+                **({"report_format": receipt["report_format"], "event_kind_outcome_counts": None}
+                   if receipt is not None and "report_format" in receipt else {}),
             })
             continue
         raw = raw_reports[version]
@@ -157,6 +159,9 @@ def capture(value, pin, plan, plan_pin, raw_reports, observation_inputs, *, auth
             "reported_outcome_counts": rebuilt_payload["summary"]["reported_outcome_counts"],
             "reported_case_count": rebuilt_payload["summary"]["reported_case_count"],
             "original_execution_independently_reproduced": False,
+            **({"report_format": rebuilt_payload["report_format"],
+                "event_kind_outcome_counts": rebuilt_payload["event_kind_outcome_counts"]}
+               if rebuilt["schema"] == tested.EVENT_RECEIPT else {}),
         })
     observed = sum(row["raw_report_replayed"] for row in rows)
     same(observed, len(frozen["raw_report_roster"]), "raw replay denominator differs")
