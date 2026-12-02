@@ -48,6 +48,7 @@ jobs:
               tests_unit/test_issue160_ci_pytest_transition.py
               tests_unit/test_issue160_private_capability_review_html.py
               tests_unit/test_issue160_private_review_directory.py
+              tests_unit/test_issue160_pytest_event_integration.py
     steps:
       - uses: actions/checkout@v4
         with:
