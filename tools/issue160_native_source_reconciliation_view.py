@@ -147,6 +147,13 @@ def _path_row(number, change, source, selected, source_notes, membership):
     path = change["path"]
     gate.require(change["candidate_state"] in audit.STATES and change["main_state"] in audit.STATES,
                  "unexpected source observation state")
+    before, proposed = change["fork_entry"], change["proposed_entry"]
+    same(change["main_state"], audit._state(before, proposed, change["main_entry"]),
+         "reviewed main state differs from exact entry comparison")
+    same(change["candidate_state"], audit._state(before, proposed, change["candidate_entry"]),
+         "candidate state differs from exact entry comparison")
+    same(change["change_kind"], "added" if before is None else "removed" if proposed is None else "changed",
+         "change kind differs from exact entries")
     task = None
     if source is not None:
         for key in ("path", "change_kind", "fork_entry", "proposed_entry", "main_entry",
@@ -380,7 +387,7 @@ def verify(report, pin, *inputs, authorized=False):
     return result
 
 
-def parser():
+def parser(*, table_choices=None):
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest="action", required=True)
     for action in ("capture", "verify"):
@@ -391,6 +398,8 @@ def parser():
                     "provider-observation-sha256", "provider-export", "provider-export-sha256", "output"):
             command.add_argument("--" + key, required=True)
         command.add_argument("--confirm-private-custody", action="store_true", required=True)
+        if table_choices is not None:
+            command.add_argument("--table", required=True, choices=table_choices)
         if action == "verify":
             command.add_argument("--report", required=True)
             command.add_argument("--report-sha256", required=True)
