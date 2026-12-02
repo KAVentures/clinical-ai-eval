@@ -221,6 +221,84 @@ inputs and optional resolution document. For the JSON view use its
 envelope digest; for HTML or CSV use the exact byte digest. All
 requirements and review tasks remain open.
 
+## Prepare all accounting outputs together
+
+When several review roles need the same complete evidence, the private
+accounting directory command avoids independently regenerating each
+navigation export. Use the same native replay/journal arguments and
+optional exact resolution document:
+
+```bash
+python -m tools.issue160_private_content_accounting_directory prepare \
+  "${args[@]}" --directory "$NEW_PRIVATE_ACCOUNTING_DIR"
+```
+
+The directory contains the following members:
+
+| File | Content |
+| --- | --- |
+| accounting-manifest.json | Exact complete directory roster and byte commitments |
+| source-reconciliation.json | Canonical native reconciliation and journal commitments |
+| content-plan.json | Exact multi-dependency tree plan |
+| content-check.json | Exact candidate-tree comparison |
+| accounting-view.json | Native review task and whole-tree accounting navigation |
+| content-resolutions.json | Optional explicitly supplied resolution document |
+| accounting.html | Offline local browser review |
+| paths.csv | Complete changed-path navigation |
+| proposal-references.csv | Every exact dependency/path reference |
+| task-links.csv | Normalized path/journal task associations |
+| tasks.csv | Distinct linked journal tasks |
+| resolution-bases.csv | Explicit resolution and retained basis observations |
+
+The manifest records every member's size and exact SHA-256 digest.
+The manifest is written last, after all other files are read back.
+The output directory must be new, outside the trusted repository and
+all protected input locations, with an approved existing private parent.
+An interrupted directory without a complete verified manifest is not a
+successful review export. Do not repair it in place; preserve it for
+investigation and generate a new directory.
+
+Record the manifest digest through an independent approved channel.
+To regenerate and compare every member against the original native
+inputs, run:
+
+```bash
+python -m tools.issue160_private_content_accounting_directory verify \
+  "${args[@]}" --directory "$ACCOUNTING_DIR" \
+  --accounting-manifest-sha256 "$ACCOUNTING_MANIFEST_PIN"
+```
+
+Use the same resolution document and independent digest if one was
+included in preparation. Verification never overwrites the directory.
+The canonical native reports and navigation exports must all reproduce
+byte for byte. A complete directory does not mean the underlying
+source observations are complete or all differences are accounted for.
+
+### Recipient transport integrity
+
+An authorized recipient without the original trusted repository and
+private replay package may inspect the retained directory's bytes and
+cross-report commitments. This is a transport integrity operation, not
+native replay. Obtain the expected manifest digest independently from
+the authorized sender before trusting the delivered bytes.
+
+```bash
+python -m tools.issue160_private_content_accounting_directory inspect-custody \
+  --directory "$RECEIVED_ACCOUNTING_DIR" \
+  --accounting-manifest-sha256 "$INDEPENDENT_MANIFEST_PIN" \
+  --confirm-private-custody --output "$NEW_PRIVATE_CUSTODY_RECEIPT"
+```
+
+The receipt explicitly records that the original Git tree, provider
+review and journal were not replayed, and the HTML/CSV were not
+regenerated. It does not authenticate the manifest author, the reviewer,
+or the underlying evidence. A sender can reseal altered output; a
+digest received with the same untrusted directory cannot establish
+independent custody. Treat transported reports as untrusted until
+authorized inspection and the appropriate security checks complete.
+All directory members require private custody, including the HTML,
+CSV and exact Git entry identifiers. No encryption is performed.
+
 ## Regression coverage
 
 ```bash
@@ -228,7 +306,8 @@ python -m pytest -q \
   tests_unit/test_issue160_multi_dependency_content.py \
   tests_unit/test_issue160_explicit_content_selection.py \
   tests_unit/test_issue160_native_content_accounting_view.py \
-  tests_unit/test_issue160_private_content_accounting_export.py
+  tests_unit/test_issue160_private_content_accounting_export.py \
+  tests_unit/test_issue160_private_content_accounting_directory.py
 ```
 
 Tests use synthetic Git repositories and original native replay
