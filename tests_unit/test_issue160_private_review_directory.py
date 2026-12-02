@@ -215,7 +215,7 @@ def test_optional_test_evidence_matches_existing_native_report(prepared):
     for raw in files.values():
         for private in (b"private-test-name", b"private captured output", b"private synthetic traceback"):
             assert private not in raw
-    assert sorted(files) == sorted((*review.REQUIRED, review.TESTS, review.MANIFEST))
+    assert sorted(files) == sorted((*review.REQUIRED, *review.SUPPLEMENTAL, review.MANIFEST))
 
 
 def test_explicit_empty_test_archive_roster_is_not_omission(prepared):
@@ -459,3 +459,165 @@ def test_cli_prepare_and_verify(ready, tmp_path, capsys):
     assert review.main(["prepare", *flags]) == 2
     assert review.main(["verify", *flags, "--review-manifest-sha256", "f"*64]) == 2
     assert "private-test-name" not in capsys.readouterr().err
+
+
+
+@pytest.mark.parametrize("value", ["\ufeff=1+1", "\u200b+1", "\u2060@SUM(1,2)", "＝1+1", "\u2003-1+2"])
+def test_csv_guards_unicode_formatting_and_compatibility_prefixes(value):
+    assert review._csv_cell(value) == "'" + value
+    assert parse_csv(review._csv(("cell",), [(value,)])) == [{"cell": "'" + value}]
+
+
+def test_capability_table_keeps_complete_selected_capability_denominator(ready):
+    _, files = capture(ready)
+    p = read_json(files[review.MATRIX])["payload"]
+    rows = parse_csv(files[review.CAPABILITIES_CSV])
+    caps = {row["id"]: row for row in p["capabilities"]}
+    assert len(rows) == p["capability_count"] == len(caps)
+    assert [row["capability_id"] for row in rows] == [row["id"] for row in p["capabilities"]]
+    for row in rows:
+        native = caps[row["capability_id"]]
+        assert row["stage"] == native["stage"]
+        assert row["requirement"] == review._csv_cell(native["requirement"])
+        assert row["capability"] == review._csv_cell(native["capability"])
+        assert row["proposed_owner"] == review._csv_cell(native["owner_role_proposed"])
+        assert row["remaining_gate"] == review._csv_cell(native["remaining_gate"])
+        assert row["candidate_source_state"] == native["candidate_source_state"]
+        assert row["reviewed_base_source_state"] == native["base_source_state"]
+        assert int(row["selected_path_count"]) == native["selected_path_count"]
+        assert sum(int(row[key]) for key in ("present_candidate_anchors", "missing_candidate_anchors",
+                                             "wrong_type_candidate_anchors")) == native["selected_path_count"]
+        assert row["linked_master_requirements"] == review._join(native["linked_master_requirement_ids"])
+        assert row["gate_categories"] == review._join(native["gate_categories"])
+        assert row["exact_path_dependency_prs"] == review._join(native["exact_path_dependency_prs"])
+        assert row["runtime_acceptance"] == native["runtime_acceptance"]
+        assert row["software_maturity"] == native["software_maturity"]
+        assert row["scientific_maturity"] == native["scientific_maturity"]
+        assert row["independent_review_required"] == "yes"
+
+
+def test_normalized_link_table_preserves_distinct_reference_and_unique_path_denominators(ready):
+    _, files = capture(ready)
+    p = read_json(files[review.MATRIX])["payload"]
+    rows = parse_csv(files[review.LINKS_CSV])
+    by_id = {row["id"]: row for row in p["requirements"]}
+    by_path = {row["path"]: row for row in p["selected_artifacts"]}
+    caps = {row["id"]: row for row in p["capabilities"]}
+    expected = {(row["id"], path) for row in p["requirements"] for path in row["selected_paths"]}
+    actual = {(row["requirement_id"], row["selected_path"]) for row in rows}
+    assert len(rows) == len(actual) == p["master_artifact_reference_count"]
+    assert actual == expected
+    assert len({path for _, path in actual}) <= p["unique_selected_artifact_count"]
+    for row in rows:
+        ident, path = row["requirement_id"], row["selected_path"]
+        native, req = by_path[path], by_id[ident]
+        assert row["kind"] == native["kind"]
+        assert row["candidate_source_state"] == native["candidate_state"]
+        assert row["source_disposition"] == native["disposition"]
+        assert row["linked_capabilities_for_path"] == review._join(
+            key for key in req["linked_capability_ids"] if path in caps[key]["selected_paths"])
+        assert row["exact_dependency_proposal_prs"] == review._join(
+            ref["dependency_pr"] for ref in native["exact_dependency_proposals"])
+    assert all(ident not in {row["requirement_id"] for row in rows}
+               for ident in p["unanchored_requirement_ids"])
+
+
+def test_normalized_link_table_rejects_mismatched_reference_count(ready):
+    _, files = capture(ready)
+    value = read_json(files[review.MATRIX])
+    value["payload"]["master_artifact_reference_count"] += 1
+    with pytest.raises(ValueError, match="denominator differs"):
+        review._requirement_path_links(value)
+
+
+def test_normalized_link_table_requires_explicit_capability_association(ready):
+    _, files = capture(ready)
+    value = read_json(files[review.MATRIX])
+    row = next(row for row in value["payload"]["requirements"] if row["selected_paths"])
+    row["linked_capability_ids"] = []
+    with pytest.raises(ValueError, match="reference differs"):
+        review._requirement_path_links(value)
+
+
+def test_supplemental_environment_table_keeps_exact_attempt_receipts_and_denominators(prepared):
+    _, _, args, archives = fixture(prepared, versions=("3.9", "3.11"), failure="3.9", supplied=("3.9",))
+    _, files = capture((*args, archives))
+    p = read_json(files[review.TESTS])["payload"]
+    rows = parse_csv(files[review.TEST_ENVS_CSV])
+    assert len(rows) == len(tested.VERSIONS)
+    assert [row["python_version"] for row in rows] == list(tested.VERSIONS)
+    for row, native in zip(rows, p["environments"]):
+        receipt, artifact = native["receipt"], native["artifact"] or {}
+        summary = {} if receipt is None else receipt["summary"]
+        counts = summary.get("reported_outcome_counts", {})
+        assert row["receipt_state"] == native["state"]
+        assert row["job_status"] == native["job"]["status"]
+        assert row["job_conclusion"] == review._csv_cell(native["job"]["conclusion"])
+        assert row["required_success_observed"] == review._csv_cell(native["job"]["required_success_observed"])
+        assert row["artifact_id"] == review._csv_cell(artifact.get("artifact_id"))
+        assert row["archive_sha256"] == review._csv_cell(artifact.get("archive_sha256"))
+        assert row["receipt_sha256"] == review._csv_cell(None if receipt is None else receipt["receipt_sha256"])
+        assert row["reported_cases"] == review._csv_cell(summary.get("reported_case_count"))
+        for key, label in (("passed", "passed"), ("failed", "failed"), ("error", "errored"), ("skipped", "skipped")):
+            assert row[label] == review._csv_cell(counts.get(key))
+        assert row["test_execution_independently_reproduced"] == "no"
+    assert rows[0]["failed"] == "1"
+    assert rows[1]["reported_cases"] == rows[2]["reported_cases"] == "Not observed"
+    assert rows[1]["archive_sha256"] != "Not observed"
+    assert rows[2]["archive_sha256"] == "Not observed"
+
+
+def test_selected_test_path_environment_table_distinguishes_zero_from_unavailable(prepared):
+    _, _, args, archives = fixture(prepared, versions=("3.12",))
+    _, files = capture((*args, archives))
+    p = read_json(files[review.TESTS])["payload"]
+    rows = parse_csv(files[review.TEST_PATHS_CSV])
+    expected = {(item["path"], env["python_version"]): (item, env)
+                for item in p["selected_test_paths"] for env in item["environment_observations"]}
+    assert len(rows) == len(expected) == p["selected_test_path_count"] * len(tested.VERSIONS)
+    assert {(row["selected_test_path"], row["python_version"]) for row in rows} == set(expected)
+    for row in rows:
+        item, env = expected[(row["selected_test_path"], row["python_version"])]
+        counts = env["reported_outcome_counts"] or {}
+        assert row["candidate_source_state"] == item["candidate_source_state"]
+        assert row["tracked_path_observed"] == review._csv_cell(env["tracked_path_observed"])
+        assert row["reported_cases"] == review._csv_cell(env["reported_case_count"])
+        assert row["passed"] == review._csv_cell(counts.get("passed"))
+        assert row["failed"] == review._csv_cell(counts.get("failed"))
+        assert row["errored"] == review._csv_cell(counts.get("error"))
+        assert row["skipped"] == review._csv_cell(counts.get("skipped"))
+        assert row["linked_master_requirements"] == review._join(item["linked_master_requirement_ids"])
+        assert row["test_execution_verified"] == "no"
+        if row["python_version"] != "3.12":
+            assert row["reported_cases"] == "Not observed"
+    assert any(row["reported_cases"] == "Not observed" for row in rows)
+
+
+def test_optional_csv_tables_are_not_in_an_omitted_supplemental_layer(prepared):
+    _, _, args, _ = fixture(prepared, versions=())
+    a, af = capture(args)
+    b, bf = capture((*args, {}))
+    for name in review.SUPPLEMENTAL:
+        assert name not in af and name in bf
+    assert not a["payload"]["supplemental_pytest_requested"]
+    assert b["payload"]["supplemental_pytest_requested"]
+    envs = parse_csv(bf[review.TEST_ENVS_CSV])
+    assert all(row["reported_cases"] == "Not observed" for row in envs)
+    paths = parse_csv(bf[review.TEST_PATHS_CSV])
+    assert all(row["reported_cases"] == "Not observed" for row in paths)
+
+
+def test_per_path_csv_rejects_reordered_environment_roster(prepared):
+    value, pin, args, archives = fixture(prepared, versions=())
+    result = tested.capture(value, pin, args, archives, authorized=True)
+    result["payload"]["selected_test_paths"][0]["environment_observations"].reverse()
+    with pytest.raises(ValueError, match="environment roster differs"):
+        review._test_paths(result)
+
+
+def test_environment_csv_rejects_duplicate_environment(prepared):
+    value, pin, args, archives = fixture(prepared, versions=())
+    result = tested.capture(value, pin, args, archives, authorized=True)
+    result["payload"]["environments"][1]["python_version"] = "3.9"
+    with pytest.raises(ValueError, match="environment roster differs"):
+        review._test_environments(result)
