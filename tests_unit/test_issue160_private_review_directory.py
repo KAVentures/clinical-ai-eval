@@ -827,3 +827,69 @@ def test_custody_cli_writes_separate_exclusive_receipt(ready, tmp_path, capsys):
     assert review.main([*flags, str(directory / "custody.json")]) == 2
     assert not (directory / "custody.json").exists()
     assert "private-test-name" not in capsys.readouterr().err
+
+
+
+@pytest.mark.parametrize("archives", [
+    [], {"3.10": b"archive"}, {"3.9": b""}, {"3.11": "not bytes"},
+    {"3.12": bytearray(b"archive")},
+])
+def test_bad_archive_selection_refused_before_native_capture(ready, archives, monkeypatch):
+    monkeypatch.setattr(matrix, "capture", lambda *a, **k: pytest.fail("invalid archive selection replayed"))
+    with pytest.raises(ValueError):
+        review.build(*ready, archives, authorized=True)
+
+
+def test_archive_aggregate_limit_checked_before_native_capture(ready, monkeypatch):
+    monkeypatch.setattr(tested, "MAX_TOTAL_ARCHIVE_BYTES", 3)
+    monkeypatch.setattr(matrix, "capture", lambda *a, **k: pytest.fail("oversized archive selection replayed"))
+    with pytest.raises(ValueError, match="archive budget exceeded"):
+        review.build(*ready, {"3.9": b"ab", "3.11": b"cd"}, authorized=True)
+
+
+@pytest.mark.parametrize("mode", ["unknown_version", "duplicate_version", "reverse_order",
+                                  "boolean_size", "zero_size", "invalid_digest"])
+def test_supplemental_archive_manifest_requires_exact_bounded_roster(prepared, mode):
+    _, _, args, archives = fixture(prepared, versions=("3.9", "3.12"))
+    value, _ = capture((*args, archives))
+
+    def edit(p):
+        rows = p["supplemental_archive_roster"]
+        if mode == "unknown_version":
+            rows[0]["python_version"] = "3.10"
+        elif mode == "duplicate_version":
+            rows[1]["python_version"] = rows[0]["python_version"]
+        elif mode == "reverse_order":
+            rows.reverse()
+        elif mode == "boolean_size":
+            rows[0]["size_bytes"] = True
+        elif mode == "zero_size":
+            rows[0]["size_bytes"] = 0
+        else:
+            rows[0]["sha256"] = "HEAD"
+
+    changed = reseal(value, edit)
+    with pytest.raises(ValueError):
+        review._manifest(changed, changed["sha256"])
+
+
+def test_manifest_rejects_member_larger_than_type_specific_bound(ready):
+    value, _ = capture(ready)
+
+    def edit(p):
+        item = next(row for row in p["members"] if row["name"] == review.HTML)
+        item["size_bytes"] = review.LIMITS[review.HTML] + 1
+
+    changed = reseal(value, edit)
+    with pytest.raises(ValueError, match="invalid review member size"):
+        review._manifest(changed, changed["sha256"])
+
+
+def test_custody_inspection_rejects_noncanonical_inner_report(ready, tmp_path):
+    value, files = capture(ready)
+    files[review.MATRIX] += b" "
+    changed, files = manifest_with_files(value, files)
+    directory = tmp_path / "transported"
+    write_files(directory, files)
+    with pytest.raises(ValueError, match="noncanonical matrix bytes"):
+        review.inspect_custody(directory, changed["sha256"], authorized=True)
