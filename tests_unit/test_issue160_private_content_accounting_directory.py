@@ -340,3 +340,148 @@ def test_cli_prepare_verify_and_transport_inspection(native, tmp_path, capsys):
     assert export.main(["prepare", *flags]) == 2
     assert export.main([*common, str(output)]) == 2
     assert export.main([*common, str(target / "forbidden.json")]) == 2
+
+
+
+def retained_payloads(native):
+    value, files = build(native)
+    return tuple(bundle._json(files[name])["payload"] for name in
+                 (export.RECONCILIATION, export.PLAN, export.CHECK, export.ACCOUNTING))
+
+
+@pytest.mark.parametrize("kind", [
+    "candidate_pr", "candidate_commit", "reviewed_main", "check_commit",
+    "roster", "candidate_count", "expected_count", "branch_count", "proposal_count",
+    "reference_count", "accounting_reference_count", "outside_count", "blockers",
+    "provider_roster", "branch_head", "fork", "branch_ancestry", "duplicate_branch",
+    "duplicate_dependency", "duplicate_proposal", "duplicate_navigation",
+    "missing_navigation", "wrong_path_reference_count", "wrong_proposal_state",
+    "wrong_proposal_reference", "wrong_proposal_entry", "wrong_candidate_difference",
+    "unknown_task", "duplicate_task_link", "wrong_task_link_kind", "unlinked_task",
+    "task_closed", "navigation_closed", "private_custody", "closed_count",
+])
+def test_transport_cross_report_relationship_checks(native, kind):
+    v, plan, checked, report = retained_payloads(native)
+    if kind == "candidate_pr":
+        plan["candidate_pr"] = 999
+    elif kind == "candidate_commit":
+        plan["candidate_commit"] = "f"*40
+    elif kind == "reviewed_main":
+        v["reviewed_main_commit"] = "f"*40
+    elif kind == "check_commit":
+        checked["candidate_commit"] = "f"*40
+    elif kind == "roster":
+        checked["roster_sha256"] = "f"*64
+    elif kind == "candidate_count":
+        checked["candidate_path_count"] += 1
+    elif kind == "expected_count":
+        report["expected_path_count"] = 999999
+    elif kind == "branch_count":
+        plan["dependency_branch_count"] += 1
+    elif kind == "proposal_count":
+        plan["proposal_path_count"] += 1
+    elif kind == "reference_count":
+        plan["proposal_reference_count"] += 1
+    elif kind == "accounting_reference_count":
+        report["proposal_reference_count"] += 1
+    elif kind == "outside_count":
+        report["outside_proposal_candidate_change_count"] += 1
+    elif kind == "blockers":
+        report["observed_blockers"] = []
+    elif kind == "provider_roster":
+        report["unclassified_open_pr_numbers"] = []
+    elif kind == "branch_head":
+        v["branches"][0]["frozen_head_commit"] = "f"*40
+    elif kind == "fork":
+        plan["dependencies"][0]["fork_commit"] = "f"*40
+    elif kind == "branch_ancestry":
+        row = plan["dependencies"][0]
+        row["head_is_ancestor_of_candidate"] = not row["head_is_ancestor_of_candidate"]
+    elif kind == "duplicate_branch":
+        v["branches"][1] = v["branches"][0]
+    elif kind == "duplicate_dependency":
+        plan["dependencies"][1] = plan["dependencies"][0]
+    elif kind == "duplicate_proposal":
+        plan["proposal_paths"][1] = plan["proposal_paths"][0]
+    elif kind == "duplicate_navigation":
+        report["navigation_paths"][1] = report["navigation_paths"][0]
+    elif kind == "missing_navigation":
+        idx = next(i for i, row in enumerate(report["navigation_paths"]) if row["proposal_references"])
+        report["navigation_paths"].pop(idx)
+        report["accounted_navigation_path_count"] -= 1
+    elif kind == "wrong_path_reference_count":
+        report["navigation_paths"][0]["proposal_reference_count"] += 1
+    elif kind == "wrong_proposal_state":
+        next(row for row in report["navigation_paths"] if row["proposal_references"])["proposal_state"] = "invented"
+    elif kind == "wrong_proposal_reference":
+        next(row for row in report["navigation_paths"] if row["proposal_references"])["proposal_references"][0]["dependency_pr"] = 999
+    elif kind == "wrong_proposal_entry":
+        row = next(row for row in report["navigation_paths"] if row["proposal_references"])
+        row["proposal_references"][0]["proposed_entry"] = {"mode": "100644", "type": "blob", "oid": "f"*40}
+    elif kind == "wrong_candidate_difference":
+        next(row for row in report["navigation_paths"] if row["candidate_difference"])["candidate_difference"] = None
+    elif kind == "unknown_task":
+        report["navigation_paths"][0]["review_context_task_ids"].append("f"*64)
+    elif kind == "duplicate_task_link":
+        report["navigation_paths"][0]["review_context_task_ids"] *= 2
+    elif kind == "wrong_task_link_kind":
+        row = next(row for row in report["navigation_paths"] if row["direct_source_journal_task_ids"])
+        row["direct_source_journal_task_ids"] = []
+    elif kind == "unlinked_task":
+        extra = copy.deepcopy(report["linked_journal_tasks"][0])
+        extra["journal_task_id"] = "f"*64
+        report["linked_journal_tasks"].append(extra)
+        report["linked_distinct_journal_task_count"] += 1
+    elif kind == "task_closed":
+        report["linked_journal_tasks"][0]["task_closed"] = True
+    elif kind == "navigation_closed":
+        report["navigation_paths"][0]["review_task_closed"] = True
+    elif kind == "private_custody":
+        v["private_custody_required"] = False
+    else:
+        report["closed_requirement_count"] = 1
+    with pytest.raises(ValueError):
+        export._check_retained_links(v, plan, checked, report)
+
+
+def test_transport_relationship_checker_accepts_native_unresolved_and_resolved_inputs(overlapping):
+    args_, _, _, resolved = explicit_spec(overlapping)
+    for kwargs in ({}, {"resolutions": resolved, "resolutions_pin": resolved["sha256"]}):
+        manifest, files = export.build(*args_, authorized=True, **kwargs)
+        payloads = [bundle._json(files[name])["payload"] for name in
+                    (export.RECONCILIATION, export.PLAN, export.CHECK, export.ACCOUNTING)]
+        export._check_retained_links(*payloads)
+
+
+def test_forged_cross_report_commitments_fail_even_with_resealed_all_byte_pins(native, tmp_path):
+    value, files = build(native)
+    source = bundle._json(files[export.PLAN])
+    altered_plan = reseal(source, lambda p: p.update(candidate_commit="f"*40))
+    checked = bundle._json(files[export.CHECK])
+    altered_check = reseal(checked, lambda p: p.update(plan_sha256=altered_plan["sha256"],
+                                                       candidate_commit="f"*40))
+    report = bundle._json(files[export.ACCOUNTING])
+    altered_report = reseal(report, lambda p: p.update(content_plan_sha256=altered_plan["sha256"],
+                                                        content_check_sha256=altered_check["sha256"],
+                                                        candidate_source_commit="f"*40))
+    for name, child in ((export.PLAN, altered_plan), (export.CHECK, altered_check),
+                        (export.ACCOUNTING, altered_report)):
+        files[name] = directory._json(child)
+    changed = reseal(value, lambda p: p.update(content_plan_sha256=altered_plan["sha256"],
+                                               content_check_sha256=altered_check["sha256"],
+                                               accounting_view_sha256=altered_report["sha256"]))
+    changed, files = recommit(changed, files)
+    target = tmp_path / "forged"
+    write(target, files)
+    with pytest.raises(ValueError, match="retained source commit differs"):
+        export.inspect_custody(target, changed["sha256"], authorized=True)
+
+
+def test_exact_transport_manifest_rejects_noncanonical_inner_json(native, tmp_path):
+    value, files = build(native)
+    files[export.PLAN] += b" "
+    changed, files = recommit(value, files)
+    target = tmp_path / "noncanonical"
+    write(target, files)
+    with pytest.raises(ValueError, match="noncanonical retained accounting JSON"):
+        export.inspect_custody(target, changed["sha256"], authorized=True)
