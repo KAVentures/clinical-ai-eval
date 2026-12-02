@@ -215,6 +215,19 @@ def _ci(m, t):
         content.append(_table(("Python", "Receipt state", "Job conclusion", "Passed", "Failed", "Errored",
                                "Skipped", "Reported cases"), envs))
         content.append(_p("Versions have separate denominators. A missing receipt is not a zero-case observation. Raw JUnit and test identities are not included."))
+        event_rows = [(env, env["receipt"]) for env in t["environments"]
+                      if env["receipt"] is not None and
+                      tested.receipt_format(env["receipt"]) != tested.LEGACY_FORMAT]
+        if event_rows:
+            content.append("<h4>Outcome-event reporting basis</h4>")
+            content.append(_p("These environments report pytest outcome events, not unique collected tests. A call and its subtests or teardown error may contribute multiple events. Do not compare these counts directly with legacy JUnit testcase counts."))
+            content.append(_table(("Python", "Reporting basis"), [
+                (env["python_version"], tested.receipt_format(env["receipt"]))
+                for env in t["environments"]]))
+            content.append(_table(("Python", "Event kind", "Passed", "Failed", "Errored", "Skipped"), [
+                (env["python_version"], kind, counts["passed"], counts["failed"], counts["error"], counts["skipped"])
+                for env, receipt in event_rows
+                for kind, counts in sorted(receipt["event_kind_outcome_counts"].items())]))
         content.append("<h4>Supplemental reported blockers</h4>")
         content.append(_list(t["supplemental_observation_blockers"]))
     content.append("</section>")
