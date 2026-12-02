@@ -303,6 +303,41 @@ def _check_retained_links(v, plan, checked, value):
                      "retained review authority differs")
 
 
+def _check_retained_resolutions(value, plan, checked, resolution):
+    """Check that the retained navigation reflects every explicit choice."""
+    navigation = {row["path"]: row for row in value["navigation_paths"]}
+    specified = {path: row for path, row in navigation.items() if row["explicit_specification"] is not None}
+    if resolution is None:
+        gate.require(not specified, "retained specifications lack a resolution document")
+        same(checked["required_resolutions_specified"], 0, "retained required resolution count differs")
+        same(checked["explicit_integration_edits_specified"], 0, "retained integration edit count differs")
+        same(checked["remaining_required_resolution_paths"], plan["required_resolution_paths"],
+             "retained unresolved roster differs")
+        return
+    same(resolution["candidate_commit"], plan["candidate_commit"], "retained resolution candidate differs")
+    same(resolution["roster_sha256"], plan["roster_sha256"], "retained resolution roster differs")
+    same(resolution["expected_tree_path_count"], checked["expected_path_count"],
+         "retained resolution tree denominator differs")
+    rows = resolution["rows"]
+    index = _unique_rows(rows, "path", resolution["required_resolution_count"] + resolution["explicit_integration_edit_count"],
+                         "retained resolution row denominator differs")
+    same(sorted(index), sorted(specified), "retained specification path roster differs")
+    required = set(plan["required_resolution_paths"])
+    gate.require(required <= set(index), "retained required resolution missing")
+    same(resolution["required_resolution_count"], len(required), "retained required resolution denominator differs")
+    same(checked["required_resolutions_specified"], len(required), "retained required check count differs")
+    same(checked["explicit_integration_edits_specified"], len(index) - len(required), "retained edit check count differs")
+    same(checked["remaining_required_resolution_paths"], [], "retained required resolutions remain")
+    for path, row in index.items():
+        same(row["kind"], "required_source_resolution" if path in required else "explicit_integration_edit",
+             "retained specification kind differs")
+        nav = specified[path]
+        same(nav["explicit_specification"], row, "retained explicit specification differs")
+        basis = nav["basis_observation"]
+        same(basis["basis_sha256"], row["basis_sha256"], "retained resolution basis differs")
+        gate.require(basis["basis_approval_established"] is False, "retained resolution basis claims approval")
+
+
 def inspect_custody(root, pin, *, authorized=False):
     """Check exact delivered bytes and inner commitments without Git or notes."""
     gate.require(authorized is True, "explicit private accounting custody authorization required")
@@ -333,12 +368,14 @@ def inspect_custody(root, pin, *, authorized=False):
     same(len(checked["remaining_required_resolution_paths"]), p["remaining_required_resolution_count"],
          "retained resolution count differs")
     _check_retained_links(v, plan, checked, value)
+    q = None
     if p["resolutions_sha256"] is not None:
         q = _envelope(files, RESOLUTIONS, content.RESOLUTIONS, p["resolutions_sha256"])
         same(q["plan_sha256"], p["content_plan_sha256"], "retained resolution plan differs")
         same(q["dependency_audit_sha256"], p["dependency_audit_sha256"], "retained resolution audit differs")
         same(q["expected_tree_sha256"], p["expected_tree_sha256"], "retained resolution tree differs")
         gate.require(all(q[key] is False for key in content.FLAGS), "retained resolution claims authority")
+    _check_retained_resolutions(value, plan, checked, q)
     result = gate.seal(CUSTODY, {
         "directory_manifest_sha256": pin,
         "identity": p["identity"],
