@@ -11,7 +11,7 @@ from tools import issue160_private_review_directory as directory
 from tests_unit.test_issue160_combined_candidate_evidence import prepared
 from tests_unit.test_issue160_citation_traceability import graph
 from tests_unit.test_issue160_private_review_notes import native, event_chain, capture_args, cli_files, note, task
-from tests_unit.test_issue160_native_source_reconciliation_view import mismatched
+from tests_unit.test_issue160_native_source_reconciliation_view import mismatched, overlapping
 
 
 def parse(raw):
@@ -193,3 +193,63 @@ def test_cli_table_selection_and_exact_private_replay(native, tmp_path, capsys):
                         "--report-sha256", pin, "--output", str(tmp_path / "wrong.csv")]) == 2
     for target in (out, native[0][0] / "forbidden.csv", event_dir / "forbidden.csv"):
         assert export.main(["capture", *flags, "--table", "paths", "--output", str(target)]) == 2
+
+
+
+def test_overlapping_path_references_remain_distinct_in_exports(overlapping):
+    p = view.capture(*capture_args(overlapping, []), authorized=True)["payload"]
+    paths = parse(export._render({"payload": p}, "paths"))
+    unique = parse(export._render({"payload": p}, "unique-paths"))
+    repeated = [row for row in paths if row["path"] == "caeval/old.py"]
+    assert [row["dependency_pr"] for row in repeated] == ["1", "3"]
+    assert len({row["specific_source_task_id"] for row in repeated}) == 2
+    assert len({row["journal_task_id"] for row in repeated}) == 2
+    assert len({row["navigation_component_id"] for row in repeated}) == 1
+    assert [row["candidate_state"] for row in repeated] == ["matches_proposal", "different_from_both"]
+    grouped = next(row for row in unique if row["path"] == "caeval/old.py")
+    assert grouped["proposing_dependency_count"] == "2"
+    assert grouped["proposing_dependency_prs"] == "1; 3"
+    assert len(paths) == p["source_path_reference_count"]
+    assert len(unique) == p["unique_changed_path_count"]
+    assert len(paths) > len(unique)
+
+
+def test_empty_proposal_still_has_branch_and_journal_rows(overlapping):
+    value = view.capture(*capture_args(overlapping, []), authorized=True)
+    branches = parse(export._render(value, "branches"))
+    paths = parse(export._render(value, "paths"))
+    tasks = parse(export._render(value, "tasks"))
+    empty = next(row for row in branches if row["dependency_pr"] == "5")
+    assert empty["empty_proposal"] == "yes"
+    assert empty["changed_path_references"] == empty["specific_path_tasks"] == "0"
+    assert empty["supersession_authorized"] == "no"
+    assert not any(row["dependency_pr"] == "5" for row in paths)
+    matching = [row for row in tasks if row["dependency_pr"] == "5"]
+    assert len(matching) == 1
+    assert matching[0]["kind"] == "dependency_branch"
+    assert matching[0]["journal_task_id"] == empty["journal_task_id"]
+    assert matching[0]["task_closed"] == "no"
+
+
+def test_prefix_component_keeps_distinct_proposals_and_paths(overlapping):
+    value = view.capture(*capture_args(overlapping, []), authorized=True)
+    rows = parse(export._render(value, "components"))
+    prefix = [row for row in rows if row["prefix_overlap"] == "yes"]
+    assert len(prefix) == 2
+    assert {row["dependency_pr"] for row in prefix} == {"3", "4"}
+    assert {row["path"] for row in prefix} == {"caeval/folder_path", "caeval/folder_path/child.py"}
+    assert len({row["component_id"] for row in prefix}) == 1
+    assert all(row["merge_conflict_established"] == "no" for row in prefix)
+
+
+def test_distinct_path_note_counts_are_not_repeated_on_matching_branch_paths(overlapping):
+    plan = overlapping[2]
+    ident = task(plan, "dependency_branch")
+    event = note(plan, ident, action="followup_requested")
+    value = view.capture(*capture_args(overlapping, [event]), authorized=True)
+    rows = parse(export._render(value, "paths"))
+    tasks = parse(export._render(value, "tasks"))
+    branch = next(row for row in tasks if row["journal_task_id"] == ident)
+    assert branch["active_followups"] == "1"
+    assert all(row["active_followups"] in ("0", "Not observed") for row in rows)
+    assert sum(int(row["active_followups"]) for row in tasks) == 1
