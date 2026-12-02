@@ -379,8 +379,9 @@ def _capture_components(plan, plan_pin, value, value_pin, events, event_pins, na
     return _project(value, journal, matrix_value, source_report), roster, roster_pin, source_report
 
 
-def capture(*inputs, authorized=False):
-    return _capture_components(*inputs, authorized=authorized)[0]
+def capture(plan, plan_pin, value, value_pin, events, event_pins, native_inputs, *, authorized=False):
+    return _capture_components(plan, plan_pin, value, value_pin, events, event_pins,
+                               native_inputs, authorized=authorized)[0]
 
 
 def verify(report, pin, *inputs, authorized=False):
