@@ -621,3 +621,209 @@ def test_environment_csv_rejects_duplicate_environment(prepared):
     result["payload"]["environments"][1]["python_version"] = "3.9"
     with pytest.raises(ValueError, match="environment roster differs"):
         review._test_environments(result)
+
+
+
+def test_custody_inspection_without_native_repository_or_archive_replay(ready, tmp_path, monkeypatch):
+    directory = tmp_path / "transported"
+    manifest = review.prepare(directory, *ready, authorized=True)
+    mp = manifest["payload"]
+    monkeypatch.setattr(review, "build", lambda *a, **k: pytest.fail("native build during transport check"))
+    monkeypatch.setattr(matrix, "capture", lambda *a, **k: pytest.fail("native capture during transport check"))
+    value = review.inspect_custody(directory, manifest["sha256"], authorized=True)
+    p = gate.open_envelope(value, review.CUSTODY_SCHEMA, value["sha256"])
+    assert p["review_manifest_sha256"] == manifest["sha256"]
+    assert p["identity"] == mp["identity"]
+    for field in ("combined_observation_sha256", "package_sha256", "package_manifest_sha256",
+                  "matrix_sha256", "worklist_sha256", "supplemental_pytest_sha256"):
+        assert p[field] == mp[field]
+    assert p["member_count_including_manifest"] == len(list(directory.iterdir()))
+    assert p["total_retained_bytes"] == sum(path.stat().st_size for path in directory.iterdir())
+    assert p["exact_retained_directory_bytes_match_independent_pin"]
+    assert p["retained_report_scope_commitments_agree"]
+    assert p["private_custody_required"]
+    assert p["closed_requirement_count"] == 0
+    for field in ("original_package_bytes_replayed", "supplemental_archive_bytes_replayed",
+                  "native_matrix_replayed", "native_worklist_replayed", "derived_csv_and_html_regenerated",
+                  "manifest_author_authenticated", "provider_export_authenticated",
+                  "test_execution_independently_reproduced", *review.FLAGS):
+        assert p[field] is False
+    assert review.inspect_custody(directory, manifest["sha256"], authorized=True) == value
+
+
+def test_custody_inspection_optional_archives_are_commitments_only(prepared, tmp_path, monkeypatch):
+    _, _, args, archives = fixture(prepared, versions=("3.9", "3.11"), failure="3.9", supplied=("3.9",))
+    directory = tmp_path / "transported"
+    manifest = review.prepare(directory, *args, archives, authorized=True)
+    monkeypatch.setattr(tested, "capture", lambda *a, **k: pytest.fail("unexpected archive replay"))
+    p = review.inspect_custody(directory, manifest["sha256"], authorized=True)["payload"]
+    assert p["supplemental_pytest_sha256"] == manifest["payload"]["supplemental_pytest_sha256"]
+    assert p["exact_retained_directory_bytes_match_independent_pin"]
+    assert p["supplemental_archive_bytes_replayed"] is False
+    assert p["test_execution_independently_reproduced"] is False
+    assert p["native_matrix_replayed"] is False
+
+
+def test_custody_inspection_explicit_empty_optional_layer(prepared, tmp_path):
+    _, _, args, _ = fixture(prepared, versions=())
+    directory = tmp_path / "transported"
+    value = review.prepare(directory, *args, {}, authorized=True)
+    p = review.inspect_custody(directory, value["sha256"], authorized=True)["payload"]
+    assert p["supplemental_pytest_sha256"] == value["payload"]["supplemental_pytest_sha256"]
+    assert p["supplemental_pytest_sha256"] is not None
+    assert not p["supplemental_archive_bytes_replayed"]
+
+
+@pytest.mark.parametrize("mode", ["wrong_pin", "missing", "extra", "modified", "symlink", "incomplete"])
+def test_custody_inspection_refuses_altered_transport_bytes(ready, tmp_path, mode):
+    directory = tmp_path / "transported"
+    value = review.prepare(directory, *ready, authorized=True)
+    pin = value["sha256"]
+    target = directory / review.HTML
+    if mode == "wrong_pin":
+        pin = "f"*64
+    elif mode == "missing":
+        target.unlink()
+    elif mode == "extra":
+        (directory / "uncommitted.txt").write_text("extra")
+    elif mode == "modified":
+        target.write_bytes(target.read_bytes() + b"\n")
+    elif mode == "symlink":
+        raw = target.read_bytes()
+        target.unlink()
+        (tmp_path / "outside.html").write_bytes(raw)
+        target.symlink_to(tmp_path / "outside.html")
+    else:
+        (directory / review.MANIFEST).unlink()
+    with pytest.raises(ValueError):
+        review.inspect_custody(directory, pin, authorized=True)
+
+
+def changed_child(value, files, name, pin_field, edit):
+    original = read_json(files[name])
+    edited = reseal(original, edit)
+    files[name] = review._json(edited)
+    p = copy.deepcopy(value["payload"])
+    p[pin_field] = edited["sha256"]
+    modified = gate.seal(review.SCHEMA, p)
+    return manifest_with_files(modified, files)
+
+
+@pytest.mark.parametrize("mode", ["identity", "combined", "count", "package", "manifest",
+                                  "artifact_count", "blockers", "clinical", "private", "review"])
+def test_custody_inspection_refuses_inconsistent_matrix_scope_even_with_resealed_members(ready, tmp_path, mode):
+    value, files = capture(ready)
+
+    def edit(p):
+        if mode == "identity":
+            p["identity"]["head_sha"] = "f"*40
+        elif mode == "combined":
+            p["combined_observation_sha256"] = "f"*64
+        elif mode == "count":
+            p["requirement_count"] += 1
+        elif mode == "package":
+            p["package_sha256"] = "f"*64
+        elif mode == "manifest":
+            p["manifest_sha256"] = "f"*64
+        elif mode == "artifact_count":
+            p["unique_selected_artifact_count"] += 1
+        elif mode == "blockers":
+            p["global_integration_blockers"] = ["invented"]
+        elif mode == "clinical":
+            p["clinical_validation"] = True
+        elif mode == "private":
+            p["private_custody_required"] = False
+        else:
+            p["independent_review_required"] = False
+
+    changed, files = changed_child(value, files, review.MATRIX, "matrix_sha256", edit)
+    directory = tmp_path / "transported"
+    write_files(directory, files)
+    with pytest.raises(ValueError):
+        review.inspect_custody(directory, changed["sha256"], authorized=True)
+
+
+@pytest.mark.parametrize("field,replacement", [
+    ("matrix_sha256", "f"*64), ("task_count", 999999), ("closed_requirement_count", 1),
+    ("review_tasks_executed", True), ("independent_review_required", False),
+    ("global_integration_blockers", ["invented"]),
+])
+def test_custody_inspection_refuses_inconsistent_worklist_scope(ready, tmp_path, field, replacement):
+    value, files = capture(ready)
+    changed, files = changed_child(value, files, review.WORKLIST, "worklist_sha256",
+                                   lambda p: p.update({field: replacement}))
+    directory = tmp_path / "transported"
+    write_files(directory, files)
+    with pytest.raises(ValueError):
+        review.inspect_custody(directory, changed["sha256"], authorized=True)
+
+
+@pytest.mark.parametrize("mode", ["matrix", "package", "manifest", "blockers", "authority",
+                                  "archive_sha", "missing_artifact"])
+def test_custody_inspection_refuses_inconsistent_supplemental_commitments(prepared, tmp_path, mode):
+    _, _, args, archives = fixture(prepared, versions=("3.12",))
+    value, files = capture((*args, archives))
+
+    def edit(p):
+        if mode == "matrix":
+            p["matrix_sha256"] = "f"*64
+        elif mode == "package":
+            p["package_sha256"] = "f"*64
+        elif mode == "manifest":
+            p["manifest_sha256"] = "f"*64
+        elif mode == "blockers":
+            p["supplemental_observation_blockers"] = ["invented"]
+        elif mode == "authority":
+            p["test_execution_independently_reproduced"] = True
+        else:
+            env = next(row for row in p["environments"] if row["python_version"] == "3.12")
+            if mode == "archive_sha":
+                env["artifact"]["archive_sha256"] = "f"*64
+            else:
+                env["artifact"] = None
+
+    changed, files = changed_child(value, files, review.TESTS, "supplemental_pytest_sha256", edit)
+    directory = tmp_path / "transported"
+    write_files(directory, files)
+    with pytest.raises(ValueError):
+        review.inspect_custody(directory, changed["sha256"], authorized=True)
+
+
+def test_custody_inspection_does_not_regenerate_resealed_display_files(ready, tmp_path):
+    # This deliberately supplies a newly resealed pin. The transport check
+    # cannot prove that the sender derived the HTML from native inputs.
+    value, files = capture(ready)
+    files[review.HTML] += b"<!-- changed bytes -->"
+    changed, files = manifest_with_files(value, files)
+    directory = tmp_path / "transported"
+    write_files(directory, files)
+    p = review.inspect_custody(directory, changed["sha256"], authorized=True)["payload"]
+    assert p["exact_retained_directory_bytes_match_independent_pin"]
+    assert not p["derived_csv_and_html_regenerated"]
+    assert not p["native_matrix_replayed"]
+    with pytest.raises(ValueError, match="does not reproduce"):
+        review.verify(directory, changed["sha256"], *ready, authorized=True)
+    with pytest.raises(ValueError):
+        review.inspect_custody(directory, value["sha256"], authorized=True)
+
+
+def test_custody_inspection_requires_authorization_before_read(tmp_path, monkeypatch):
+    monkeypatch.setattr(review, "_read", lambda *a, **k: pytest.fail("unapproved directory read"))
+    with pytest.raises(ValueError, match="authorization"):
+        review.inspect_custody(tmp_path / "transported", "f"*64)
+
+
+def test_custody_cli_writes_separate_exclusive_receipt(ready, tmp_path, capsys):
+    directory = tmp_path / "transported"
+    manifest = review.prepare(directory, *ready, authorized=True)
+    output = tmp_path / "custody.json"
+    flags = ["inspect-custody", "--directory", str(directory), "--review-manifest-sha256",
+             manifest["sha256"], "--confirm-private-custody", "--output"]
+    assert review.main([*flags, str(output)]) == 0
+    value = gate.read_json(output)
+    assert capsys.readouterr().out.strip() == value["sha256"]
+    assert value == review.inspect_custody(directory, manifest["sha256"], authorized=True)
+    assert review.main([*flags, str(output)]) == 2
+    assert review.main([*flags, str(directory / "custody.json")]) == 2
+    assert not (directory / "custody.json").exists()
+    assert "private-test-name" not in capsys.readouterr().err
