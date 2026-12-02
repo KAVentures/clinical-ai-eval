@@ -111,8 +111,20 @@ def test_exact_selected_path_mapping_not_inferred_for_other_paths(native):
                 assert selected["kind"] == native_artifact["kind"]
                 assert selected["linked_capability_ids"] == native_artifact["linked_capability_ids"]
                 assert selected["linked_master_requirement_ids"] == native_artifact["linked_master_requirement_ids"]
-    assert p["selected_path_reference_count"] > 0
-    assert p["other_path_reference_count"] > 0
+    assert p["selected_path_reference_count"] == p["source_path_reference_count"]
+    assert p["other_path_reference_count"] == 0
+
+
+def test_unselected_proposal_paths_remain_visible_without_inferred_mapping(overlapping):
+    p = capture(overlapping, [])["payload"]
+    paths = [(branch["dependency_pr"], row) for branch in p["branches"] for row in branch["paths"]]
+    unmapped = [(number, row) for number, row in paths if row["selected_artifact"] is None]
+    assert p["other_path_reference_count"] == len(unmapped)
+    assert p["selected_path_reference_count"] + len(unmapped) == len(paths)
+    assert {(number, row["path"]) for number, row in unmapped} >= {
+        (3, "caeval/folder_path"), (4, "caeval/folder_path/child.py")}
+    assert all(row["semantic_review_still_required"] for _, row in unmapped)
+    assert all(row["specific_path_task"] is not None for _, row in unmapped)
 
 
 def test_provider_unclassified_pr_and_non_source_tasks_remain_visible(native):
