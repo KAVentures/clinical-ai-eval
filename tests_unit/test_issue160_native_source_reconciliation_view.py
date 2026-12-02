@@ -306,3 +306,77 @@ def test_cli_capture_verify_and_output_boundaries(native, tmp_path, capsys):
         assert view.main(["capture", *flags, "--output", str(target)]) == 2
     output = capsys.readouterr()
     assert all(event["payload"]["note"] not in output.out + output.err for event in events)
+
+
+
+@pytest.fixture
+def overlapping(graph):
+    from tests_unit.test_issue160_dependency_branch_audit import branch
+    root, roster, extension, baseline = graph
+    # Retain two distinct proposals touching the same file, a proposal
+    # whose source tree is empty relative to its fork, and incompatible
+    # file/directory entries. Do not actually merge the alternatives.
+    base = roster["main_commit"]
+    git(root, "checkout", "-b", "alternative", base)
+    write(root, "caeval/old.py", "alternative source\n")
+    write(root, "caeval/folder_path", "a file proposal\n")
+    head = commit(root, "alternative proposal")
+    git(root, "checkout", "-b", "nested", base)
+    write(root, "caeval/folder_path/child.py", "a directory proposal\n")
+    nested = commit(root, "directory proposal")
+    git(root, "checkout", "combined")
+    roster = copy.deepcopy(roster)
+    roster["branches"].extend([branch(3, base, head), branch(4, base, nested), branch(5, base, base)])
+    args = inputs(prepare((root, roster, extension, baseline)))
+    value = provider.capture(*args, authorized=True)
+    return args, value, notes.freeze(value, value["sha256"], authorized=True)
+
+
+def test_overlapping_proposals_preserve_each_reference_not_unique_path_count(overlapping):
+    p = capture(overlapping, [])["payload"]
+    assert p["branch_count"] == 5
+    paths = [(branch["dependency_pr"], path) for branch in p["branches"] for path in branch["paths"]]
+    repeated = [(number, path) for number, path in paths if path["path"] == "caeval/old.py"]
+    assert [number for number, _ in repeated] == [1, 3]
+    assert p["unique_changed_path_count"] < p["source_path_reference_count"]
+    assert sum(len(row["dependency_prs"]) for row in p["unique_changed_paths"]) == p["source_path_reference_count"]
+    assert len({path["specific_path_task"]["source_task_id"] for _, path in repeated}) == 2
+    assert repeated[0][1]["candidate_state"] == "matches_proposal"
+    assert repeated[1][1]["candidate_state"] == "different_from_both"
+    assert len({path["specific_path_task"]["navigation_component_id"] for _, path in repeated}) == 1
+    assert all(path["semantic_review_still_required"] for _, path in repeated)
+
+
+def test_prefix_overlap_remains_separate_source_navigation_not_actual_conflict(overlapping):
+    p = capture(overlapping, [])["payload"]
+    components = [row for row in p["navigation_components"] if row["contains_prefix_overlap"]]
+    assert len(components) == 1
+    component = components[0]
+    assert component["dependency_prs"] == [3, 4]
+    assert component["paths"] == ["caeval/folder_path", "caeval/folder_path/child.py"]
+    assert component["merge_conflict_established"] is False
+    assert component["manual_review_required"]
+
+
+def test_empty_proposal_retains_open_branch_task_and_zero_path_count(overlapping):
+    row = branch_rows(capture(overlapping, []))[5]
+    assert row["empty_proposal"]
+    assert row["changed_path_count"] == row["specific_path_task_count"] == row["branch_only_path_count"] == 0
+    assert row["paths"] == []
+    assert row["all_proposed_paths_match_candidate"] is False
+    assert row["branch_note_summary"]["manual_note_state"] == "no_notes"
+    assert row["branch_note_summary"]["independent_review_required"]
+    assert row["supersession_authorized"] is False
+
+
+def test_provider_drift_never_overridden_by_exact_source_match(prepared):
+    args = inputs(prepared, moved_head=True)
+    value = provider.capture(*args, authorized=True)
+    native = args, value, notes.freeze(value, value["sha256"], authorized=True)
+    p = capture(native, [])["payload"]
+    row = p["branches"][0]
+    assert row["all_proposed_paths_match_candidate"]
+    assert row["provider_exact_metadata_observed"] is False
+    assert row["frozen_head_commit"] != row["observed_provider_head"]
+    assert "frozen_field_changed:head_commit" in row["provider_metadata_blockers"]
+    assert not row["supersession_authorized"]
