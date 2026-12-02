@@ -15,7 +15,7 @@ import hashlib
 import io
 import os
 from pathlib import Path
-import stat
+import unicodedata
 import sys
 
 from . import issue160_ci_pytest_matrix as tested
@@ -34,6 +34,10 @@ HTML = "review.html"
 REQUIREMENTS_CSV = "requirements.csv"
 TASKS_CSV = "review-tasks.csv"
 ARTIFACTS_CSV = "selected-artifacts.csv"
+CAPABILITIES_CSV = "capabilities.csv"
+LINKS_CSV = "requirement-path-links.csv"
+TEST_PATHS_CSV = "test-path-environments.csv"
+TEST_ENVS_CSV = "test-environments.csv"
 MAX_CSV_BYTES = 16 * 1024 * 1024
 MAX_DIRECTORY_BYTES = 256 * 1024 * 1024
 LIMITS = {
@@ -44,9 +48,15 @@ LIMITS = {
     REQUIREMENTS_CSV: MAX_CSV_BYTES,
     TASKS_CSV: MAX_CSV_BYTES,
     ARTIFACTS_CSV: MAX_CSV_BYTES,
+    CAPABILITIES_CSV: MAX_CSV_BYTES,
+    LINKS_CSV: MAX_CSV_BYTES,
+    TEST_PATHS_CSV: MAX_CSV_BYTES,
+    TEST_ENVS_CSV: MAX_CSV_BYTES,
     MANIFEST: gate.MAX_DOC_BYTES,
 }
-REQUIRED = (MATRIX, WORKLIST, HTML, REQUIREMENTS_CSV, TASKS_CSV, ARTIFACTS_CSV)
+REQUIRED = (MATRIX, WORKLIST, HTML, REQUIREMENTS_CSV, TASKS_CSV, ARTIFACTS_CSV,
+            CAPABILITIES_CSV, LINKS_CSV)
+SUPPLEMENTAL = (TESTS, TEST_PATHS_CSV, TEST_ENVS_CSV)
 FLAGS = (
     "requirements_closed",
     "scientific_qualification_established",
@@ -93,7 +103,12 @@ def _csv_cell(value):
     if type(value) is int:
         return str(value)
     gate.require(isinstance(value, str), "CSV navigation cell must be a scalar")
-    stripped = value.lstrip()
+    # A spreadsheet may ignore leading spaces or Unicode formatting
+    # marks (including BOM and zero-width characters). Guard those too.
+    start = 0
+    while start < len(value) and (value[start].isspace() or unicodedata.category(value[start]) == "Cf"):
+        start += 1
+    stripped = unicodedata.normalize("NFKC", value[start:])
     if (stripped.startswith(("=", "+", "-", "@")) or
             value.startswith(("\t", "\r", "\n")) or
             any(ord(c) < 32 or ord(c) == 127 for c in value)):
@@ -191,9 +206,105 @@ def _artifacts(value):
     ), rows)
 
 
+def _capabilities(value):
+    rows = []
+    for row in value["payload"]["capabilities"]:
+        rows.append((
+            row["id"], row["stage"], row["requirement"], row["capability"],
+            row["owner_role_proposed"], row["remaining_gate"], row["candidate_source_state"],
+            row["base_source_state"], row["selected_path_count"],
+            row["candidate_state_counts"]["present"], row["candidate_state_counts"]["missing"],
+            row["candidate_state_counts"]["wrong_type"],
+            _join(row["linked_master_requirement_ids"]), _join(row["gate_categories"]),
+            _join(row["exact_path_dependency_prs"]), row["runtime_acceptance"],
+            row["software_maturity"], row["scientific_maturity"],
+            row["independent_review_required"],
+        ))
+    return _csv((
+        "capability_id", "stage", "requirement", "capability", "proposed_owner",
+        "remaining_gate", "candidate_source_state", "reviewed_base_source_state",
+        "selected_path_count", "present_candidate_anchors", "missing_candidate_anchors",
+        "wrong_type_candidate_anchors", "linked_master_requirements", "gate_categories",
+        "exact_path_dependency_prs", "runtime_acceptance", "software_maturity",
+        "scientific_maturity", "independent_review_required",
+    ), rows)
+
+
+def _requirement_path_links(value):
+    """One exact requirement/path reference per row; do not infer new links."""
+    p = value["payload"]
+    paths = matrix._index(p["selected_artifacts"], "path")
+    caps = matrix._index(p["capabilities"], "id")
+    rows = []
+    for req in p["requirements"]:
+        ident = req["id"]
+        for path in req["selected_paths"]:
+            item = paths[path]
+            linked = [key for key in req["linked_capability_ids"] if path in caps[key]["selected_paths"]]
+            gate.require(ident in item["linked_master_requirement_ids"] and bool(linked),
+                         "matrix selected path reference differs")
+            rows.append((
+                ident, path, item["kind"], item["candidate_state"], item["disposition"],
+                _join(linked), _join(ref["dependency_pr"] for ref in item["exact_dependency_proposals"]),
+            ))
+    same(len(rows), p["master_artifact_reference_count"], "matrix master path reference denominator differs")
+    same(len({(row[0], row[1]) for row in rows}), len(rows), "duplicate requirement/path reference")
+    return _csv(("requirement_id", "selected_path", "kind", "candidate_source_state",
+                 "source_disposition", "linked_capabilities_for_path", "exact_dependency_proposal_prs"), rows)
+
+
+def _test_paths(value):
+    """One exact selected path/environment row, preserving unobserved values."""
+    p = value["payload"]
+    rows = []
+    for item in p["selected_test_paths"]:
+        same([row["python_version"] for row in item["environment_observations"]],
+             list(tested.VERSIONS), "selected test environment roster differs")
+        for env in item["environment_observations"]:
+            counts = env["reported_outcome_counts"] or {}
+            rows.append((
+                item["path"], env["python_version"], item["candidate_source_state"],
+                env["tracked_path_observed"], env["reported_case_count"],
+                counts.get("passed"), counts.get("failed"), counts.get("error"), counts.get("skipped"),
+                _join(item["linked_master_requirement_ids"]), item["test_execution_verified"],
+            ))
+    same(len(rows), p["selected_test_path_count"] * len(tested.VERSIONS),
+         "test path/environment denominator differs")
+    return _csv(("selected_test_path", "python_version", "candidate_source_state",
+                 "tracked_path_observed", "reported_cases", "passed", "failed", "errored",
+                 "skipped", "linked_master_requirements", "test_execution_verified"), rows)
+
+
+def _test_environments(value):
+    p = value["payload"]
+    rows = []
+    same([env["python_version"] for env in p["environments"]], list(tested.VERSIONS),
+         "supplemental environment roster differs")
+    for env in p["environments"]:
+        receipt = env["receipt"]
+        summary = {} if receipt is None else receipt["summary"]
+        counts = summary.get("reported_outcome_counts", {})
+        artifact = env["artifact"] or {}
+        rows.append((
+            env["python_version"], env["state"], env["job"]["status"], env["job"]["conclusion"],
+            env["job"]["required_success_observed"], artifact.get("artifact_id"),
+            artifact.get("archive_sha256"), None if receipt is None else receipt["receipt_sha256"],
+            summary.get("reported_case_count"), counts.get("passed"), counts.get("failed"),
+            counts.get("error"), counts.get("skipped"),
+            summary.get("selected_test_paths_with_reported_cases"),
+            summary.get("selected_test_paths_without_reported_cases"),
+            env["test_execution_independently_reproduced"],
+        ))
+    return _csv(("python_version", "receipt_state", "job_status", "job_conclusion",
+                 "required_success_observed", "artifact_id", "archive_sha256", "receipt_sha256",
+                 "reported_cases", "passed", "failed", "errored", "skipped",
+                 "tracked_paths_with_cases", "tracked_paths_without_cases",
+                 "test_execution_independently_reproduced"), rows)
+
+
 def _names(include_tests):
     gate.require(type(include_tests) is bool, "explicit supplemental layer state required")
-    return sorted((*REQUIRED, *((TESTS,) if include_tests else ())))
+    return sorted((*REQUIRED, *(SUPPLEMENTAL if include_tests else ())))
 
 
 def _member_rows(files, include_tests):
@@ -242,10 +353,13 @@ def build(repository, raw, manifest_pin, package_pin, archives=None, *, authoriz
     files = {
         MATRIX: _json(value), WORKLIST: _json(tasks), HTML: html._render(value, tasks, pytest_value),
         REQUIREMENTS_CSV: _requirements(value, tasks), TASKS_CSV: _tasks(tasks),
-        ARTIFACTS_CSV: _artifacts(value),
+        ARTIFACTS_CSV: _artifacts(value), CAPABILITIES_CSV: _capabilities(value),
+        LINKS_CSV: _requirement_path_links(value),
     }
     if pytest_value is not None:
         files[TESTS] = _json(pytest_value)
+        files[TEST_PATHS_CSV] = _test_paths(pytest_value)
+        files[TEST_ENVS_CSV] = _test_environments(pytest_value)
     result = gate.seal(SCHEMA, {
         "identity": m["identity"],
         "combined_observation_sha256": m["combined_observation_sha256"],
@@ -360,7 +474,7 @@ def _read(directory, pin):
     manifest_bytes = bundle._read_regular(root / MANIFEST, LIMITS[MANIFEST])
     value = bundle._json(manifest_bytes)
     p, index = _manifest(value, pin)
-    same(manifest_bytes.hex(), _json(value).hex(), "noncanonical manifest bytes")
+    gate.require(manifest_bytes == _json(value), "noncanonical manifest bytes")
     entries = {}
     for entry in root.iterdir():
         gate.require(entry.name in {*index, MANIFEST} and not entry.is_symlink()
