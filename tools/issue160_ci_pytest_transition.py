@@ -26,7 +26,7 @@ SCHEMA = "issue160-ci-pytest-matrix-transition/1"
 SOURCE_STATES = ("added_selected_path", "removed_selected_path", "same_selected_source",
                  "changed_selected_source", "unavailable_selected_source")
 REPORT_STATES = ("neither_available", "newly_available", "no_longer_available",
-                 "same_reported_counts", "changed_reported_counts")
+                 "same_reported_counts", "changed_reported_counts", "different_report_formats")
 FLAGS = tuple(sorted(set(tested.FLAGS) | {
     "paired_test_identity_established",
     "test_selection_equivalence_established",
@@ -41,6 +41,7 @@ LIMITATIONS = (
     "The declared order is not independently authenticated chronology.",
     "Counts are compared separately per exact Python version and path.",
     "Identical outcome counts do not establish that the same cases were selected or executed.",
+    "Legacy testcase counts and outcome-event counts have different reporting bases and are not subtracted.",
     "Changed source or counts do not establish regression causation or clinical significance.",
     "Missing observations are not zero cases and disappearing failures are not established resolutions.",
     "No review or requirement closure, merge or deployment is authorized.",
@@ -69,16 +70,18 @@ def _counts_or_none(value):
     return None if value is None else tested._counts(value)
 
 
-def _count_change(old, new):
+def _count_change(old, new, old_format=None, new_format=None):
     """No zero substitution when either side is not observed."""
     a, b = _counts_or_none(old), _counts_or_none(new)
     if a is None:
         state = "neither_available" if b is None else "newly_available"
     elif b is None:
         state = "no_longer_available"
+    elif old_format != new_format:
+        state = "different_report_formats"
     else:
         state = "same_reported_counts" if a == b else "changed_reported_counts"
-    delta = None if a is None or b is None else {key: b[key] - a[key] for key in junit.STATUSES}
+    delta = None if a is None or b is None or old_format != new_format else {key: b[key] - a[key] for key in junit.STATUSES}
     return {
         "previous_counts": a,
         "current_counts": b,
@@ -115,13 +118,16 @@ def _environment_change(before, after):
         new = b["receipt"]
         counts = _count_change(
             None if old is None else old["summary"]["reported_outcome_counts"],
-            None if new is None else new["summary"]["reported_outcome_counts"])
+            None if new is None else new["summary"]["reported_outcome_counts"],
+            tested.receipt_format(old), tested.receipt_format(new))
         result.append({
             "python_version": version,
             "previous_receipt_state": a["state"],
             "current_receipt_state": b["state"],
             "previous_receipt_sha256": None if old is None else old["receipt_sha256"],
             "current_receipt_sha256": None if new is None else new["receipt_sha256"],
+            "previous_report_format": tested.receipt_format(old),
+            "current_report_format": tested.receipt_format(new),
             "previous_job_status": a["job"]["status"],
             "previous_job_conclusion": a["job"]["conclusion"],
             "current_job_status": b["job"]["status"],
@@ -177,8 +183,10 @@ def _source_view(row):
             "linked_capability_ids": row["linked_capability_ids"]}
 
 
-def _path_changes(old, new, old_sources, new_sources):
+def _path_changes(old, new, old_sources, new_sources, old_formats=None, new_formats=None):
     rows = []
+    old_formats = {} if old_formats is None else old_formats
+    new_formats = {} if new_formats is None else new_formats
     for path in sorted(set(old) | set(new)):
         a, b = old.get(path), new.get(path)
         old_source, new_source = old_sources.get(path), new_sources.get(path)
@@ -190,7 +198,8 @@ def _path_changes(old, new, old_sources, new_sources):
             changes.append({
                 "python_version": version,
                 **_count_change(None if before is None else before["reported_outcome_counts"],
-                                None if after is None else after["reported_outcome_counts"]),
+                                None if after is None else after["reported_outcome_counts"],
+                                old_formats.get(version), new_formats.get(version)),
             })
         rows.append({
             "path": path,
@@ -265,8 +274,12 @@ def capture(repository, previous, previous_pin, previous_inputs,
     new_matrix, new_pin = current_inputs[:2]
     old_sources = _sources(old_matrix, old_pin)
     new_sources = _sources(new_matrix, new_pin)
-    rows = _path_changes(_paths(a, old_sources), _paths(b, new_sources), old_sources, new_sources)
-    environments = _environment_change(_envs(a), _envs(b))
+    old_envs, new_envs = _envs(a), _envs(b)
+    environments = _environment_change(old_envs, new_envs)
+    old_formats = {key: tested.receipt_format(row["receipt"]) for key, row in old_envs.items()}
+    new_formats = {key: tested.receipt_format(row["receipt"]) for key, row in new_envs.items()}
+    rows = _path_changes(_paths(a, old_sources), _paths(b, new_sources), old_sources, new_sources,
+                         old_formats, new_formats)
     requirements = _requirement_changes(a, b, rows)
     tested.verify(previous, previous_pin, *previous_inputs, authorized=True)
     tested.verify(current, current_pin, *current_inputs, authorized=True)
