@@ -220,6 +220,89 @@ def _envelope(files, name, schema, pin):
     return gate.open_envelope(value, schema, pin)
 
 
+def _unique_rows(rows, key, expected, message):
+    gate.require(isinstance(rows, list) and type(expected) is int and expected >= 0
+                 and len(rows) == expected, message)
+    index = {}
+    for row in rows:
+        ident = row[key]
+        gate.require(ident not in index, message)
+        index[ident] = row
+    return index
+
+
+def _check_retained_links(v, plan, checked, value):
+    """Cross-check retained relationships without claiming underlying Git replay."""
+    same(plan["candidate_pr"], v["identity"]["pr_number"], "retained candidate PR differs")
+    for key, native_key in (("candidate_commit", "candidate_source_commit"),
+                            ("reviewed_main_commit", "reviewed_main_commit")):
+        same(plan[key], v[native_key], "retained source commit differs")
+        same(checked[key], plan[key], "retained check commit differs")
+        same(value[native_key], v[native_key], "retained accounting source differs")
+    same(checked["roster_sha256"], plan["roster_sha256"], "retained roster differs")
+    same(checked["candidate_path_count"], plan["candidate_path_count"], "retained candidate denominator differs")
+    same(value["candidate_path_count"], checked["candidate_path_count"], "retained accounting denominator differs")
+    same(value["expected_path_count"], checked["expected_path_count"], "retained expected denominator differs")
+    same(plan["dependency_branch_count"], v["branch_count"], "retained branch denominator differs")
+    same(plan["proposal_path_count"], v["unique_changed_path_count"], "retained unique path denominator differs")
+    same(plan["proposal_reference_count"], v["source_path_reference_count"], "retained reference denominator differs")
+    same(value["proposal_path_count"], plan["proposal_path_count"], "retained accounting path denominator differs")
+    same(value["proposal_reference_count"], plan["proposal_reference_count"], "retained accounting reference denominator differs")
+    same(value["outside_proposal_candidate_change_count"], plan["outside_proposal_candidate_change_count"],
+         "retained outside-proposal denominator differs")
+    same(value["observed_blockers"], v["observed_blockers"], "retained blocker roster differs")
+    same(value["unclassified_open_pr_numbers"], v["unclassified_open_pr_numbers"], "retained provider roster differs")
+    branches = _unique_rows(v["branches"], "dependency_pr", v["branch_count"], "retained branch roster differs")
+    dependencies = _unique_rows(plan["dependencies"], "dependency_pr", plan["dependency_branch_count"],
+                                "retained dependency roster differs")
+    same(sorted(branches), sorted(dependencies), "retained dependency identities differ")
+    for number, branch in branches.items():
+        dependency = dependencies[number]
+        for a, b in (("frozen_head_commit", "head_commit"), ("fork_commit", "fork_commit"),
+                     ("changed_path_count", "changed_path_count"),
+                     ("head_is_ancestor_of_candidate", "head_is_ancestor_of_candidate")):
+            same(branch[a], dependency[b], "retained dependency observation differs")
+    proposals = _unique_rows(plan["proposal_paths"], "path", plan["proposal_path_count"], "retained proposal path roster differs")
+    navigation = _unique_rows(value["navigation_paths"], "path", value["accounted_navigation_path_count"],
+                              "retained accounting navigation roster differs")
+    differences = _unique_rows(checked["differences"], "path", checked["difference_count"], "retained difference roster differs")
+    tasks = _unique_rows(value["linked_journal_tasks"], "journal_task_id", value["linked_distinct_journal_task_count"],
+                         "retained task roster differs")
+    gate.require(set(proposals) | set(differences) <= set(navigation), "retained accounting path omitted")
+    reference_count = 0
+    used = set()
+    for path, row in navigation.items():
+        refs = row["proposal_references"]
+        same(len(refs), row["proposal_reference_count"], "retained path reference denominator differs")
+        reference_count += len(refs)
+        expected = proposals.get(path)
+        if expected is None:
+            gate.require(not refs, "retained unknown proposal reference")
+        else:
+            same(row["proposal_state"], expected["state"], "retained proposal state differs")
+            same(len(refs), expected["proposal_reference_count"], "retained proposal denominator differs")
+            old = {ref["dependency_pr"]: ref for ref in expected["proposal_references"]}
+            same(sorted(old), sorted(ref["dependency_pr"] for ref in refs), "retained proposal reference identity differs")
+            for ref in refs:
+                for key in ("fork_entry", "proposed_entry", "candidate_state"):
+                    same(ref[key], old[ref["dependency_pr"]][key], "retained proposal reference differs")
+        same(row["candidate_difference"], differences.get(path), "retained path difference differs")
+        gate.require(row["review_task_closed"] is False, "retained navigation claims review closure")
+        context = row["review_context_task_ids"]
+        gate.require(len(context) == len(set(context)) and set(context) <= set(tasks), "retained task context differs")
+        same(sorted(set(row["direct_source_journal_task_ids"]) | set(row["prefix_related_journal_task_ids"]) |
+                    {row["independent_native_review_task_id"]}), sorted(context), "retained path task links differ")
+        used.update(context)
+    same(reference_count, plan["proposal_reference_count"], "retained reference total differs")
+    same(sorted(used), sorted(tasks), "retained distinct task linkage differs")
+    gate.require(all(row["task_closed"] is False for row in tasks.values()), "retained tasks claim closure")
+    for row in (v, value):
+        gate.require(row["private_custody_required"] is True and row["independent_review_required"] is True
+                     and type(row["closed_task_count"]) is int and row["closed_task_count"] == 0
+                     and type(row["closed_requirement_count"]) is int and row["closed_requirement_count"] == 0,
+                     "retained review authority differs")
+
+
 def inspect_custody(root, pin, *, authorized=False):
     """Check exact delivered bytes and inner commitments without Git or notes."""
     gate.require(authorized is True, "explicit private accounting custody authorization required")
@@ -249,6 +332,7 @@ def inspect_custody(root, pin, *, authorized=False):
     same(checked["difference_count"], p["candidate_difference_count"], "retained difference count differs")
     same(len(checked["remaining_required_resolution_paths"]), p["remaining_required_resolution_count"],
          "retained resolution count differs")
+    _check_retained_links(v, plan, checked, value)
     if p["resolutions_sha256"] is not None:
         q = _envelope(files, RESOLUTIONS, content.RESOLUTIONS, p["resolutions_sha256"])
         same(q["plan_sha256"], p["content_plan_sha256"], "retained resolution plan differs")
