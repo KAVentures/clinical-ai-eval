@@ -179,6 +179,64 @@ and supplemental blockers are retained in the manifest and native
 reports. All qualification and review decisions remain external to
 the export.
 
+## Recipient-side custody inspection
+
+An authorized recipient may receive the exact prepared review directory
+without receiving the original Git repository, private combined package
+or supplemental archives. If the recipient independently obtained the
+expected review manifest digest, they can check whether the delivered
+bytes match that commitment.
+
+Before opening the HTML or importing the CSV, run the custody-only
+command on the received directory:
+
+```sh
+python -m tools.issue160_private_review_directory inspect-custody \
+  --directory "$RECEIVED_PRIVATE_REVIEW_DIRECTORY" \
+  --review-manifest-sha256 "$INDEPENDENT_REVIEW_MANIFEST_PIN" \
+  --confirm-private-custody --output "$NEW_PRIVATE_CUSTODY_RECEIPT"
+```
+
+The output must be a new private JSON path outside the received directory.
+This command requires no repository or original package. It checks every
+retained member against the exact manifest byte commitments, then checks
+the retained canonical report envelopes and cross-report identity,
+package, matrix and worklist commitments. If the supplemental layer is
+present, it checks that the retained report's declared archive
+commitments agree with the manifest. The original archive bytes are
+not included in this transport inspection.
+
+The inspection receipt distinguishes its own checks from the operations
+that have not been performed:
+
+| Inspection field | Meaning |
+| --- | --- |
+| exact_retained_directory_bytes_match_independent_pin | Received bytes match the independently supplied manifest pin |
+| retained_report_scope_commitments_agree | Retained report identities and commitments agree |
+| original_package_bytes_replayed | False in custody-only inspection |
+| supplemental_archive_bytes_replayed | False in custody-only inspection |
+| native_matrix_replayed | False in custody-only inspection |
+| native_worklist_replayed | False in custody-only inspection |
+| derived_csv_and_html_regenerated | False in custody-only inspection |
+| manifest_author_authenticated | False in custody-only inspection |
+
+A hash received together with the same untrusted directory does not
+establish independent custody. Obtain the expected digest through a
+separate approved channel from the authorized source. Matching bytes
+cannot establish that the sender generated the reports correctly.
+A sender can regenerate a manifest for changed files; an independently
+retained original digest is needed to detect that substitution.
+
+Even a successful custody inspection does not establish that the
+HTML is a valid native rendering or that the CSV tables reproduce.
+Treat transported content as untrusted until the appropriate review
+and security checks are complete. Do not execute or enable active
+content. Use the complete verify command on an approved trusted Git
+repository and independently retained original inputs when native
+reproduction is required. Neither command authenticates the
+manifest author, validates a clinical outcome, proves test execution
+or authorizes deployment.
+
 ## Regression tests
 
 ```sh
