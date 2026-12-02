@@ -639,3 +639,13 @@ def test_reused_audit_pin_scope_is_verified(clean_union):
     plan, provisional, candidate = content._from_replayed_audit(*args[2:])
     assert plan == args[0]
     assert content._check_replayed(plan, plan["sha256"], provisional, candidate) == content.check(*args)
+
+
+
+def test_replayed_check_cannot_accept_unpaired_resolution_digest(clean_union):
+    args = ready(*clean_union)
+    _, provisional, candidate = content._replay(args[0], args[1], *args[2:])
+    with pytest.raises(ValueError, match="required together"):
+        content._check_replayed(args[0], args[1], provisional, candidate, resolutions_pin="a"*64)
+    with pytest.raises(ValueError, match="required together"):
+        content._check_replayed(args[0], args[1], provisional, candidate, resolutions={})
