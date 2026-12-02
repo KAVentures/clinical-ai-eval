@@ -276,7 +276,8 @@ def _project(reconciliation, plan, checked, resolutions):
     return result
 
 
-def capture(*note_inputs, resolutions=None, resolutions_pin=None, authorized=False):
+def capture_components(*note_inputs, resolutions=None, resolutions_pin=None, authorized=False):
+    """Return canonical components for one complete private export."""
     gate.require(authorized is True, "explicit private content accounting authorization required")
     gate.require((resolutions is None) == (resolutions_pin is None), "resolution and independent pin required together")
     reconciliation = view.capture(*note_inputs, authorized=True)
@@ -284,7 +285,12 @@ def capture(*note_inputs, resolutions=None, resolutions_pin=None, authorized=Fal
     plan = content.freeze(*native)
     checked = content.check(plan, plan["sha256"], *native,
                             resolutions=resolutions, resolutions_pin=resolutions_pin)
-    return _project(reconciliation, plan, checked, resolutions)
+    return reconciliation, plan, checked, _project(reconciliation, plan, checked, resolutions)
+
+
+def capture(*note_inputs, resolutions=None, resolutions_pin=None, authorized=False):
+    return capture_components(*note_inputs, resolutions=resolutions, resolutions_pin=resolutions_pin,
+                              authorized=authorized)[-1]
 
 
 def verify(report, pin, *inputs, authorized=False, **kwargs):
