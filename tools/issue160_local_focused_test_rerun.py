@@ -129,8 +129,8 @@ def _environment(scratch):
     return env
 
 
-def _command(paths, report):
-    return [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+def _command(paths, report, root):
+    return [sys.executable, "-m", "pytest", "-q", "--rootdir", str(root), "-p", "no:cacheprovider",
             "-p", "tools.issue160_pytest_event_junit",
             "--issue160-event-junit=" + str(report), "--", *paths]
 
@@ -189,7 +189,7 @@ def run(repository, plan, plan_pin, report, report_pin, *, timeout=300, authoriz
         scratch = Path(tmp)
         event_file = scratch / "events.xml"
         env = _environment(scratch)
-        state, status = _execute(_command(paths, event_file), root, env, timeout)
+        state, status = _execute(_command(paths, event_file, root), root, env, timeout)
         # Recheck source even when the subprocess timed out. A mutation
         # is a hard failure, not a successful rerun observation.
         _, after = _checkout(repository, plan)
