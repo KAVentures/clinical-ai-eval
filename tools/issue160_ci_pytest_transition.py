@@ -23,10 +23,12 @@ from . import issue160_private_combined_replay as bundle
 from . import issue160_retained_pytest_report as junit
 
 SCHEMA = "issue160-ci-pytest-matrix-transition/1"
+EVENT_SCHEMA = "issue160-ci-pytest-matrix-transition/2"
 SOURCE_STATES = ("added_selected_path", "removed_selected_path", "same_selected_source",
                  "changed_selected_source", "unavailable_selected_source")
 REPORT_STATES = ("neither_available", "newly_available", "no_longer_available",
-                 "same_reported_counts", "changed_reported_counts", "different_report_formats")
+                 "same_reported_counts", "changed_reported_counts")
+EVENT_REPORT_STATES = (*REPORT_STATES, "different_report_formats")
 FLAGS = tuple(sorted(set(tested.FLAGS) | {
     "paired_test_identity_established",
     "test_selection_equivalence_established",
@@ -41,7 +43,6 @@ LIMITATIONS = (
     "The declared order is not independently authenticated chronology.",
     "Counts are compared separately per exact Python version and path.",
     "Identical outcome counts do not establish that the same cases were selected or executed.",
-    "Legacy testcase counts and outcome-event counts have different reporting bases and are not subtracted.",
     "Changed source or counts do not establish regression causation or clinical significance.",
     "Missing observations are not zero cases and disappearing failures are not established resolutions.",
     "No review or requirement closure, merge or deployment is authorized.",
@@ -110,7 +111,7 @@ def _envs(p):
     return rows
 
 
-def _environment_change(before, after):
+def _environment_change(before, after, *, event_format=False):
     result = []
     for version in tested.VERSIONS:
         a, b = before[version], after[version]
@@ -126,8 +127,8 @@ def _environment_change(before, after):
             "current_receipt_state": b["state"],
             "previous_receipt_sha256": None if old is None else old["receipt_sha256"],
             "current_receipt_sha256": None if new is None else new["receipt_sha256"],
-            "previous_report_format": tested.receipt_format(old),
-            "current_report_format": tested.receipt_format(new),
+            **({"previous_report_format": tested.receipt_format(old),
+                "current_report_format": tested.receipt_format(new)} if event_format else {}),
             "previous_job_status": a["job"]["status"],
             "previous_job_conclusion": a["job"]["conclusion"],
             "current_job_status": b["job"]["status"],
@@ -213,7 +214,7 @@ def _path_changes(old, new, old_sources, new_sources, old_formats=None, new_form
     return rows
 
 
-def _requirement_changes(old, new, rows):
+def _requirement_changes(old, new, rows, states_roster=REPORT_STATES):
     old_reqs = matrix._index(old["requirements"], "requirement_id")
     new_reqs = matrix._index(new["requirements"], "requirement_id")
     same(len(old_reqs), old["requirement_count"], "previous requirement denominator differs")
@@ -235,7 +236,7 @@ def _requirement_changes(old, new, rows):
             states = Counter(paths[path]["environment_changes"][index]["observation_state"] for path in common)
             environments.append({
                 "python_version": version,
-                "common_selected_path_observation_state_counts": {state: states[state] for state in REPORT_STATES},
+                "common_selected_path_observation_state_counts": {state: states[state] for state in states_roster},
                 "common_paths_with_changed_reported_counts": [path for path in common if
                     paths[path]["environment_changes"][index]["observation_state"] == "changed_reported_counts"],
                 "current_paths_without_observed_counts": [path for path in b if
@@ -275,12 +276,15 @@ def capture(repository, previous, previous_pin, previous_inputs,
     old_sources = _sources(old_matrix, old_pin)
     new_sources = _sources(new_matrix, new_pin)
     old_envs, new_envs = _envs(a), _envs(b)
-    environments = _environment_change(old_envs, new_envs)
     old_formats = {key: tested.receipt_format(row["receipt"]) for key, row in old_envs.items()}
     new_formats = {key: tested.receipt_format(row["receipt"]) for key, row in new_envs.items()}
+    event_format = any(fmt not in (None, tested.LEGACY_FORMAT)
+                       for fmt in (*old_formats.values(), *new_formats.values()))
+    states_roster = EVENT_REPORT_STATES if event_format else REPORT_STATES
+    environments = _environment_change(old_envs, new_envs, event_format=event_format)
     rows = _path_changes(_paths(a, old_sources), _paths(b, new_sources), old_sources, new_sources,
                          old_formats, new_formats)
-    requirements = _requirement_changes(a, b, rows)
+    requirements = _requirement_changes(a, b, rows, states_roster)
     tested.verify(previous, previous_pin, *previous_inputs, authorized=True)
     tested.verify(current, current_pin, *current_inputs, authorized=True)
     git = gate.Git(root)
@@ -289,8 +293,8 @@ def capture(repository, previous, previous_pin, previous_inputs,
     for index, version in enumerate(tested.VERSIONS):
         states = Counter(row["environment_changes"][index]["observation_state"] for row in rows)
         environment_counts.append({"python_version": version,
-                                   "path_observation_state_counts": {state: states[state] for state in REPORT_STATES}})
-    result = gate.seal(SCHEMA, {
+                                   "path_observation_state_counts": {state: states[state] for state in states_roster}})
+    result = gate.seal(EVENT_SCHEMA if event_format else SCHEMA, {
         "previous_observation_sha256": previous_pin,
         "current_observation_sha256": current_pin,
         "previous_matrix_sha256": old_pin,
@@ -321,7 +325,7 @@ def capture(repository, previous, previous_pin, previous_inputs,
         "independent_review_required": True,
         "closed_requirement_count": 0,
         **{flag: False for flag in FLAGS},
-        "limitations": list(LIMITATIONS),
+        "limitations": list(LIMITATIONS) + (["Legacy testcase counts and outcome-event counts have different reporting bases and are not subtracted."] if event_format else []),
     })
     gate.require(len(gate.canonical(result)) <= gate.MAX_DOC_BYTES, "pytest matrix transition exceeds limit")
     return result
@@ -329,7 +333,9 @@ def capture(repository, previous, previous_pin, previous_inputs,
 
 def verify(report, pin, *inputs, authorized=False):
     gate.require(authorized is True, "explicit private test transition authorization required")
-    gate.open_envelope(report, SCHEMA, pin)
+    schema = report.get("schema")
+    gate.require(schema in (SCHEMA, EVENT_SCHEMA), "unsupported test matrix transition schema")
+    gate.open_envelope(report, schema, pin)
     result = capture(*inputs, authorized=True)
     same(report, result, "pytest matrix transition does not reproduce")
     return result
