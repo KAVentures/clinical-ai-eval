@@ -25,10 +25,10 @@ MAX_REPORT_BYTES = preview.MAX_REPORT_BYTES
 FLAGS = tuple(sorted(set(view.FLAGS) | set(preview.FLAGS) | {
     "source_inspection_completes_review",
     "new_review_tasks_created",
-    "unselected_source_text_read",
+    "unselected_source_text_extracted_by_preview",
 }))
 LIMITATIONS = (
-    "Only explicitly selected ordinary Git blob objects are read; no working-tree file is opened.",
+    "Preview extraction reads only explicitly selected ordinary Git blob objects; native evidence replay precedes it.",
     "Exact matching proposal paths can be inspected without creating new path tasks.",
     "A branch-only path remains within its original branch review context.",
     "Binary, symlink, gitlink, unsupported text and oversized content are not rendered.",
