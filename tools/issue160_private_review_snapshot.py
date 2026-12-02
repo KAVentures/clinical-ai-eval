@@ -16,6 +16,7 @@ from . import issue160_private_combined_replay as bundle
 from . import issue160_private_review_batch as batch
 from . import issue160_private_review_handoff as handoff
 from . import issue160_private_review_notes as notes
+from . import issue160_scoped_source_review_response as source_response
 
 SCHEMA = "issue160-review-journal-proposed-snapshot/1"
 FLAGS = tuple(sorted(set(batch.FLAGS) | {
@@ -38,22 +39,26 @@ def same(a, b, message):
 
 
 def _proposal(proposal, pin, schema, journal, journal_pin):
-    gate.require(schema in (handoff.IMPORT, batch.REPORT), "unsupported proposed import schema")
+    gate.require(schema in (handoff.IMPORT, batch.REPORT, source_response.PROPOSAL), "unsupported proposed import schema")
     p = gate.open_envelope(proposal, schema, pin)
     j = handoff._note_header(journal, journal_pin)
-    same(p["journal_sha256"], journal_pin, "proposal refers to another journal")
+    source = schema == source_response.PROPOSAL
+    same(p["expected_prior_journal_sha256"] if source else p["journal_sha256"],
+         journal_pin, "proposal refers to another journal")
     same(p["plan_sha256"], j["plan_sha256"], "proposal refers to another note plan")
     same(p["identity"], j["identity"], "proposal candidate identity differs")
-    same(p["expected_prior_event_count"], j["event_count"], "proposal prior count differs")
-    same(p["expected_prior_head_sha256"], j["last_event_sha256"], "proposal prior head differs")
+    same(p["preserved_event_count"] if source else p["expected_prior_event_count"],
+         j["event_count"], "proposal prior count differs")
+    prior_head = (p["expected_prior_event_sha256"][-1] if p["expected_prior_event_sha256"] else None) if source else p["expected_prior_head_sha256"]
+    same(prior_head, j["last_event_sha256"], "proposal prior head differs")
     same(p["expected_prior_event_sha256"], j["event_sha256"], "proposal prior pins differ")
-    gate.require(p["operator_must_review_before_append"] is True
+    gate.require(p["operator_must_review_before_promotion" if source else "operator_must_review_before_append"] is True
                  and p["private_custody_required"] is True
                  and p["independent_review_required"] is True
                  and type(p["closed_requirement_count"]) is int
                  and p["closed_requirement_count"] == 0,
                  "proposal claims acceptance or review authority")
-    flags = handoff.FLAGS if schema == handoff.IMPORT else batch.FLAGS
+    flags = source_response.FLAGS if source else handoff.FLAGS if schema == handoff.IMPORT else batch.FLAGS
     gate.require(all(p[key] is False for key in flags), "proposal claims unestablished authority")
     events, pins = p["proposed_events"], p["proposed_event_sha256"]
     gate.require(isinstance(events, list) and isinstance(pins, list)
@@ -79,6 +84,9 @@ def _project(proposal, pin, schema, journal, journal_pin, note_inputs):
     same(current["payload"]["event_sha256"], pins, "extended journal pin roster differs")
     same(current["payload"]["last_event_sha256"], p["proposed_head_sha256"],
          "extended journal head differs")
+    if schema == source_response.PROPOSAL:
+        same(current["sha256"], p["proposed_journal_sha256"], "proposed source journal pin differs")
+        same(current, p["proposed_journal"], "proposed source journal differs")
     result = gate.seal(SCHEMA, {
         "proposal_schema": schema,
         "proposal_sha256": pin,
@@ -98,7 +106,9 @@ def _project(proposal, pin, schema, journal, journal_pin, note_inputs):
         "independent_review_required": True,
         "closed_requirement_count": 0,
         **{flag: False for flag in FLAGS},
-        "limitations": list(LIMITATIONS),
+        "limitations": [line if line != LIMITATIONS[2] else
+                        "Only separately verified scoped source inspection proposals may supply this suffix."
+                        for line in LIMITATIONS] if schema == source_response.PROPOSAL else list(LIMITATIONS),
     })
     gate.require(len(gate.canonical(result)) <= gate.MAX_DOC_BYTES, "snapshot receipt exceeds budget")
     return result, events
@@ -120,6 +130,16 @@ def from_batch(proposal, pin, plan, plan_pin, journal, journal_pin, pairs,
     batch.verify(proposal, pin, plan, plan_pin, journal, journal_pin, pairs,
                  note_inputs, authorized=True)
     return _project(proposal, pin, batch.REPORT, journal, journal_pin, note_inputs)
+
+
+def from_source_inspection(proposal, pin, response, response_pin, inspection, inspection_pin,
+                           journal, journal_pin, inspection_inputs, *, authorized=False):
+    """Reuse the canonical candidate journal snapshot path for source responses."""
+    gate.require(authorized is True, "explicit private snapshot authorization required")
+    _proposal(proposal, pin, source_response.PROPOSAL, journal, journal_pin)
+    source_response.verify(proposal, pin, response, response_pin, inspection, inspection_pin,
+                           *inspection_inputs, authorized=True)
+    return _project(proposal, pin, source_response.PROPOSAL, journal, journal_pin, inspection_inputs[4:])
 
 
 def _new_directory(path, *protected):
@@ -193,7 +213,8 @@ def verify_candidate(receipt, pin, directory, computed, *, authorized=False):
 def parser():
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest="action", required=True)
-    for action in ("prepare-handoff", "prepare-batch", "verify-handoff", "verify-batch"):
+    for action in ("prepare-handoff", "prepare-batch", "verify-handoff", "verify-batch",
+                   "prepare-source", "verify-source"):
         command = sub.add_parser(action)
         for key in ("review", "review-sha256", "plan", "plan-sha256", "events", "event-pins",
                     "repository", "package", "manifest-sha256", "package-sha256",
@@ -204,6 +225,10 @@ def parser():
             command.add_argument("--" + key, required=True)
         if action.endswith("handoff"):
             for key in ("handoff", "handoff-sha256", "response", "response-sha256"):
+                command.add_argument("--" + key, required=True)
+        elif action.endswith("source"):
+            for key in ("inspection", "inspection-sha256", "inspection-plan", "inspection-plan-sha256",
+                        "reconciliation", "reconciliation-sha256", "response", "response-sha256"):
                 command.add_argument("--" + key, required=True)
         else:
             for key in ("batch-plan", "batch-plan-sha256", "responses"):
@@ -240,6 +265,13 @@ def main(argv=None):
                                     gate.read_json(a.response), a.response_sha256,
                                     journal, a.journal_sha256, inputs,
                                     authorized=a.confirm_private_custody)
+        elif a.action.endswith("source"):
+            from . import issue160_scoped_source_inspection as source_inspection
+            computed = from_source_inspection(proposal, a.proposal_sha256,
+                                              gate.read_json(a.response), a.response_sha256,
+                                              gate.read_json(a.inspection), a.inspection_sha256,
+                                              journal, a.journal_sha256, source_inspection.cli_inputs(a),
+                                              authorized=a.confirm_private_custody)
         else:
             plan = gate.read_json(a.batch_plan)
             pairs = batch._pairs(a.responses, plan, a.batch_plan_sha256, journal, a.journal_sha256)
