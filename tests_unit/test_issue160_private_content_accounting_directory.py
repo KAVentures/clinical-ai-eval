@@ -485,3 +485,96 @@ def test_exact_transport_manifest_rejects_noncanonical_inner_json(native, tmp_pa
     write(target, files)
     with pytest.raises(ValueError, match="noncanonical retained accounting JSON"):
         export.inspect_custody(target, changed["sha256"], authorized=True)
+
+
+
+@pytest.fixture
+def resolved_payloads(overlapping):
+    inputs, _, _, resolution = explicit_spec(overlapping)
+    _, files = export.build(*inputs, resolutions=resolution, resolutions_pin=resolution["sha256"],
+                            authorized=True)
+    return tuple(bundle._json(files[name])["payload"] for name in
+                 (export.ACCOUNTING, export.PLAN, export.CHECK, export.RESOLUTIONS))
+
+
+@pytest.mark.parametrize("kind", [
+    "candidate", "roster", "tree_count", "duplicate_row", "missing_row",
+    "required_count", "check_required_count", "check_edit_count", "remaining_required",
+    "wrong_kind", "changed_specification", "wrong_basis", "basis_approval",
+])
+def test_transport_rejects_inconsistent_explicit_resolution_commitments(resolved_payloads, kind):
+    value, plan, checked, resolution = resolved_payloads
+    if kind == "candidate":
+        resolution["candidate_commit"] = "f"*40
+    elif kind == "roster":
+        resolution["roster_sha256"] = "f"*64
+    elif kind == "tree_count":
+        resolution["expected_tree_path_count"] += 1
+    elif kind == "duplicate_row":
+        resolution["rows"][1] = resolution["rows"][0]
+    elif kind == "missing_row":
+        resolution["rows"].pop()
+    elif kind == "required_count":
+        resolution["required_resolution_count"] += 1
+    elif kind == "check_required_count":
+        checked["required_resolutions_specified"] += 1
+    elif kind == "check_edit_count":
+        checked["explicit_integration_edits_specified"] += 1
+    elif kind == "remaining_required":
+        checked["remaining_required_resolution_paths"] = ["caeval/old.py"]
+    elif kind == "wrong_kind":
+        row = next(row for row in resolution["rows"] if row["kind"] == "required_source_resolution")
+        row["kind"] = "explicit_integration_edit"
+    elif kind == "changed_specification":
+        row = next(row for row in value["navigation_paths"] if row["explicit_specification"] is not None)
+        row["explicit_specification"]["basis_sha256"] = "f"*64
+    elif kind == "wrong_basis":
+        row = next(row for row in value["navigation_paths"] if row["basis_observation"] is not None)
+        row["basis_observation"]["basis_sha256"] = "f"*64
+    else:
+        row = next(row for row in value["navigation_paths"] if row["basis_observation"] is not None)
+        row["basis_observation"]["basis_approval_established"] = True
+    with pytest.raises(ValueError):
+        export._check_retained_resolutions(value, plan, checked, resolution)
+
+
+def test_native_explicit_resolution_roster_reproduces_without_inferred_approval(resolved_payloads):
+    value, plan, checked, resolution = resolved_payloads
+    export._check_retained_resolutions(value, plan, checked, resolution)
+    assert value["exact_candidate_content_accounted_for"]
+    assert all(row["basis_observation"]["basis_approval_established"] is False
+               for row in value["navigation_paths"] if row["basis_observation"] is not None)
+
+
+@pytest.mark.parametrize("kind", ["specification_without_resolution", "required_count", "edit_count", "unresolved_roster"])
+def test_transport_without_resolution_document_refuses_implicit_choices(overlapping, kind):
+    _, plan, checked, value = retained_payloads(overlapping)
+    if kind == "specification_without_resolution":
+        value["navigation_paths"][0]["explicit_specification"] = {"path": "invented"}
+    elif kind == "required_count":
+        checked["required_resolutions_specified"] = 1
+    elif kind == "edit_count":
+        checked["explicit_integration_edits_specified"] = 1
+    else:
+        checked["remaining_required_resolution_paths"] = []
+    with pytest.raises(ValueError):
+        export._check_retained_resolutions(value, plan, checked, None)
+
+
+def test_resealed_resolved_basis_approval_rejected_even_when_all_outer_pins_match(overlapping, tmp_path):
+    inputs, _, _, resolution = explicit_spec(overlapping)
+    value, files = export.build(*inputs, resolutions=resolution, resolutions_pin=resolution["sha256"], authorized=True)
+    report = bundle._json(files[export.ACCOUNTING])
+
+    def edit(p):
+        row = next(row for row in p["navigation_paths"] if row["basis_observation"] is not None)
+        row["basis_observation"]["basis_approval_established"] = True
+
+    altered = reseal(report, edit)
+    files[export.ACCOUNTING] = directory._json(altered)
+    changed = reseal(value, lambda p: p.update(accounting_view_sha256=altered["sha256"]))
+    changed, files = recommit(changed, files)
+    target = tmp_path / "forged"
+    write(target, files)
+    with pytest.raises(ValueError, match="basis claims approval"):
+        export.inspect_custody(target, changed["sha256"], authorized=True)
