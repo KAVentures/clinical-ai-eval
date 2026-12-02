@@ -55,7 +55,7 @@ def init(root):
 
 @pytest.fixture
 def clean_union(tmp_path):
-    root = tmp_path / "repo"
+    root = tmp_path / "clean-union"
     base = init(root)
     git(root, "checkout", "-b", "one")
     put(root, "first.py", "first\n")
