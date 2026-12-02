@@ -15,18 +15,22 @@ The existing strict JUnit importer reconciles every emitted element.
 """
 from __future__ import annotations
 
+import io
 import os
 from pathlib import Path
 import tempfile
 import xml.etree.ElementTree as ET
 
-import pytest
 
 from . import issue160_integration_gate as gate
 
 MAX_EVENTS = 100000
 MAX_XML_BYTES = 64 * 1024 * 1024
 OUTCOMES = ("passed", "failed", "skipped")
+KINDS = ("call", "subtest", "setup", "teardown", "collection")
+STATUSES = ("passed", "failed", "error", "skipped")
+ROOT_NAME = "issue160 pytest outcome events"
+FORMAT = "pytest_outcome_events_v1"
 PHASES = ("setup", "call", "teardown")
 
 
@@ -149,12 +153,12 @@ def render(events):
     gate.require(isinstance(events, list) and len(events) <= MAX_EVENTS,
                  "bounded pytest event roster required")
     counts = dict(passed=0, failed=0, error=0, skipped=0)
-    root = ET.Element("testsuites", {"name": "issue160 pytest outcome events"})
+    root = ET.Element("testsuites", {"name": ROOT_NAME})
     suite = ET.SubElement(root, "testsuite", {"name": "issue160 outcome events"})
     for index, event in enumerate(events, 1):
         gate.require(isinstance(event, tuple) and len(event) == 3, "invalid pytest outcome event")
         kind, status, path = event
-        gate.require(kind in ("call", "subtest", "setup", "teardown", "collection")
+        gate.require(kind in KINDS
                      and status in counts, "unsupported pytest event kind or outcome")
         gate.require(not (kind in ("setup", "teardown", "collection") and status in ("passed", "failed"))
                      and not (kind in ("call", "subtest") and status == "error"),
@@ -187,3 +191,49 @@ def _write_private(target, raw):
         os.link(temporary, target)
     finally:
         os.unlink(temporary)
+
+
+
+def kind_counts(events):
+    result = {kind: {status: 0 for status in STATUSES} for kind in KINDS}
+    for kind, status, _ in events:
+        result[kind][status] += 1
+    return result
+
+
+def inspect_report(raw):
+    """Distinguish canonical outcome-event XML from legacy JUnit.
+
+    The caller must have validated the bounded JUnit report with the
+    existing strict parser. Reproduce the synthetic event encoding to
+    prevent arbitrary XML metadata from being labeled as event evidence.
+    Only a format marker and minimized counts leave this function.
+    """
+    from . import issue160_retained_pytest_report as junit
+
+    junit._xml_preflight(raw)
+    try:
+        # Legacy reports retain their previous receipt encoding. Do not
+        # reinterpret their testcase denominator as outcome-event data.
+        _, first = next(ET.iterparse(io.BytesIO(raw), events=("start",)))
+        if first.tag != "testsuites" or first.attrib.get("name") != ROOT_NAME:
+            return None
+        events = []
+        for _, element in ET.iterparse(io.BytesIO(raw), events=("end",)):
+            if element.tag != "testcase":
+                continue
+            gate.require(len(events) < MAX_EVENTS, "pytest event count exceeds limit")
+            attrs = element.attrib
+            gate.require(attrs.get("name") == "event-%06d" % (len(events) + 1),
+                         "noncanonical pytest event position")
+            classname = attrs.get("classname", "")
+            gate.require(classname.startswith("issue160."), "unknown pytest event kind")
+            kind = classname.removeprefix("issue160.")
+            gate.require(kind in KINDS, "unknown pytest event kind")
+            status = junit._case_status(element)
+            events.append((kind, status, attrs.get("file")))
+            element.clear()
+        gate.require(render(events) == raw, "noncanonical pytest event XML")
+        return kind_counts(events)
+    except (ET.ParseError, StopIteration, UnicodeError, RecursionError) as exc:
+        raise gate.GateError("invalid pytest event XML") from exc
