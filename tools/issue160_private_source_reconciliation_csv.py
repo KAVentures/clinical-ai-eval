@@ -207,12 +207,7 @@ def verify(retained, pin, table, *inputs, authorized=False):
 
 
 def main(argv=None):
-    parser = view.parser()
-    # Add an identical table selection to the existing native input
-    # subcommands. The rest of the argument contract remains unchanged.
-    for action in parser._subparsers._group_actions[0].choices.values():
-        action.add_argument("--table", required=True, choices=TABLES)
-    a = parser.parse_args(argv)
+    a = view.parser(table_choices=TABLES).parse_args(argv)
     try:
         target = bundle._target(a.output, a.repository, a.events)
         inputs = view.cli_inputs(a)
