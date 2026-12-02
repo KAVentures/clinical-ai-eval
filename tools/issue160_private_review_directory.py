@@ -258,6 +258,8 @@ def _test_paths(value):
     """One exact selected path/environment row, preserving unobserved values."""
     p = value["payload"]
     rows = []
+    formats = {env["python_version"]: tested.receipt_format(env["receipt"]) for env in p["environments"]}
+    event_format = any(fmt not in (None, tested.LEGACY_FORMAT) for fmt in formats.values())
     for item in p["selected_test_paths"]:
         same([row["python_version"] for row in item["environment_observations"]],
              list(tested.VERSIONS), "selected test environment roster differs")
@@ -268,17 +270,21 @@ def _test_paths(value):
                 env["tracked_path_observed"], env["reported_case_count"],
                 counts.get("passed"), counts.get("failed"), counts.get("error"), counts.get("skipped"),
                 _join(item["linked_master_requirement_ids"]), item["test_execution_verified"],
+                *((formats[env["python_version"]],) if event_format else ()),
             ))
     same(len(rows), p["selected_test_path_count"] * len(tested.VERSIONS),
          "test path/environment denominator differs")
     return _csv(("selected_test_path", "python_version", "candidate_source_state",
                  "tracked_path_observed", "reported_cases", "passed", "failed", "errored",
-                 "skipped", "linked_master_requirements", "test_execution_verified"), rows)
+                 "skipped", "linked_master_requirements", "test_execution_verified",
+                 *(("report_format",) if event_format else ())), rows)
 
 
 def _test_environments(value):
     p = value["payload"]
     rows = []
+    event_format = any(tested.receipt_format(env["receipt"]) not in (None, tested.LEGACY_FORMAT)
+                       for env in p["environments"])
     same([env["python_version"] for env in p["environments"]], list(tested.VERSIONS),
          "supplemental environment roster differs")
     for env in p["environments"]:
@@ -295,12 +301,14 @@ def _test_environments(value):
             summary.get("selected_test_paths_with_reported_cases"),
             summary.get("selected_test_paths_without_reported_cases"),
             env["test_execution_independently_reproduced"],
+            *((tested.receipt_format(receipt),) if event_format else ()),
         ))
     return _csv(("python_version", "receipt_state", "job_status", "job_conclusion",
                  "required_success_observed", "artifact_id", "archive_sha256", "receipt_sha256",
                  "reported_cases", "passed", "failed", "errored", "skipped",
                  "tracked_paths_with_cases", "tracked_paths_without_cases",
-                 "test_execution_independently_reproduced"), rows)
+                 "test_execution_independently_reproduced",
+                 *(("report_format",) if event_format else ())), rows)
 
 
 def _names(include_tests):
