@@ -295,7 +295,7 @@ def verify(report, pin, *inputs, authorized=False, **kwargs):
     return result
 
 
-def parser():
+def parser(*, formats=None):
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest="action", required=True)
     for action in ("capture", "verify"):
@@ -305,6 +305,8 @@ def parser():
                     "provider-plan", "provider-plan-sha256", "provider-observation",
                     "provider-observation-sha256", "provider-export", "provider-export-sha256", "output"):
             command.add_argument("--" + key, required=True)
+        if formats is not None:
+            command.add_argument("--format", required=True, choices=formats)
         command.add_argument("--resolutions")
         command.add_argument("--resolutions-sha256")
         command.add_argument("--confirm-private-custody", action="store_true", required=True)
