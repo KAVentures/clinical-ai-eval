@@ -26,6 +26,7 @@ from . import issue160_private_capability_review_html as html
 from . import issue160_private_combined_replay as bundle
 
 SCHEMA = "issue160-private-review-directory/1"
+CUSTODY_SCHEMA = "issue160-private-review-directory-custody/1"
 MANIFEST = "review-manifest.json"
 MATRIX = "capability-matrix.json"
 WORKLIST = "review-worklist.json"
@@ -533,6 +534,102 @@ def verify(directory, pin, repository, raw, manifest_pin, package_pin, archives=
     return result
 
 
+def inspect_custody(directory, pin, *, authorized=False):
+    """Check a delivered byte roster without pretending to replay native evidence.
+
+    A recipient may have an independently retained directory manifest pin
+    but no Git repository or original package. The check is useful for
+    detecting transport changes. It never authenticates the manifest
+    author, runner, underlying observations, or clinical qualifications.
+    """
+    gate.require(authorized is True, "explicit private review custody authorization required")
+    value, files = _read(directory, pin)
+    p = value["payload"]
+    m = bundle._json(files[MATRIX])
+    w = bundle._json(files[WORKLIST])
+    mp = gate.open_envelope(m, matrix.SCHEMA, p["matrix_sha256"])
+    wp = gate.open_envelope(w, worklist.SCHEMA, p["worklist_sha256"])
+    gate.require(files[MATRIX] == _json(m), "noncanonical matrix bytes")
+    gate.require(files[WORKLIST] == _json(w), "noncanonical worklist bytes")
+    for child in (mp, wp):
+        same(child["identity"], p["identity"], "retained report candidate identity differs")
+        same(child["combined_observation_sha256"], p["combined_observation_sha256"],
+             "retained combined observation differs")
+        same(child["requirement_count"], p["requirement_count"], "retained requirement count differs")
+        gate.require(child["private_custody_required"] is True and child["independent_review_required"] is True
+                     and type(child["closed_requirement_count"]) is int and child["closed_requirement_count"] == 0,
+                     "retained report claims unestablished authority")
+    gate.require(all(mp[key] is False for key in matrix.FLAGS)
+                 and all(wp[key] is False for key in worklist.FLAGS), "retained authority fields differ")
+    same(mp["package_sha256"], p["package_sha256"], "retained package pin differs")
+    same(mp["manifest_sha256"], p["package_manifest_sha256"], "retained package manifest differs")
+    same(wp["matrix_sha256"], p["matrix_sha256"], "retained worklist matrix differs")
+    same(wp["task_count"], p["open_advisory_task_count"], "retained task count differs")
+    same(mp["unique_selected_artifact_count"], p["unique_selected_artifact_count"],
+         "retained artifact count differs")
+    for child in (mp, wp):
+        same(child["global_integration_blockers"], p["global_integration_blockers"],
+             "retained global blocker roster differs")
+    if p["supplemental_pytest_requested"]:
+        t = bundle._json(files[TESTS])
+        tp = gate.open_envelope(t, tested.REPORT, p["supplemental_pytest_sha256"])
+        gate.require(files[TESTS] == _json(t), "noncanonical supplemental report bytes")
+        for key in ("identity", "combined_observation_sha256", "matrix_sha256", "package_sha256", "requirement_count"):
+            same(tp[key], p[key], "retained supplemental report scope differs")
+        same(tp["manifest_sha256"], p["package_manifest_sha256"], "retained supplemental manifest differs")
+        same(tp["supplemental_observation_blockers"], p["supplemental_observation_blockers"],
+             "retained supplemental blocker roster differs")
+        gate.require(tp["private_custody_required"] is True and tp["independent_review_required"] is True
+                     and type(tp["closed_requirement_count"]) is int and tp["closed_requirement_count"] == 0
+                     and all(tp[key] is False for key in tested.FLAGS),
+                     "retained supplemental report claims unestablished authority")
+        # No archive bytes are present in the exported review directory.
+        # The manifest's archive commitments must agree with the
+        # retained report, but we cannot attest the original bytes here.
+        expected = []
+        for env in tp["environments"]:
+            if env["receipt"] is not None:
+                gate.require(env["artifact"] is not None, "retained receipt lacks artifact metadata")
+                expected.append({"python_version": env["python_version"],
+                                 "sha256": env["artifact"]["archive_sha256"]})
+        same(expected, [{"python_version": row["python_version"], "sha256": row["sha256"]}
+                        for row in p["supplemental_archive_roster"]],
+             "retained supplemental archive commitments differ")
+    result = gate.seal(CUSTODY_SCHEMA, {
+        "review_manifest_sha256": pin,
+        "identity": p["identity"],
+        "combined_observation_sha256": p["combined_observation_sha256"],
+        "package_sha256": p["package_sha256"],
+        "package_manifest_sha256": p["package_manifest_sha256"],
+        "matrix_sha256": p["matrix_sha256"],
+        "worklist_sha256": p["worklist_sha256"],
+        "supplemental_pytest_sha256": p["supplemental_pytest_sha256"],
+        "member_count_including_manifest": len(files),
+        "total_retained_bytes": sum(map(len, files.values())),
+        "exact_retained_directory_bytes_match_independent_pin": True,
+        "retained_report_scope_commitments_agree": True,
+        "private_custody_required": True,
+        "original_package_bytes_replayed": False,
+        "supplemental_archive_bytes_replayed": False,
+        "native_matrix_replayed": False,
+        "native_worklist_replayed": False,
+        "derived_csv_and_html_regenerated": False,
+        "manifest_author_authenticated": False,
+        "provider_export_authenticated": False,
+        "test_execution_independently_reproduced": False,
+        "closed_requirement_count": 0,
+        **{flag: False for flag in FLAGS},
+        "limitations": [
+            "This is a retained-byte transport integrity and report commitment check only.",
+            "The original package, local Git objects and optional archive bytes were not replayed.",
+            "CSV and HTML bytes match the supplied independent manifest pin, not independently regenerated views.",
+            "No authority, authorship, test execution or clinical qualification is established.",
+            "Use the full verify command with the original independently pinned inputs for native replay.",
+        ],
+    })
+    return result
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest="action", required=True)
@@ -544,8 +641,20 @@ def main(argv=None):
         command.add_argument("--confirm-private-custody", action="store_true", required=True)
         if action == "verify":
             command.add_argument("--review-manifest-sha256", required=True)
+    inspect = sub.add_parser("inspect-custody")
+    inspect.add_argument("--directory", required=True)
+    inspect.add_argument("--review-manifest-sha256", required=True)
+    inspect.add_argument("--output", required=True)
+    inspect.add_argument("--confirm-private-custody", action="store_true", required=True)
     a = p.parse_args(argv)
     try:
+        if a.action == "inspect-custody":
+            output = bundle._target(a.output, a.directory)
+            result = inspect_custody(a.directory, a.review_manifest_sha256,
+                                     authorized=a.confirm_private_custody)
+            gate.write_json(output, result)
+            print(result["sha256"])
+            return 0
         protected = [a.package] + ([] if a.archives is None else [a.archives])
         _location(a.directory, a.repository, *protected, existing=a.action == "verify")
         raw = bundle._read_regular(a.package, bundle.MAX_PACKAGE)
