@@ -315,8 +315,7 @@ def test_event_xml_preflight_refuses_unsafe_declarations():
 
 def test_event_budget_overflow_does_not_publish_partial_receipt(tmp_path, monkeypatch):
     target = tmp_path / "events.xml"
-    recorder = events.EventRecorder(target)
-    monkeypatch.setattr(events, "MAX_EVENTS", 1)
+    recorder = events.EventRecorder(target, max_events=1)
     report = SimpleNamespace(when="call", outcome="passed", location=(TEST_FILE, 0, "test"))
     recorder.pytest_runtest_logreport(report)
     recorder.pytest_runtest_logreport(report)
@@ -335,3 +334,78 @@ def test_exclusive_event_report_never_overwrites_existing_file(tmp_path):
         events._write_private(target, b"new")
     assert target.read_bytes() == b"existing"
     assert list(tmp_path.iterdir()) == [target]
+
+
+
+def test_outer_session_budget_is_not_changed_by_unit_test_of_inner_recorder(tmp_path):
+    """Run the actual plugin while a test temporarily patches its global budget."""
+    result, raw, summary, kinds = run_pytest(tmp_path, """
+        from types import SimpleNamespace
+        from tools import issue160_pytest_event_junit as events
+
+        def test_a():
+            pass
+
+        def test_b(monkeypatch, tmp_path):
+            monkeypatch.setattr(events, "MAX_EVENTS", 1)
+            inner = events.EventRecorder(tmp_path / "inner.xml")
+            report = SimpleNamespace(when="call", outcome="passed",
+                                     location=("tests_unit/test_synthetic.py", 0, "private"))
+            inner.pytest_runtest_logreport(report)
+            inner.pytest_runtest_logreport(report)
+            assert inner.invalid
+            assert inner.invalid_reason == "event_budget"
+
+        def test_c():
+            pass
+    """)
+    assert result.returncode == 0
+    assert summary["reported_case_count"] == 3
+    assert kinds["call"]["passed"] == 3
+    assert b"private" not in raw
+    assert "retention unavailable" not in result.stderr
+
+
+@pytest.mark.parametrize("limit", [0, -1, True, 1.5, None])
+def test_explicit_recorder_budget_validation(tmp_path, limit):
+    if limit is None:
+        assert events.EventRecorder(tmp_path / "events.xml").max_events == events.MAX_EVENTS
+    else:
+        with pytest.raises(ValueError, match="invalid recorder event budget"):
+            events.EventRecorder(tmp_path / "events.xml", max_events=limit)
+
+
+def test_separate_recorders_do_not_share_event_budget(tmp_path):
+    one = events.EventRecorder(tmp_path / "one.xml", max_events=1)
+    two = events.EventRecorder(tmp_path / "two.xml", max_events=2)
+    report = SimpleNamespace(when="call", outcome="passed", location=(TEST_FILE, 0, "private"))
+    for recorder in (one, two):
+        recorder.pytest_runtest_logreport(report)
+        recorder.pytest_runtest_logreport(report)
+    assert one.invalid and one.events == []
+    assert not two.invalid and len(two.events) == 2
+
+
+def test_invalid_recorder_reports_only_fixed_reason(tmp_path, capsys):
+    root = tmp_path / "project"
+    root.mkdir()
+    recorder = events.EventRecorder(tmp_path / "report.xml")
+    recorder.pytest_runtest_logreport(SimpleNamespace(when="call", outcome="private unexpected value"))
+    recorder.pytest_sessionfinish(SimpleNamespace(config=SimpleNamespace(rootpath=root)), 0)
+    assert recorder.invalid_reason == "report_shape"
+    assert capsys.readouterr().err.strip() == "issue160 event retention unavailable: report_shape"
+    assert not recorder.target.exists()
+
+
+@pytest.mark.parametrize("stage", ["target_check", "event_encoding", "exclusive_publication"])
+def test_finish_failure_does_not_disclose_exception_or_publish_success(tmp_path, monkeypatch, capsys, stage):
+    root = tmp_path / "project"
+    root.mkdir()
+    recorder = events.EventRecorder(tmp_path / "report.xml")
+    def fail(*args):
+        raise ValueError("private path and test details")
+    monkeypatch.setattr(events, {"target_check": "_check_target", "event_encoding": "render",
+                                 "exclusive_publication": "_write_private"}[stage], fail)
+    recorder.pytest_sessionfinish(SimpleNamespace(config=SimpleNamespace(rootpath=root)), 0)
+    assert capsys.readouterr().err.strip() == "issue160 event retention unavailable: " + stage
+    assert not recorder.target.exists()

@@ -19,6 +19,7 @@ import io
 import os
 from pathlib import Path
 import tempfile
+import sys
 import xml.etree.ElementTree as ET
 
 
@@ -108,10 +109,17 @@ def _event(report, *, collection=False):
 
 
 class EventRecorder:
-    def __init__(self, target):
+    def __init__(self, target, *, max_events=None):
         self.target = Path(target)
+        # Snapshot the session budget when the recorder is installed. A
+        # unit test of a separate recorder must not change this session's
+        # resource limit while its own call report is being delivered.
+        self.max_events = MAX_EVENTS if max_events is None else max_events
+        gate.require(type(self.max_events) is int and 0 < self.max_events <= MAX_EVENTS,
+                     "invalid recorder event budget")
         self.events = []
         self.invalid = False
+        self.invalid_reason = None
 
     def _record(self, report, *, collection=False):
         if self.invalid:
@@ -119,13 +127,19 @@ class EventRecorder:
         try:
             event = _event(report, collection=collection)
             if event is not None:
-                gate.require(len(self.events) < MAX_EVENTS, "pytest event count exceeds limit")
+                if len(self.events) >= self.max_events:
+                    self._invalidate("event_budget")
+                    return
                 self.events.append(event)
         except (ValueError, TypeError, AttributeError):
             # Do not change the original test execution or hide a bad
             # denominator. A separate retention step will fail closed.
-            self.invalid = True
-            self.events.clear()
+            self._invalidate("report_shape")
+
+    def _invalidate(self, reason):
+        self.invalid = True
+        self.invalid_reason = reason
+        self.events.clear()
 
     def pytest_runtest_logreport(self, report):
         self._record(report)
@@ -137,14 +151,20 @@ class EventRecorder:
         # A valid report may reflect failure or interrupted execution.
         # Exit status remains pytest's own decision; no success inference.
         if self.invalid:
+            print("issue160 event retention unavailable: " + self.invalid_reason, file=sys.stderr)
             return
+        stage = "target_check"
         try:
             _check_target(self.target, session.config.rootpath)
+            stage = "event_encoding"
             raw = render(self.events)
+            stage = "exclusive_publication"
             _write_private(self.target, raw)
         except (OSError, ValueError, TypeError, RuntimeError):
-            # Deliberately do not substitute a partial or empty success
-            # receipt. The CI retention command requires a complete file.
+            # Print only a fixed stage label; paths, report values and
+            # exception messages may contain sensitive local information.
+            # Do not substitute partial evidence or change pytest's result.
+            print("issue160 event retention unavailable: " + stage, file=sys.stderr)
             return
 
 
