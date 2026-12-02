@@ -12,7 +12,7 @@ from tests_unit.test_issue160_combined_candidate_evidence import prepared
 from tests_unit.test_issue160_citation_traceability import graph, git
 from tests_unit.test_issue160_private_capability_review_html import Page
 from tests_unit.test_issue160_private_review_notes import native, event_chain, capture_args, cli_files, note, task
-from tests_unit.test_issue160_native_source_reconciliation_view import mismatched
+from tests_unit.test_issue160_native_source_reconciliation_view import mismatched, overlapping
 
 
 def capture(native, events):
@@ -175,3 +175,35 @@ def test_cli_exclusive_private_output_and_verify(native, tmp_path, capsys):
         assert html.main(["capture", *flags, "--output", str(target)]) == 2
     stdout = capsys.readouterr()
     assert all(event["payload"]["note"] not in stdout.out + stdout.err for event in events)
+
+
+
+def test_overlapping_proposals_get_distinct_local_path_anchors(overlapping):
+    p = Page(capture(overlapping, []))
+    a = html._path_anchor(1, "caeval/old.py")
+    b = html._path_anchor(3, "caeval/old.py")
+    assert a != b
+    assert a in p.ids and b in p.ids
+    assert "#" + a in p.links and "#" + b in p.links
+    assert all(link[1:] in p.ids for link in p.links)
+    assert "File/directory proposal overlap present" in p.text
+    assert "caeval/folder_path/child.py" in p.text
+    assert "The frozen proposal contains no changed paths." in p.text
+    assert "branch-5" in p.ids
+    assert "Merge conflict established" in p.text
+    assert len(p.ids) == len(set(p.ids))
+
+
+def test_html_shows_provider_head_drift_without_live_roster_claim(prepared):
+    from tools import issue160_native_provider_review as provider
+    from tools import issue160_private_review_notes as notes
+    from tests_unit.test_issue160_native_provider_review import inputs
+    args = inputs(prepared, moved_head=True)
+    value = provider.capture(*args, authorized=True)
+    plan = notes.freeze(value, value["sha256"], authorized=True)
+    p = Page(capture((args, value, plan), []))
+    assert "frozen_field_changed:head_commit" in p.text
+    assert "9999999999999999999999999999999999999999" in p.text
+    assert "Frozen head commit" in p.text
+    assert "Observed provider head" in p.text
+    assert "All review tasks remain open." in p.text
