@@ -428,3 +428,212 @@ def test_cli_native_plan_resolutions_and_exact_report_replay(clean_union, tmp_pa
     assert gate.read_json(paths["verified"]) == report
     assert content.main(["check", *args, "--output", str(paths["report"])]) == 2
     assert content.main(["check", *args, "--output", str(root / "forbidden.json")]) == 2
+
+
+
+@pytest.fixture
+def special_entries(tmp_path):
+    import os
+    root = tmp_path / "special"
+    base = init(root)
+    git(root, "config", "core.filemode", "true")
+    git(root, "checkout", "-b", "mode-proposal")
+    git(root, "update-index", "--chmod=+x", "keep.py")
+    git(root, "commit", "-m", "executable mode")
+    executable = git(root, "rev-parse", "HEAD")
+    git(root, "checkout", "-b", "link-proposal", base)
+    try:
+        os.symlink("private-target", root / "link")
+    except (OSError, NotImplementedError):
+        pytest.skip("symlink support required")
+    link = commit(root, "symlink proposal")
+    git(root, "checkout", "-b", "gitlink-proposal", base)
+    git(root, "update-index", "--add", "--cacheinfo", "160000," + base + ",module")
+    git(root, "commit", "-m", "gitlink proposal")
+    gitlink = git(root, "rev-parse", "HEAD")
+    git(root, "checkout", "main")
+    git(root, "checkout", "-b", "candidate")
+    git(root, "merge", "--no-edit", "mode-proposal")
+    git(root, "merge", "--no-edit", "link-proposal")
+    git(root, "merge", "--no-edit", "gitlink-proposal")
+    candidate = git(root, "rev-parse", "HEAD")
+    return root, roster(base, candidate, [branch(1, base, executable),
+                                          branch(2, base, link), branch(3, base, gitlink)])
+
+
+def test_modes_symlinks_and_gitlinks_are_exact_tree_entries(special_entries):
+    root, frozen = special_entries
+    args = ready(root, frozen)
+    rows = proposal_rows(args[0])
+    executable = rows["keep.py"]["proposal_references"][0]
+    assert executable["fork_entry"]["oid"] == executable["proposed_entry"]["oid"]
+    assert executable["fork_entry"]["mode"] == "100644"
+    assert executable["proposed_entry"]["mode"] == "100755"
+    assert rows["link"]["provisional_entry"]["mode"] == "120000"
+    assert rows["link"]["provisional_entry"]["type"] == "blob"
+    assert rows["module"]["provisional_entry"]["mode"] == "160000"
+    assert rows["module"]["provisional_entry"]["type"] == "commit"
+    assert rows["module"]["provisional_entry"]["oid"] == frozen["main_commit"]
+    assert content.check(*args)["payload"]["exact_content_and_all_dependency_ancestry_observed"]
+    assert "private-target" not in str(args[0])
+
+
+def test_mode_only_candidate_regression_is_detected(special_entries):
+    root, frozen = special_entries
+    git(root, "update-index", "--chmod=-x", "keep.py")
+    git(root, "commit", "-m", "mode regression")
+    frozen["candidate_commit"] = git(root, "rev-parse", "HEAD")
+    result = differences(content.check(*ready(root, frozen)))["keep.py"]
+    assert result["state"] == "candidate_entry_differs"
+    assert result["actual"]["oid"] == result["expected"]["oid"]
+    assert result["actual"]["mode"] == "100644"
+    assert result["expected"]["mode"] == "100755"
+
+
+def test_replacing_symlink_with_regular_file_is_not_exact_match(special_entries):
+    root, frozen = special_entries
+    (root / "link").unlink()
+    put(root, "link", "private-target")
+    git(root, "add", "link")
+    git(root, "commit", "-m", "regular file replaces symlink")
+    frozen["candidate_commit"] = git(root, "rev-parse", "HEAD")
+    result = differences(content.check(*ready(root, frozen)))["link"]
+    assert result["state"] == "candidate_entry_differs"
+    assert result["expected"]["oid"] == result["actual"]["oid"]
+    assert result["expected"]["mode"] == "120000"
+    assert result["actual"]["mode"] == "100644"
+
+
+def test_sha256_git_repository_uses_full_exact_object_identifiers(tmp_path):
+    import subprocess
+    root = tmp_path / "sha256"
+    root.mkdir()
+    proc = subprocess.run(["git", "-C", str(root), "init", "-b", "main", "--object-format=sha256"],
+                          capture_output=True)
+    if proc.returncode:
+        pytest.skip("installed Git does not support SHA-256 repositories")
+    git(root, "config", "user.name", "Synthetic")
+    git(root, "config", "user.email", "synthetic@example.invalid")
+    put(root, "base.py", "base\n")
+    base = commit(root, "base")
+    git(root, "checkout", "-b", "proposal")
+    put(root, "proposal.py", "proposal\n")
+    head = commit(root, "proposal")
+    frozen = roster(base, head, [branch(1, base, head)])
+    frozen["object_format"] = "sha256"
+    args = ready(root, frozen)
+    p = args[0]["payload"]
+    assert p["object_format"] == "sha256"
+    assert len(p["candidate_commit"]) == 64
+    assert len(p["proposal_paths"][0]["provisional_entry"]["oid"]) == 64
+    assert content.check(*args)["payload"]["exact_content_and_all_dependency_ancestry_observed"]
+
+
+def test_identical_deletions_across_proposals_are_exact_not_missing(tmp_path):
+    root = tmp_path / "deletions"
+    base = init(root)
+    git(root, "checkout", "-b", "a")
+    (root / "keep.py").unlink()
+    first = commit(root, "first deletion")
+    git(root, "checkout", "-b", "b", base)
+    (root / "keep.py").unlink()
+    second = commit(root, "second deletion")
+    args = ready(root, roster(base, first, [branch(1, base, first), branch(2, base, second)]))
+    p = args[0]["payload"]
+    row = p["proposal_paths"][0]
+    assert row["proposal_reference_count"] == 2
+    assert row["provisional_entry"] is None
+    assert row["state"] == "automatic_exact_proposal"
+    assert p["provisional_tree_path_count"] == 0
+    q = content.check(*args)["payload"]
+    assert q["exact_candidate_content_accounted_for"]
+    assert q["candidate_path_count"] == 0
+    assert not q["all_declared_dependency_heads_ancestors"]
+
+
+def test_deletion_and_modification_are_divergent_proposals(tmp_path):
+    root = tmp_path / "delete-modify"
+    base = init(root)
+    git(root, "checkout", "-b", "a")
+    (root / "keep.py").unlink()
+    first = commit(root, "deletion")
+    git(root, "checkout", "-b", "b", base)
+    put(root, "keep.py", "changed\n")
+    second = commit(root, "modification")
+    args = ready(root, roster(base, second, [branch(1, base, first), branch(2, base, second)]))
+    row = proposal_rows(args[0])["keep.py"]
+    assert row["state"] == "divergent_proposed_entries"
+    assert row["proposal_references"][0]["proposed_entry"] is None
+    assert row["proposal_references"][1]["proposed_entry"] is not None
+    assert content.check(*args)["payload"]["remaining_required_resolution_paths"] == ["keep.py"]
+
+
+def test_same_proposal_with_different_forks_requires_explicit_review(tmp_path):
+    root = tmp_path / "different-forks"
+    base = init(root)
+    git(root, "checkout", "-b", "first")
+    put(root, "keep.py", "final\n")
+    first = commit(root, "first")
+    git(root, "checkout", "-b", "intermediate", base)
+    put(root, "keep.py", "intermediate\n")
+    fork = commit(root, "intermediate")
+    git(root, "checkout", "-b", "second")
+    put(root, "keep.py", "final\n")
+    second = commit(root, "second")
+    args = ready(root, roster(base, first, [branch(1, base, first), branch(2, fork, second)]))
+    row = proposal_rows(args[0])["keep.py"]
+    assert row["proposal_references"][0]["proposed_entry"] == row["proposal_references"][1]["proposed_entry"]
+    assert row["proposal_references"][0]["fork_entry"] != row["proposal_references"][1]["fork_entry"]
+    assert row["state"] == "reviewed_main_differs_from_fork"
+    assert row["explicit_path_resolution_required"]
+    assert content.check(*args)["payload"]["remaining_required_resolution_paths"] == ["keep.py"]
+
+
+def test_resolution_introducing_new_prefix_conflict_refused(clean_union):
+    root, frozen = clean_union
+    args = ready(root, frozen)
+    proposed = entry(root, frozen["candidate_commit"], "first.py")
+    spec = {"rows": [row("first.py/child", proposed)]}
+    with pytest.raises(ValueError, match="valid flat Git tree"):
+        content.freeze_resolutions(args[0], args[1], spec, *args[2:])
+
+
+def test_prefix_enumeration_is_bounded_before_materializing_all_pairs(monkeypatch):
+    visited = []
+
+    def synthetic(tree):
+        for i in range(10):
+            visited.append(i)
+            yield "prefix", "prefix/child-%d" % i
+
+    monkeypatch.setattr(gate, "_paths", synthetic)
+    monkeypatch.setattr(audit, "MAX_REFERENCES", 2)
+    with pytest.raises(ValueError, match="prefix-conflict budget"):
+        content._prefixes({})
+    assert visited == [0, 1, 2]
+
+
+def test_internal_tree_reuse_requires_exact_commitments(clean_union):
+    args = ready(*clean_union)
+    p, provisional, candidate = content._replay(args[0], args[1], *args[2:])
+    for name in ("provisional", "candidate"):
+        before, actual = dict(provisional), dict(candidate)
+        target = before if name == "provisional" else actual
+        target.pop("keep.py")
+        with pytest.raises(ValueError, match="tree differs"):
+            content._check_replayed(args[0], args[1], before, actual)
+    assert content._check_replayed(args[0], args[1], provisional, candidate) == content.check(*args)
+
+
+def test_reused_audit_pin_scope_is_verified(clean_union):
+    args = ready(*clean_union)
+    repository, frozen, pin, retained, retained_pin = args[2:]
+    for field, replacement in (("roster_sha256", "f"*64), ("candidate_commit", "f"*40),
+                               ("main_commit", "f"*40), ("candidate_pr", 999),
+                               ("merge_authorized", True)):
+        fake = reseal(retained, lambda p: p.update({field: replacement}))
+        with pytest.raises(ValueError):
+            content._from_replayed_audit(repository, frozen, pin, fake, fake["sha256"])
+    plan, provisional, candidate = content._from_replayed_audit(*args[2:])
+    assert plan == args[0]
+    assert content._check_replayed(plan, plan["sha256"], provisional, candidate) == content.check(*args)
