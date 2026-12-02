@@ -30,6 +30,7 @@ jobs:
           - group: native-review
             files: >-
               tests_unit/test_issue160_native_content_accounting_view.py
+              tests_unit/test_issue160_private_content_accounting_export.py
               tests_unit/test_issue160_native_source_reconciliation_view.py
     steps:
       - uses: actions/checkout@v4
