@@ -13,11 +13,40 @@ execution, establish complete test selection or qualify clinical use.
 ## 1. Capture on the existing Python matrix
 
 The existing Python 3.9, 3.11 and 3.12 test jobs run the full suite
-using pytest with xunit1 JUnit output in the runner's temporary private
-directory. The JUnit format supplies explicit file attributes when
-available. Logging in the JUnit output is disabled, but raw reports
-can still contain failure messages, case names or other sensitive
-information. The raw report must not be uploaded automatically.
+using the opt-in issue160 outcome-event reporting plugin. The plugin
+observes pytest's public collection and runtest report hooks without
+changing test selection, test execution or pytest's own outcome.
+The standard pytest terminal summary and exit code remain authoritative
+for the test step. The intermediate event XML contains synthetic
+sequence identifiers and explicit safe relative test-file attributes.
+It is not the standard pytest xunit1 JUnit report.
+
+This distinction is necessary because pytest 9 can include successful
+subtest reports in its standard JUnit suite counts without emitting
+one testcase element for each subtest. It can also represent call
+and teardown failures using different aggregate and element denominators.
+The strict importer correctly refuses such mismatches. Do not repair
+suite totals by inventing missing passing records, disable subtests,
+skip tests, or mark the retention step continue-on-error.
+
+The plugin emits one event record for each call report, each reported
+subtest, and each skipped or failed setup, teardown or collection phase.
+Successful setup, teardown and collection phases are not counted as
+tests. A call and its subtests or teardown failure can contribute
+multiple event records. Consequently, reported event counts are **not
+unique collected tests** or a measure of test selection. Subtest
+parameters, original test identities, failure messages, captured output,
+timestamps and hostnames are not emitted in the event XML. Only the
+minimized JSON receipt is uploaded.
+
+Legacy standard JUnit reports remain supported by the existing strict
+parser and version-one receipt schema. New canonical event XML is
+distinguished by the version-two receipt schema and its explicit
+report_format and event_kind_outcome_counts fields. The existing
+reported_case_count field counts report records, not unique test
+identities; read the report format before interpreting the denominator.
+The new CI retention command requires the canonical event format.
+No legacy receipt bytes are rewritten.
 
 After the pytest step completes successfully or fails, a main-target
 pull-request job attempts to capture a minimized receipt. The
@@ -41,7 +70,8 @@ unmatched raw report file attributes. The XML parser does not infer a
 file path from a class name or test name.
 
 The retained summary distinguishes passed, failed, errored and skipped
-cases. All counts reconcile to the observed suite denominators. An
+report records. Version-two event receipts also reconcile these totals
+by call, subtest, setup, teardown and collection event kind. All counts reconcile to the observed suite denominators. An
 unmatched file attribute or one naming an unavailable tracked source
 is counted in a separate association category. No raw case identities
 or traceback text are retained. The receipt does not prove that the
@@ -227,6 +257,14 @@ identical reported denominator does not establish that the same cases
 were selected or executed, especially because case identities are
 intentionally omitted from minimized artifacts.
 
+When one side uses legacy JUnit testcase records and the other uses
+pytest outcome-event records, the reporting bases differ. The
+version-two transition preserves both sets of counts but emits
+different_report_formats and no numerical count delta. When both sides
+use the same reporting basis, descriptive differences may be shown;
+that still does not establish identical test identities or selection.
+Legacy-only transitions keep their original schema and encoding.
+
 The report retains both sets of checkout-wide blockers and per-
 requirement selected test path navigation. It does not declare that
 an earlier failure has resolved, transfer earlier test success to a
@@ -240,7 +278,9 @@ transition report and digest.
 python -m pytest -q \
   tests_unit/test_issue160_ci_pytest_matrix.py \
   tests_unit/test_issue160_ci_pytest_raw_replay.py \
-  tests_unit/test_issue160_ci_pytest_transition.py
+  tests_unit/test_issue160_ci_pytest_transition.py \
+  tests_unit/test_issue160_pytest_event_junit.py \
+  tests_unit/test_issue160_pytest_event_integration.py
 ```
 
 These synthetic fixtures check exact Git and attempt binding, strict
@@ -248,3 +288,8 @@ archive rosters, privacy minimization, outcome denominators, missing
 reports, raw report replay and historical comparisons. They do not
 provide clinical evaluation evidence or attest a real CI runner.
 The combined integration CI must still pass.
+
+The staged preflight additionally runs the actual pytest event-plugin
+regressions on Python 3.9, 3.11 and 3.12. Pytest 9 native subtest
+regressions run where that version is installed; ordinary report,
+collection, phase and privacy regressions run on all three versions.
