@@ -438,6 +438,7 @@ def special_entries(tmp_path):
     base = init(root)
     git(root, "config", "core.filemode", "true")
     git(root, "checkout", "-b", "mode-proposal")
+    os.chmod(root / "keep.py", 0o755)
     git(root, "update-index", "--chmod=+x", "keep.py")
     git(root, "commit", "-m", "executable mode")
     executable = git(root, "rev-parse", "HEAD")
@@ -480,6 +481,7 @@ def test_modes_symlinks_and_gitlinks_are_exact_tree_entries(special_entries):
 
 def test_mode_only_candidate_regression_is_detected(special_entries):
     root, frozen = special_entries
+    (root / "keep.py").chmod(0o644)
     git(root, "update-index", "--chmod=-x", "keep.py")
     git(root, "commit", "-m", "mode regression")
     frozen["candidate_commit"] = git(root, "rev-parse", "HEAD")
