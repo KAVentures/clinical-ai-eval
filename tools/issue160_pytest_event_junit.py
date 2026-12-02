@@ -1,0 +1,189 @@
+"""Pytest hook-based minimized JUnit producer for issue 160 CI.
+
+Pytest 9's standard JUnit emitter can count successful subtests without
+emitting corresponding testcase elements; call and teardown errors can
+also have different suite and element denominators. Do not repair those
+XML totals or infer omitted outcomes. Observe actual pytest report hooks
+and retain one bounded synthetic testcase element per relevant outcome
+event instead. No original node IDs, names, parameters, durations,
+tracebacks, captured output or environment metadata are written.
+
+This developer-only plugin does not change collection, execution,
+outcomes, exit status, or pytest's terminal reporting. Its XML is an
+event report, not a count of unique collected tests or test selection.
+The existing strict JUnit importer reconciles every emitted element.
+"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import tempfile
+import xml.etree.ElementTree as ET
+
+import pytest
+
+from . import issue160_integration_gate as gate
+
+MAX_EVENTS = 100000
+MAX_XML_BYTES = 64 * 1024 * 1024
+OUTCOMES = ("passed", "failed", "skipped")
+PHASES = ("setup", "call", "teardown")
+
+
+def pytest_addoption(parser):
+    group = parser.getgroup("issue160 minimized evidence")
+    group.addoption(
+        "--issue160-event-junit", action="store", default=None,
+        help="Retain a minimized outcome-event JUnit report at a new private path.",
+    )
+
+
+def pytest_configure(config):
+    value = config.getoption("issue160_event_junit")
+    if value is not None:
+        # A report is an opt-in CI artifact, never a default runtime output.
+        target = Path(value).absolute()
+        _check_target(target, config.rootpath)
+        config.pluginmanager.register(EventRecorder(target), "issue160-event-recorder")
+
+
+def _check_target(target, root):
+    root = Path(root).resolve(strict=True)
+    target = Path(target)
+    gate.require(target.parent.is_dir() and not target.exists() and not target.is_symlink(),
+                 "new private event report path required")
+    resolved = target.resolve()
+    gate.require(resolved != root and root not in resolved.parents,
+                 "event report must be outside reviewed repository")
+
+
+def _path(report):
+    """Use only the explicit report location, not the nodeid or classname."""
+    location = getattr(report, "location", None)
+    if not isinstance(location, (tuple, list)) or not location:
+        return None
+    try:
+        path = gate._path(location[0])
+    except ValueError:
+        return None
+    return path if path.startswith("tests_unit/") and path.endswith(".py") else None
+
+
+def _is_subtest(report):
+    # Pytest 9 exposes the public report subtype; older supported versions
+    # do not provide it. pytest-subtests may expose a compatible subtype
+    # from its own module. Never inspect subtest context or parameters.
+    cls = type(report)
+    return any(base.__name__ == "SubtestReport" and
+               base.__module__ in ("_pytest.subtests", "pytest_subtests", "pytest_subtests.plugin")
+               for base in cls.__mro__)
+
+
+def _event(report, *, collection=False):
+    """Return one report event or None for successful infrastructure phases."""
+    outcome = getattr(report, "outcome", None)
+    gate.require(outcome in OUTCOMES, "unsupported pytest report outcome")
+    if collection:
+        if outcome == "passed":
+            return None
+        kind = "collection"
+    else:
+        phase = getattr(report, "when", None)
+        gate.require(phase in PHASES, "unsupported pytest report phase")
+        if _is_subtest(report):
+            kind = "subtest"
+        elif phase == "call":
+            kind = "call"
+        else:
+            if outcome == "passed":
+                return None
+            kind = phase
+    status = ("error" if outcome == "failed" and kind in ("setup", "teardown", "collection")
+              else outcome)
+    return kind, status, _path(report)
+
+
+class EventRecorder:
+    def __init__(self, target):
+        self.target = Path(target)
+        self.events = []
+        self.invalid = False
+
+    def _record(self, report, *, collection=False):
+        if self.invalid:
+            return
+        try:
+            event = _event(report, collection=collection)
+            if event is not None:
+                gate.require(len(self.events) < MAX_EVENTS, "pytest event count exceeds limit")
+                self.events.append(event)
+        except (ValueError, TypeError, AttributeError):
+            # Do not change the original test execution or hide a bad
+            # denominator. A separate retention step will fail closed.
+            self.invalid = True
+            self.events.clear()
+
+    def pytest_runtest_logreport(self, report):
+        self._record(report)
+
+    def pytest_collectreport(self, report):
+        self._record(report, collection=True)
+
+    def pytest_sessionfinish(self, session, exitstatus):
+        # A valid report may reflect failure or interrupted execution.
+        # Exit status remains pytest's own decision; no success inference.
+        if self.invalid:
+            return
+        try:
+            _check_target(self.target, session.config.rootpath)
+            raw = render(self.events)
+            _write_private(self.target, raw)
+        except (OSError, ValueError, TypeError, RuntimeError):
+            # Deliberately do not substitute a partial or empty success
+            # receipt. The CI retention command requires a complete file.
+            return
+
+
+def render(events):
+    """Deterministic JUnit-compatible event roster; every event has one record."""
+    gate.require(isinstance(events, list) and len(events) <= MAX_EVENTS,
+                 "bounded pytest event roster required")
+    counts = dict(passed=0, failed=0, error=0, skipped=0)
+    root = ET.Element("testsuites", {"name": "issue160 pytest outcome events"})
+    suite = ET.SubElement(root, "testsuite", {"name": "issue160 outcome events"})
+    for index, event in enumerate(events, 1):
+        gate.require(isinstance(event, tuple) and len(event) == 3, "invalid pytest outcome event")
+        kind, status, path = event
+        gate.require(kind in ("call", "subtest", "setup", "teardown", "collection")
+                     and status in counts, "unsupported pytest event kind or outcome")
+        gate.require(not (kind in ("setup", "teardown", "collection") and status in ("passed", "failed"))
+                     and not (kind in ("call", "subtest") and status == "error"),
+                     "inconsistent pytest event kind and outcome")
+        counts[status] += 1
+        attrs = {"classname": "issue160." + kind, "name": "event-%06d" % index}
+        if path is not None:
+            gate.require(gate._path(path) == path and path.startswith("tests_unit/")
+                         and path.endswith(".py"), "unsupported pytest event path")
+            attrs["file"] = path
+        node = ET.SubElement(suite, "testcase", attrs)
+        if status != "passed":
+            ET.SubElement(node, "failure" if status == "failed" else status)
+    suite.attrib.update(tests=str(len(events)), failures=str(counts["failed"]),
+                        errors=str(counts["error"]), skipped=str(counts["skipped"]))
+    raw = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+    gate.require(0 < len(raw) <= MAX_XML_BYTES, "pytest event report exceeds byte budget")
+    return raw
+
+
+def _write_private(target, raw):
+    """Publish a complete file exclusively, with owner-only temporary bytes."""
+    target = Path(target)
+    fd, temporary = tempfile.mkstemp(prefix=".issue160-events-", dir=str(target.parent))
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(raw)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.link(temporary, target)
+    finally:
+        os.unlink(temporary)
