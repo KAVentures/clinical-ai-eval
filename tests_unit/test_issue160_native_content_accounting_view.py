@@ -279,3 +279,44 @@ def test_cli_native_accounting_replay_and_output_protection(native, tmp_path, ca
     assert gate.read_json(checked) == value
     for target in (out, native[0][0] / "forbidden.json", events_dir / "forbidden.json"):
         assert accounting.main(["capture", *flags, "--output", str(target)]) == 2
+
+
+
+def test_native_component_reuse_matches_independent_public_checks(native, monkeypatch):
+    args, inputs, plan = native_plan(native)
+    original = view.capture(*args, authorized=True)
+    checked = content.check(plan, plan["sha256"], *inputs)
+
+    def unexpected(*a, **k):
+        pytest.fail("whole-tree plan redundantly replayed the same audit")
+
+    monkeypatch.setattr(content, "_native", unexpected)
+    v, p, q, report = accounting.capture_components(*args, authorized=True)
+    assert v == original
+    assert p == plan
+    assert q == checked
+    assert report["payload"]["content_plan_sha256"] == plan["sha256"]
+    assert report["payload"]["content_check_sha256"] == checked["sha256"]
+
+
+def test_native_component_reuse_includes_explicit_resolutions(overlapping, monkeypatch):
+    args, inputs, plan, resolved = explicit_spec(overlapping)
+    checked = content.check(plan, plan["sha256"], *inputs, resolutions=resolved,
+                            resolutions_pin=resolved["sha256"])
+    monkeypatch.setattr(content, "_native", lambda *a, **k: pytest.fail("redundant native audit"))
+    _, p, q, value = accounting.capture_components(*args, resolutions=resolved,
+                                                    resolutions_pin=resolved["sha256"], authorized=True)
+    assert p == plan
+    assert q == checked
+    assert value["payload"]["exact_candidate_content_accounted_for"]
+    assert value["payload"]["resolutions_sha256"] == resolved["sha256"]
+
+
+def test_reconciliation_public_capture_matches_private_replayed_components(native):
+    args = capture_args(native, [])
+    value, roster, pin, retained = view._capture_components(*args, authorized=True)
+    assert value == view.capture(*args, authorized=True)
+    assert retained["sha256"] == value["payload"]["dependency_audit_sha256"]
+    from tools import issue160_dependency_branch_audit as audit
+    assert audit.pin_roster(roster) == pin
+    assert audit.verify(retained, retained["sha256"], native[0][0], roster, pin) == retained
