@@ -25,8 +25,11 @@ from . import issue160_integration_gate as gate
 from . import issue160_native_capability_matrix as matrix
 from . import issue160_private_combined_replay as bundle
 from . import issue160_retained_pytest_report as junit
+from . import issue160_pytest_event_junit as events
 
 RECEIPT = "issue160-ci-pytest-summary/1"
+EVENT_RECEIPT = "issue160-ci-pytest-summary/2"
+LEGACY_FORMAT = "legacy_junit_testcase_elements"
 REPORT = "issue160-ci-pytest-matrix-observation/1"
 VERSIONS = ("3.9", "3.11", "3.12")
 STEPS = ("Run the full self-test suite", "Retain minimized pytest evidence",
@@ -156,13 +159,37 @@ def _projection(value, paths):
     return value
 
 
+def _event_counts(value, summary):
+    gate.fields(value, events.KINDS)
+    for kind in events.KINDS:
+        counts = _counts(value[kind])
+        if kind in ("setup", "teardown", "collection"):
+            gate.require(not counts["passed"] and not counts["failed"],
+                         "invalid infrastructure event outcome")
+        else:
+            gate.require(not counts["error"], "invalid call or subtest event outcome")
+    same(_sum(value.values()), summary["reported_outcome_counts"],
+         "event kind totals differ from reported outcome totals")
+    return value
+
+
+def receipt_format(receipt):
+    """Retained environment receipt format; absence denotes legacy v1."""
+    if receipt is None:
+        return None
+    fmt = receipt.get("report_format", LEGACY_FORMAT)
+    gate.require(fmt in (LEGACY_FORMAT, events.FORMAT), "unsupported test report format")
+    return fmt
+
+
 def make_receipt(repository, identity, version, raw):
     """Minimize the independently retained XML; never retain its private contents."""
     i = ci._identity_fields(identity)
     version = _version(version)
     complete_tree, paths = _checkout(repository, i)
     projection = _projection(junit.parse(raw, paths), paths)
-    result = gate.seal(RECEIPT, {
+    event_counts = events.inspect_report(raw)
+    payload = {
         "identity": i,
         "python_version": version,
         "job_name": job_name(version),
@@ -175,18 +202,27 @@ def make_receipt(repository, identity, version, raw):
         "raw_junit_included": False,
         "runner_identity_independently_attested": False,
         "clinical_validation": False,
-    })
+    }
+    schema = RECEIPT
+    if event_counts is not None:
+        schema = EVENT_RECEIPT
+        payload.update(report_format=events.FORMAT,
+                       event_kind_outcome_counts=_event_counts(event_counts, projection))
+    result = gate.seal(schema, payload)
     gate.require(len(gate.canonical(result)) <= MAX_RECEIPT_BYTES, "minimized pytest receipt exceeds limit")
     return result
 
 
 def _receipt(value, identity, version, complete_tree, paths):
-    p = gate.open_envelope(value, RECEIPT, value["sha256"])
+    schema = value.get("schema")
+    gate.require(schema in (RECEIPT, EVENT_RECEIPT), "unsupported minimized pytest receipt schema")
+    p = gate.open_envelope(value, schema, value["sha256"])
     gate.require(len(gate.canonical(value)) <= MAX_RECEIPT_BYTES, "minimized pytest receipt exceeds limit")
+    extra = ("report_format", "event_kind_outcome_counts") if schema == EVENT_RECEIPT else ()
     gate.fields(p, ("identity", "python_version", "job_name", "artifact_name",
                     "checkout_complete_tree_sha256", "tracked_test_path_roster_sha256",
                     "raw_junit_sha256", "raw_junit_size_bytes", "summary", "raw_junit_included",
-                    "runner_identity_independently_attested", "clinical_validation"))
+                    "runner_identity_independently_attested", "clinical_validation", *extra))
     same(p["identity"], identity, "test receipt candidate identity differs")
     same(p["python_version"], version, "test receipt environment differs")
     same(p["job_name"], job_name(version), "test receipt job differs")
@@ -199,6 +235,9 @@ def _receipt(value, identity, version, complete_tree, paths):
     gate.require(p["raw_junit_included"] is False and p["runner_identity_independently_attested"] is False
                  and p["clinical_validation"] is False, "test receipt claims unestablished authority")
     _projection(p["summary"], paths)
+    if schema == EVENT_RECEIPT:
+        same(p["report_format"], events.FORMAT, "event report format differs")
+        _event_counts(p["event_kind_outcome_counts"], p["summary"])
     return p
 
 
@@ -284,6 +323,8 @@ def _environment(jobs, artifacts, identity, version, raw, complete_tree, paths):
                          "successful pytest step contradicts reported outcomes")
         receipt = {"receipt_sha256": value["sha256"], "raw_junit_sha256": p["raw_junit_sha256"],
                    "raw_junit_size_bytes": p["raw_junit_size_bytes"], "summary": p["summary"]}
+        if value["schema"] == EVENT_RECEIPT:
+            receipt.update(report_format=p["report_format"], event_kind_outcome_counts=p["event_kind_outcome_counts"])
     return {
         "python_version": version,
         "job": job,
@@ -451,6 +492,7 @@ def main(argv=None):
     for key in ("repository", "raw-report", "output"):
         runner.add_argument("--" + key, required=True)
     runner.add_argument("--python-version", choices=VERSIONS, required=True)
+    runner.add_argument("--require-event-report", action="store_true")
     for action in ("assess", "verify"):
         command = sub.add_parser(action)
         for key in ("repository", "package", "manifest-sha256", "package-sha256",
@@ -470,6 +512,8 @@ def main(argv=None):
             same(a.python_version, "%d.%d" % sys.version_info[:2], "runner interpreter version differs")
             raw = bundle._read_regular(a.raw_report, junit.MAX_XML_BYTES)
             result = make_receipt(a.repository, identity, a.python_version, raw)
+            if a.require_event_report:
+                gate.require(result["schema"] == EVENT_RECEIPT, "canonical outcome-event report required")
             status = 0
         else:
             output = bundle._target(a.output, a.repository, a.archives)
