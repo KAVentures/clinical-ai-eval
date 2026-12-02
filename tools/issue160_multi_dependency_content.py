@@ -122,9 +122,11 @@ def _set_entry(tree, path, entry):
 
 
 def _prefixes(tree):
-    rows = sorted(set(gate._paths(tree)))
-    gate.require(len(rows) <= audit.MAX_REFERENCES, "proposed tree prefix-conflict budget exceeded")
-    return [{"file": a, "descendant": b} for a, b in rows]
+    rows = set()
+    for pair in gate._paths(tree):
+        rows.add(pair)
+        gate.require(len(rows) <= audit.MAX_REFERENCES, "proposed tree prefix-conflict budget exceeded")
+    return [{"file": a, "descendant": b} for a, b in sorted(rows)]
 
 
 def _projection(main, candidate, source, fmt):
@@ -186,9 +188,16 @@ def _projection(main, candidate, source, fmt):
     }, provisional
 
 
-def _native(repository, roster, roster_pin, retained, retained_pin):
-    source = audit.verify(retained, retained_pin, repository, roster, roster_pin)["payload"]
+def _from_replayed_audit(repository, roster, roster_pin, retained, retained_pin):
+    """Internal adapter: caller must already have independently replayed this audit."""
+    source = gate.open_envelope(retained, audit.REPORT, retained_pin)
     normalized = audit.normalize(roster)
+    same(audit.pin_roster(normalized), roster_pin, "source roster pin differs")
+    same(source["roster_sha256"], roster_pin, "audited source roster differs")
+    same(source["candidate_commit"], normalized["candidate_commit"], "audited candidate differs")
+    same(source["main_commit"], normalized["main_commit"], "audited main differs")
+    same(source["candidate_pr"], normalized["candidate_pr"], "audited candidate PR differs")
+    gate.require(all(source[key] is False for key in audit.FLAGS), "audited source claims authority")
     git = gate.Git(repository)
     fmt = normalized["object_format"]
     same(git.object_format, fmt, "repository object format differs")
@@ -223,6 +232,11 @@ def _native(repository, roster, roster_pin, retained, retained_pin):
         "limitations": list(LIMITATIONS),
     })
     return _bounded(result, "multi-dependency plan exceeds document budget"), provisional, candidate
+
+
+def _native(repository, roster, roster_pin, retained, retained_pin):
+    checked = audit.verify(retained, retained_pin, repository, roster, roster_pin)
+    return _from_replayed_audit(repository, roster, roster_pin, checked, retained_pin)
 
 
 def freeze(repository, roster, roster_pin, retained, retained_pin):
@@ -325,10 +339,12 @@ def _differences(expected, actual, unresolved, conflicts):
     return rows
 
 
-def check(plan, pin, *inputs, resolutions=None, resolutions_pin=None):
-    """Check the exact frozen candidate against all accounted source entries."""
+def _check_replayed(plan, pin, provisional, candidate, *, resolutions=None, resolutions_pin=None):
+    """Internal exact comparison; inputs come from the same native replay."""
+    p = gate.open_envelope(plan, PLAN, pin)
+    same(gate._tree_digest(provisional), p["provisional_tree_sha256"], "provisional tree differs")
+    same(gate._tree_digest(candidate), p["candidate_tree_sha256"], "candidate tree differs")
     gate.require((resolutions is None) == (resolutions_pin is None), "resolution and independent pin required together")
-    p, provisional, candidate = _replay(plan, pin, *inputs)
     expected, unresolved = provisional, set(p["unresolved_proposal_paths"])
     required = list(p["required_resolution_paths"])
     conflicts = p["provisional_file_directory_conflicts"]
@@ -366,6 +382,13 @@ def check(plan, pin, *inputs, resolutions=None, resolutions_pin=None):
         "limitations": list(LIMITATIONS),
     })
     return _bounded(result, "multi-dependency check exceeds document budget")
+
+
+def check(plan, pin, *inputs, resolutions=None, resolutions_pin=None):
+    """Check the exact frozen candidate against all accounted source entries."""
+    gate.require((resolutions is None) == (resolutions_pin is None), "resolution and independent pin required together")
+    _, provisional, candidate = _replay(plan, pin, *inputs)
+    return _check_replayed(plan, pin, provisional, candidate, resolutions=resolutions, resolutions_pin=resolutions_pin)
 
 
 def verify(report, report_pin, plan, pin, *inputs, resolutions=None, resolutions_pin=None):
