@@ -503,15 +503,22 @@ def main(argv=None):
             command.add_argument("--report", required=True)
             command.add_argument("--report-sha256", required=True)
     a = p.parse_args(argv)
+    stage = "input_preflight"
     try:
         if a.action == "capture-runner":
             output = bundle._target(a.output, a.repository)
+            stage = "runner_event"
             event = gate.read_json(os.environ["GITHUB_EVENT_PATH"])
+            stage = "checkout_identity"
             identity = ci.capture_identity(a.repository, os.environ, event, runner_job="test")
             # Check the interpreter being used to produce this receipt.
+            stage = "python_version"
             same(a.python_version, "%d.%d" % sys.version_info[:2], "runner interpreter version differs")
+            stage = "raw_event_file"
             raw = bundle._read_regular(a.raw_report, junit.MAX_XML_BYTES)
+            stage = "minimization"
             result = make_receipt(a.repository, identity, a.python_version, raw)
+            stage = "event_format"
             if a.require_event_report:
                 gate.require(result["schema"] == EVENT_RECEIPT, "canonical outcome-event report required")
             status = 0
@@ -526,11 +533,14 @@ def main(argv=None):
                       verify(gate.read_json(a.report), a.report_sha256, *inputs,
                              authorized=a.confirm_private_custody))
             status = 3 if result["payload"]["supplemental_observation_blockers"] else 0
+        stage = "receipt_publication"
         gate.write_json(output, result)
         print(result["sha256"])
         return status
     except (OSError, ValueError, RuntimeError, TypeError, KeyError, AttributeError, RecursionError):
         print("Minimized pytest evidence unavailable; no qualification conclusion.", file=sys.stderr)
+        if a.action == "capture-runner":
+            print("issue160 runner retention stage: " + stage, file=sys.stderr)
         return 2
 
 
