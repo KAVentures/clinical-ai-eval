@@ -10,13 +10,15 @@ The plugin does not change collection, execution, or exit status.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import hmac
+import os
+import stat
 from pathlib import Path
 import sys
 
 from . import issue160_integration_gate as gate
-from . import issue160_private_combined_replay as bundle
 from . import issue160_pytest_event_junit as events
 from . import issue160_pytest_timing as timing
 
@@ -50,12 +52,29 @@ def _key(value):
     return value
 
 
+def read_private_key(path):
+    """Read an existing owner-only random key, not a password or public salt."""
+    path = Path(path)
+    gate.require(not path.is_symlink() and path.is_file(), "regular private key file required")
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) |
+                 getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
+    with os.fdopen(fd, "rb") as handle:
+        info = os.fstat(handle.fileno())
+        gate.require(stat.S_ISREG(info.st_mode) and info.st_size == KEY_BYTES,
+                     "exact regular private key file required")
+        if os.name == "posix":
+            gate.require(info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) & 0o077 == 0,
+                         "private key must be owner-only")
+        return _key(handle.read(KEY_BYTES + 1))
+
+
 def key_commitment(key):
     return hmac.new(_key(key), b"issue160-key-commitment-v1", hashlib.sha256).hexdigest()
 
 
 def identity(key, nodeid):
     gate.require(isinstance(nodeid, str) and nodeid, "invalid pytest identity")
+    gate.require(len(nodeid) <= MAX_NODE_BYTES, "pytest identity exceeds budget")
     raw = nodeid.encode("utf-8")
     gate.require(len(raw) <= MAX_NODE_BYTES, "pytest identity exceeds budget")
     return hmac.new(_key(key), b"issue160-nodeid-v1\0" + raw, hashlib.sha256).hexdigest()
@@ -236,7 +255,7 @@ class Recorder:
         gate.require(self.invalid is None, "private identity recorder unavailable")
         value = gate.seal(SCHEMA, _payload(
             self.source, self.version, key_commitment(self.key), self.finished,
-            self.deselected, self.errors, int(exitstatus), [self.items[k] for k in sorted(self.items)]))
+            self.deselected, self.errors, int(exitstatus), [copy.deepcopy(self.items[k]) for k in sorted(self.items)]))
         validate(value, value["sha256"])
         return value
 
@@ -273,7 +292,7 @@ def pytest_configure(config):
         resolved = key_path.resolve(strict=True)
         gate.require(resolved != root and root not in resolved.parents,
                      "identity key must remain outside source repository")
-        key = _key(bundle._read_regular(key_path, KEY_BYTES))
+        key = read_private_key(key_path)
         recorder = Recorder(target, key, config.getoption("issue160_identity_source"))
         config.pluginmanager.register(recorder, "issue160-private-identity-recorder")
     except (OSError, ValueError, TypeError, RuntimeError):
