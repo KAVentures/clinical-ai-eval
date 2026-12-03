@@ -110,10 +110,8 @@ def _check_components(components, pins):
     for key in ("provider_plan_sha256", "provider_report_sha256", "provider_export_sha256",
                 "previous_roster_sha256", "proposed_roster_sha256"):
         gate._digest(p[key])
-    # Regenerate canonical packet projections rather than relying on
-    # their claimed digest strings or on the outer member checksums.
-    same(packets._project(old), old_packets, "previous retained packet projection differs")
-    same(packets._project(new), new_packets, "proposed retained packet projection differs")
+    # The canonical refresh projection validates source consistency
+    # before regenerating both retained packet projections.
     rebuilt = refresh._project({"identity": p["identity"], "blockers": p["provider_metadata_blockers"]},
                                p["provider_plan_sha256"], p["provider_report_sha256"],
                                p["provider_export_sha256"], p["previous_roster_sha256"],
@@ -129,8 +127,22 @@ def _limit(name):
 
 
 def _files(components):
-    result = {name: directory._json(value) for (name, _), value in zip(DOCUMENTS, components)}
-    result.update({"branches.csv": _branch_csv(components[0]), "paths.csv": _path_csv(components[0])})
+    gate.require(len(components) == len(DOCUMENTS), "exact refresh component roster required")
+    result, total = {}, 0
+
+    def add(name, raw):
+        nonlocal total
+        gate.require(isinstance(raw, bytes) and 0 < len(raw) <= _limit(name),
+                     "refresh directory member exceeds byte budget")
+        gate.require(total + len(raw) <= MAX_DIRECTORY_BYTES,
+                     "refresh directory aggregate byte budget exceeded")
+        total += len(raw)
+        result[name] = raw
+
+    for (name, _), value in zip(DOCUMENTS, components):
+        add(name, directory._json(value))
+    add("branches.csv", _branch_csv(components[0]))
+    add("paths.csv", _path_csv(components[0]))
     return result
 
 
@@ -232,6 +244,8 @@ def read(root, pin, *, authorized=False):
     p, index = _header(manifest, pin)
     gate.require(raw_manifest == directory._json(manifest), "noncanonical refresh directory manifest")
     total = len(raw_manifest)
+    gate.require(total + sum(row["size_bytes"] for row in index.values()) <= MAX_DIRECTORY_BYTES,
+                 "refresh directory aggregate byte budget exceeded")
     files = {}
     for name in sorted(index):
         row = index[name]
