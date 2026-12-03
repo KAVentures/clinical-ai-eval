@@ -3,8 +3,7 @@
 No real provider identity, clinical outcome or deployment is attested.
 """
 import copy
-import subprocess
-import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -294,7 +293,7 @@ def test_same_pr_continuity_contract_not_weakened(ready):
         continuity.compare(root, values[0], values[0]["sha256"], values[1], values[1]["sha256"])
 
 
-def test_cli_freeze_capture_verify_with_exclusive_output(ready, tmp_path):
+def test_cli_freeze_capture_verify_with_exclusive_output(ready, tmp_path, capsys):
     root, plan, pin, pair, old, new = ready
     a, b = plan["payload"]["previous"], plan["payload"]["current"]
     previous, current = tmp_path / "old.zip", tmp_path / "new.zip"
@@ -306,9 +305,9 @@ def test_cli_freeze_capture_verify_with_exclusive_output(ready, tmp_path):
     common = ["--repository", str(root), "--previous-package", str(previous),
               "--current-package", str(current), "--handoff", str(pair_path)]
     def run(action, target, *extra):
-        return subprocess.run([sys.executable, "-m", "tools.issue160_cross_pr_native_acceptance",
-                               action, *common, "--output", str(target), *extra],
-                              capture_output=True, text=True, check=False)
+        code = cross.main([action, *common, "--output", str(target), *extra])
+        output = capsys.readouterr()
+        return SimpleNamespace(returncode=code, stdout=output.out, stderr=output.err)
     pins = ["--previous-manifest-sha256", a["manifest_sha256"],
             "--previous-package-sha256", a["package_sha256"],
             "--current-manifest-sha256", b["manifest_sha256"],
