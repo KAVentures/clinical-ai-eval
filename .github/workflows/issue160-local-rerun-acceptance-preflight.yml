@@ -26,6 +26,16 @@ jobs:
             python: "3.12"
             files: >-
               tests_unit/test_issue160_local_rerun_acceptance.py
+          - group: metadata-preflight-39
+            python: "3.9"
+            files: >-
+              tests_unit/test_issue160_local_rerun_preflight.py
+              tests_unit/test_issue160_local_rerun_preflight_export.py
+          - group: metadata-preflight-312
+            python: "3.12"
+            files: >-
+              tests_unit/test_issue160_local_rerun_preflight.py
+              tests_unit/test_issue160_local_rerun_preflight_export.py
           - group: canonical-replay-312
             python: "3.12"
             files: >-
