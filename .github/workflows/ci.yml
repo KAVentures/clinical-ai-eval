@@ -38,9 +38,19 @@ jobs:
         # pytest, not unittest discover: three modules use pytest fixtures and
         # raises, and discover cannot import them.
         id: full_self_test
+        env:
+          ISSUE160_TIMING_DIAGNOSTICS: ${{ vars.ISSUE160_TIMING_DIAGNOSTICS }}
         run: |
           mkdir -m 700 "${RUNNER_TEMP}/issue160-pytest"
-          python -m pytest tests_unit -q -p tools.issue160_pytest_event_junit --issue160-event-junit="${RUNNER_TEMP}/issue160-pytest/events.xml"
+          timing_args=()
+          # Diagnostics are explicitly opt-in. The outcome report remains
+          # byte/schema compatible and the full test selection is unchanged.
+          if [ "$ISSUE160_TIMING_DIAGNOSTICS" = "1" ]; then
+            timing_args=(-p tools.issue160_pytest_timing
+              --issue160-timing-profile="${RUNNER_TEMP}/issue160-pytest/timing.json"
+              --issue160-timing-source="$(git rev-parse HEAD)")
+          fi
+          python -m pytest tests_unit -q -p tools.issue160_pytest_event_junit --issue160-event-junit="${RUNNER_TEMP}/issue160-pytest/events.xml" "${timing_args[@]}"
 
       - name: Retain minimized pytest evidence
         id: retain_pytest_evidence
@@ -56,6 +66,18 @@ jobs:
           path: ${{ runner.temp }}/issue160-pytest/pytest-summary.json
           if-no-files-found: error
           retention-days: 30
+
+      # Separate operational telemetry, not a required assurance artifact.
+      # Never substitute timing for the outcome retention/upload steps.
+      - name: Upload optional operational timing diagnostics
+        if: ${{ !cancelled() && vars.ISSUE160_TIMING_DIAGNOSTICS == '1' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: issue160-operational-timing-${{ matrix.python-version }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/issue160-pytest/timing.json
+          if-no-files-found: warn
+          retention-days: 7
 
   capabilities:
     # Fails if the registries disagree or the README table has drifted. A family
