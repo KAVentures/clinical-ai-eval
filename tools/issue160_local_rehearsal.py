@@ -183,7 +183,8 @@ def _budget(root, allowed):
 
 
 def _run_one(repository, source, before, key, commitment, root, label, paths,
-             env, remaining):
+             env, remaining, *, runner=None):
+    runner = _run if runner is None else runner
     same(checkout.verify(repository, source), before, "rehearsal source boundary differs")
     same(private.key_commitment(private.read_private_key(key)), commitment,
          "rehearsal key changed before execution")
@@ -197,7 +198,7 @@ def _run_one(repository, source, before, key, commitment, root, label, paths,
     # canonical artifacts. Scratch cleanup is not secure erasure.
     with tempfile.TemporaryDirectory(prefix="issue160-run-", dir=env["TMPDIR"]) as temporary:
         stage = Path(temporary)
-        state, status = _run(_command(repository, source, key, stage, paths), repository, env, seconds)
+        state, status = runner(_command(repository, source, key, stage, paths), repository, env, seconds)
         same(checkout.verify(repository, source), before, "rehearsal source changed during execution")
         same(private.key_commitment(private.read_private_key(key)), commitment,
              "rehearsal key changed during execution")
