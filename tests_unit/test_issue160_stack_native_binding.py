@@ -18,12 +18,12 @@ def inputs(value, *, second_number=None):
     root, plan = value[:2]
     identity = plan["payload"]["identity"]
     first = value[3]["branches"][0]
-    rows = [boundary(first["number"], None, first["base_ref"], "integration/first",
+    rows = [boundary(first["number"], None, first["base_ref"], "branch-%d" % first["number"],
                      first["base_commit"], first["head_commit"])]
     if second_number is not None:
         tip = git(root, "rev-parse", identity["head_sha"] + "^")
-        rows.append(boundary(second_number, first["number"], "integration/first",
-                             "integration/second", first["head_commit"], tip))
+        rows.append(boundary(second_number, first["number"], "branch-%d" % first["number"],
+                             "branch-%d" % second_number, first["head_commit"], tip))
     target = {key: identity[key] for key in ("pr_number", "base_sha", "head_sha",
                                              "checkout_sha", "checkout_tree_sha")}
     target.update(base_ref="main", head_ref="integration/target")
