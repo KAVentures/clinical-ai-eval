@@ -307,6 +307,20 @@ def capture_components(repository, previous, previous_pin, plan, plan_pin, provi
     # Both source audits just read exact native Git objects. Reuse the
     # canonical projection without immediately repeating those same reads.
     old_packets, new_packets = packets._project(old_source), packets._project(new_source)
+    result = _project(metadata, plan_pin, provider_pin, export_pin, previous_pin, proposed_pin,
+                      delta, old_source, new_source, old_packets, new_packets)
+    return result, delta, old_source, new_source, old_packets, new_packets
+
+
+def _project(metadata, plan_pin, provider_pin, export_pin, previous_pin, proposed_pin,
+             delta, old_source, new_source, old_packets, new_packets):
+    """Project already checked components; callers distinguish custody from native replay."""
+    p = gate.open_envelope(delta, transition.SCHEMA, delta["sha256"])
+    same(p["previous_roster_sha256"], previous_pin, "source refresh previous roster differs")
+    same(p["current_roster_sha256"], proposed_pin, "source refresh proposed roster differs")
+    gate.require(all(p[key] is False for key in transition.FLAGS)
+                 and p["independent_review_required"] is True,
+                 "source refresh transition claims authority")
     rows = _review_rows(delta, old_source, old_packets, new_source, new_packets)
     paths = [link for row in rows for link in row["path_review_links"]]
     result = gate.seal(SCHEMA, {
@@ -346,7 +360,7 @@ def capture_components(repository, previous, previous_pin, plan, plan_pin, provi
         "limitations": list(LIMITATIONS),
     })
     gate.require(len(gate.canonical(result)) <= gate.MAX_DOC_BYTES, "source refresh review exceeds document budget")
-    return result, delta, old_source, new_source, old_packets, new_packets
+    return result
 
 
 def capture(*inputs, authorized=False):
