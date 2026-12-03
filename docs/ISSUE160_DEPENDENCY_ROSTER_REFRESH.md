@@ -178,6 +178,49 @@ pin and a new output file for complete native reproduction.
 CSV formula-like strings are guarded; import as text without
 evaluating formulas. A digest is not authorship or authorization.
 
+## Retained source consistency and its limits
+
+Workspace inspection also reconstructs each original declared roster
+from the canonical audit and transition fields. The original roster
+digest must reproduce; branch identities, membership, scope and
+root commit commitments cannot be substituted without changing the
+independently pinned scope.
+
+The retained checks distinguish three states: an explicitly observed
+present entry, an explicitly observed absent entry, and an unobserved
+path. They never fill missing observations with absent entries.
+Repeated observations of the same tree commitment and path must
+agree, across dependency branches and across the previous and
+proposed scopes. The retained object mode, type and full object ID
+must be well formed. When a tree path count is available, all retained
+present entries must fit within that count. File/directory collisions
+within one retained tree fail closed.
+
+The canonical audit's changed path counts, source classifications,
+shared-path and prefix-overlap rosters are reproduced from the
+retained rows. Ancestry flags are checked for consistency with
+identical commit IDs and the declared main-to-candidate relationship;
+positive ancestry between different commit IDs still requires
+native Git verification.
+
+The compact transition independently reconciles expanded source
+paths with the complete fork-relative proposal rosters in both
+retained audits. Every omitted known proposal path must have unchanged
+fork, proposal, candidate and main entries. Its exact source-state
+counts must agree with the omitted unchanged-path denominators.
+A path outside both proposals must retain a direct tip delta.
+The provider observation identity is checked against the exact
+repository, candidate PR, base and candidate checkout of both scopes.
+
+These are stronger consistency checks, not a way to reconstruct
+arbitrary missing Git paths or authenticate a fully self-consistent
+fabricated receipt. A direct tip delta outside either fork-relative
+proposal can only be independently established as complete by native
+Git reproduction. Provider export bytes and CI execution are not
+verified by retained custody. Keep the independent manifest and
+original native inputs; do not treat a successful custody receipt
+as semantic review or approval.
+
 ## Actual integration checkpoint (3 December 2026)
 
 At the retained live API check of PR #168 head
@@ -210,7 +253,8 @@ python -m pytest -q \
   tests_unit/test_issue160_provider_roster.py \
   tests_unit/test_issue160_source_review_packets.py \
   tests_unit/test_issue160_provider_refresh_review.py \
-  tests_unit/test_issue160_provider_refresh_directory.py
+  tests_unit/test_issue160_provider_refresh_directory.py \
+  tests_unit/test_issue160_retained_source_consistency.py
 ```
 
 The tests use real synthetic Git objects and retained synthetic
