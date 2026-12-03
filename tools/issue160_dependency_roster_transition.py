@@ -385,6 +385,33 @@ def _counter(value, states):
     return Counter(value)
 
 
+BRANCH_TRANSITION_FIELDS = (
+    "number", "roster_state", "previous", "current", "changed_roster_fields",
+    "base_relation", "fork_relation", "head_relation", "relevant_path_count",
+    "expanded_changed_path_count", "unchanged_observation_path_count",
+    "previous_proposed_path_count", "current_proposed_path_count",
+    "proposal_transition_counts", "previous_proposal_on_previous_candidate_counts",
+    "previous_proposal_on_current_candidate_counts",
+    "current_proposal_on_previous_candidate_counts",
+    "current_proposal_on_current_candidate_counts", "tip_delta_available",
+    "tip_delta_path_count", "tip_delta_on_previous_candidate_counts",
+    "tip_delta_on_current_main_counts", "tip_delta_on_current_candidate_counts",
+    "all_nonempty_tip_delta_paths_match_current_candidate",
+    "all_nonempty_current_proposed_paths_match_candidate",
+    "expanded_path_reason_counts", "changed_paths", "independent_review_required",
+    "supersession_authorized", "dependency_closed",
+)
+TRANSITION_PATH_FIELDS = (
+    "path", "reasons", "proposal_transition", "previous_proposal", "current_proposal",
+    "previous_main_entry", "current_main_entry", "previous_candidate_entry",
+    "current_candidate_entry", "previous_proposal_on_previous_candidate",
+    "previous_proposal_on_current_candidate", "current_proposal_on_previous_candidate",
+    "current_proposal_on_current_candidate", "tip_delta", "semantic_review_still_required",
+)
+TIP_FIELDS = ("previous_tip_entry", "current_tip_entry", "change_kind",
+              "previous_candidate_state", "current_main_state", "current_candidate_state")
+
+
 def _validate_compact_branch(row):
     """Check compact changed rows and the exact omitted-unchanged denominator.
 
@@ -392,6 +419,7 @@ def _validate_compact_branch(row):
     omitted row must represent an unchanged proposal and unchanged
     candidate and main entries; all four proposal-state residuals agree.
     """
+    gate.fields(row, BRANCH_TRANSITION_FIELDS)
     for key in ("relevant_path_count", "expanded_changed_path_count",
                 "unchanged_observation_path_count", "previous_proposed_path_count",
                 "current_proposed_path_count"):
@@ -409,6 +437,7 @@ def _validate_compact_branch(row):
     observed = {key: Counter() for key in keys}
     tips = {key: Counter() for key in ("previous_candidate_state", "current_main_state", "current_candidate_state")}
     for item in expanded:
+        gate.fields(item, TRANSITION_PATH_FIELDS)
         before, after = item["previous_proposal"], item["current_proposal"]
         change = _proposal_state(before, after)
         same(item["proposal_transition"], change, "retained proposal transition differs")
@@ -416,6 +445,7 @@ def _validate_compact_branch(row):
         expected = []
         tip = item["tip_delta"]
         if tip is not None:
+            gate.fields(tip, TIP_FIELDS)
             a, z = tip["previous_tip_entry"], tip["current_tip_entry"]
             same(tip["change_kind"], "added" if a is None else "removed" if z is None else "changed",
                  "retained tip change kind differs")
@@ -498,11 +528,6 @@ TRANSITION_FIELDS = (
     "branches", "independent_review_required", "closed_requirement_count",
     "closed_dependency_count", *FLAGS, "limitations",
 )
-
-
-def _relation_header(old, new, relation):
-    gate.require(relation in RELATIONS, "invalid retained commit relation")
-    same(relation == "identical", old == new, "retained commit equality/relation differs")
 
 
 def _scope_header(p, observed):
