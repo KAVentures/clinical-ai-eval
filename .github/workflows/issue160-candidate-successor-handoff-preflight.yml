@@ -36,6 +36,7 @@ jobs:
           python -m pytest -q \
             tests_unit/test_issue160_candidate_successor_handoff.py \
             tests_unit/test_issue160_runner_plan_preparation.py \
+            tests_unit/test_issue160_runner_bound_successor_kit.py \
             tests_unit/test_issue160_candidate_successor_worklist.py \
             tests_unit/test_issue160_candidate_continuity.py \
             tests_unit/test_issue160_candidate_history.py \
