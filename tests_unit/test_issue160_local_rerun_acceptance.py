@@ -4,6 +4,8 @@ All evidence is synthetic. Test coverage here concerns the canonical
 review tooling, not clinical validity or authentication of reviewers.
 """
 import copy
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -236,3 +238,125 @@ def test_directory_custody_still_does_not_execute_or_replay_original_sources(pub
     assert not p["prepared_response_authors_authenticated"]
     assert not p["directory_safe_to_disclose"]
     assert p["closed_task_count"] == 0
+
+
+
+def test_prepared_document_validation_runs_once_per_item(prepared_batch, monkeypatch):
+    from tools import issue160_local_rerun_return as returned
+
+    inputs, items = prepared_batch
+    original = returned.project_parts
+    seen = []
+
+    def counted(value, pin, **kwargs):
+        seen.append(pin)
+        return original(value, pin, **kwargs)
+
+    monkeypatch.setattr(returned, "project_parts", counted)
+    _, _, observed = assembly.build(*inputs, authorized=True)
+    assert observed == items
+    assert seen == inputs[-1]
+
+
+def test_actual_python_module_entrypoint_accepts_verified_directory(published, tmp_path):
+    root = Path(batch.__file__).resolve().parents[1]
+    direct = tmp_path / "subprocess-direct.json"
+    command = [sys.executable, "-m", "tools.issue160_local_rerun_batch", "capture",
+               *published.flags, *published.directory_flags, "--output", str(direct)]
+    result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=180)
+    assert result.returncode == 0, "documented module command failed"
+    value = gate.read_json(direct)
+    assert result.stdout.strip() == value["sha256"]
+    assert value["payload"]["response_count"] == 2
+    assert not result.stderr.strip()
+    for item in published.items:
+        assert item["response_input"][0]["note"] not in result.stdout
+        assert item["response_input"][0]["note"] not in result.stderr
+    # The actual module invocation must also refuse a wrong independent
+    # manifest pin without leaving a partial output or exposing note text.
+    refused = tmp_path / "refused.json"
+    command[command.index("--batch-manifest-sha256") + 1] = "f"*64
+    command[-1] = str(refused)
+    result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=60)
+    assert result.returncode == 2
+    assert not refused.exists()
+    assert not result.stdout
+    assert result.stderr.strip() == "Private local rerun batch unavailable; no review conclusion."
+
+
+@pytest.mark.parametrize("kind", ["file", "directory", "symlink", "unexpected"])
+def test_declared_member_roster_rejects_nonregular_or_unexpected_response_members(tmp_path, kind):
+    root = tmp_path / "responses"
+    root.mkdir()
+    target = root / "response-001.json"
+    if kind == "file":
+        gate.write_json(target, {"synthetic": True})
+        assert batch._read_items(root, 1) == [{"synthetic": True}]
+        return
+    if kind == "directory":
+        target.mkdir()
+    elif kind == "symlink":
+        outside = tmp_path / "outside.json"
+        gate.write_json(outside, {"synthetic": True})
+        try:
+            target.symlink_to(outside)
+        except (OSError, NotImplementedError):
+            pytest.skip("symlink support required")
+    else:
+        gate.write_json(target, {"synthetic": True})
+        gate.write_json(root / "unrelated.json", {})
+    with pytest.raises(ValueError):
+        batch._read_items(root, 1)
+
+
+def test_loose_read_actual_bytes_respect_aggregate_budget(tmp_path, monkeypatch):
+    root = tmp_path / "responses"
+    root.mkdir()
+    for i in (1, 2):
+        gate.write_json(root / ("response-%03d.json" % i), {"content": "x"*100})
+    size = (root / "response-001.json").stat().st_size
+    monkeypatch.setattr(batch, "MAX_INPUT_BYTES", 2*size - 1)
+    original = bundle._read_regular
+    limits = []
+
+    def counted(path, limit):
+        limits.append(limit)
+        return original(path, limit)
+
+    monkeypatch.setattr(bundle, "_read_regular", counted)
+    with pytest.raises(ValueError):
+        batch._read_items(root, 2)
+    assert limits == [2*size - 1, size - 1]
+
+
+def test_prepared_read_actual_bytes_respect_aggregate_budget(tmp_path, monkeypatch):
+    root = tmp_path / "prepared"
+    root.mkdir()
+    for i in (1, 2):
+        gate.write_json(root / ("prepared-%03d.json" % i), {"content": "x"*100})
+    size = (root / "prepared-001.json").stat().st_size
+    monkeypatch.setattr(assembly, "MAX_PLAN_BYTES", 1)
+    monkeypatch.setattr(batch, "MAX_INPUT_BYTES", 2*size - 2)
+    original = bundle._read_regular
+    limits = []
+
+    def counted(path, limit):
+        limits.append(limit)
+        return original(path, limit)
+
+    monkeypatch.setattr(bundle, "_read_regular", counted)
+    with pytest.raises(ValueError):
+        assembly._prepared(root, ["a"*64, "b"*64])
+    assert limits == [2*size - 1, size - 1]
+
+
+def test_invalid_directory_member_is_rejected_without_opening_retained_json(tmp_path, monkeypatch):
+    root = tmp_path / "batch"
+    root.mkdir()
+    (root / assembly.RESPONSES).mkdir()
+    gate.write_json(root / assembly.PLAN, {})
+    gate.write_json(root / assembly.MANIFEST, {})
+    gate.write_json(root / "unrelated.json", {})
+    monkeypatch.setattr(bundle, "_read_regular", lambda *a, **k: pytest.fail("unexpected roster opened JSON"))
+    with pytest.raises(ValueError):
+        assembly.read(root, "a"*64, authorized=True)
