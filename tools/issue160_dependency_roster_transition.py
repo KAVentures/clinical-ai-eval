@@ -357,6 +357,7 @@ def _capture(repository, previous_roster, previous_pin, current_roster, current_
         "limitations": list(LIMITATIONS),
     })
     gate.require(len(gate.canonical(result)) <= gate.MAX_DOC_BYTES, "dependency transition exceeds document budget")
+    validate_compact(result, result["sha256"])
     if not include_audits:
         return result
     old_source = audit._report(previous, previous_pin, cache[old_root["main_commit"]],
@@ -375,6 +376,143 @@ def capture_components(repository, previous_roster, previous_pin, current_roster
     """Return identical canonical audit receipts and transition from one native tree pass."""
     return _capture(repository, previous_roster, previous_pin, current_roster, current_pin,
                     include_audits=True)
+
+
+def _counter(value, states):
+    gate.fields(value, states)
+    gate.require(all(type(value[key]) is int and value[key] >= 0 for key in states),
+                 "invalid retained transition denominator")
+    return Counter(value)
+
+
+def _validate_compact_branch(row):
+    """Check compact changed rows and the exact omitted-unchanged denominator.
+
+    This is a retained consistency check, not a local Git replay. An
+    omitted row must represent an unchanged proposal and unchanged
+    candidate and main entries; all four proposal-state residuals agree.
+    """
+    for key in ("relevant_path_count", "expanded_changed_path_count",
+                "unchanged_observation_path_count", "previous_proposed_path_count",
+                "current_proposed_path_count"):
+        gate.require(type(row[key]) is int and row[key] >= 0, "invalid retained transition denominator")
+    expanded = row["changed_paths"]
+    gate.require(isinstance(expanded, list) and len(expanded) == row["expanded_changed_path_count"],
+                 "expanded transition denominator differs")
+    omitted = row["unchanged_observation_path_count"]
+    same(len(expanded) + omitted, row["relevant_path_count"], "transition path denominator differs")
+    paths = [gate._path(item["path"]) for item in expanded]
+    same(paths, sorted(set(paths)), "transition expanded path roster differs")
+    proposals, reasons = Counter({"unchanged": omitted}), Counter()
+    keys = ("previous_proposal_on_previous_candidate", "previous_proposal_on_current_candidate",
+            "current_proposal_on_previous_candidate", "current_proposal_on_current_candidate")
+    observed = {key: Counter() for key in keys}
+    tips = {key: Counter() for key in ("previous_candidate_state", "current_main_state", "current_candidate_state")}
+    for item in expanded:
+        before, after = item["previous_proposal"], item["current_proposal"]
+        change = _proposal_state(before, after)
+        same(item["proposal_transition"], change, "retained proposal transition differs")
+        proposals[change] += 1
+        expected = []
+        tip = item["tip_delta"]
+        if tip is not None:
+            a, z = tip["previous_tip_entry"], tip["current_tip_entry"]
+            same(tip["change_kind"], "added" if a is None else "removed" if z is None else "changed",
+                 "retained tip change kind differs")
+            for key, entry in (("previous_candidate_state", item["previous_candidate_entry"]),
+                               ("current_main_state", item["current_main_entry"]),
+                               ("current_candidate_state", item["current_candidate_entry"])):
+                state = _tip_state(a, z, entry)
+                same(tip[key], state, "retained tip path state differs")
+                tips[key][state] += 1
+            expected.append("tip_entry_changed")
+        if change not in ("unchanged", "no_proposal"):
+            expected.append("proposal_changed")
+        if item["previous_candidate_entry"] != item["current_candidate_entry"]:
+            expected.append("candidate_entry_changed")
+        if item["previous_main_entry"] != item["current_main_entry"]:
+            expected.append("main_entry_changed")
+        gate.require(expected, "expanded transition path has no changed observation")
+        same(item["reasons"], expected, "retained transition path reasons differ")
+        reasons.update(expected)
+        states = (_state(before, item["previous_candidate_entry"]),
+                  _state(before, item["current_candidate_entry"]),
+                  _state(after, item["previous_candidate_entry"]),
+                  _state(after, item["current_candidate_entry"]))
+        for key, state in zip(keys, states):
+            same(item[key], state, "retained proposal path state differs")
+            if state is not None:
+                observed[key][state] += 1
+        gate.require(item["semantic_review_still_required"] is True,
+                     "retained transition path claims completed review")
+    same(_counts(_counter(row["proposal_transition_counts"], PROPOSAL_STATES), PROPOSAL_STATES),
+         _counts(proposals, PROPOSAL_STATES),
+         "proposal transition denominator differs")
+    same(_counts(_counter(row["expanded_path_reason_counts"], REASONS), REASONS),
+         _counts(reasons, REASONS),
+         "transition path reason denominator differs")
+    residuals = []
+    for key in keys:
+        total = _counter(row[key + "_counts"], audit.STATES)
+        expected_count = row["previous_proposed_path_count"] if key.startswith("previous") else row["current_proposed_path_count"]
+        same(sum(total.values()), expected_count, "proposal observation denominator differs")
+        residual = {state: total[state] - observed[key][state] for state in audit.STATES}
+        gate.require(all(value >= 0 for value in residual.values()) and sum(residual.values()) == omitted,
+                     "retained unchanged observation denominator differs")
+        residuals.append(residual)
+    gate.require(all(item == residuals[0] for item in residuals),
+                 "omitted unchanged proposal observations disagree")
+    available = row["previous"] is not None and row["current"] is not None
+    same(row["tip_delta_available"], available, "tip comparison availability differs")
+    tip_count = sum(tips["current_candidate_state"].values())
+    same(row["tip_delta_path_count"], tip_count if available else None, "tip delta denominator differs")
+    gate.require(available or tip_count == 0, "unavailable tip comparison claims changed paths")
+    for key, counter in tips.items():
+        name = "tip_delta_on_" + key.removesuffix("_state") + "_counts"
+        same(row[name], _counts(counter, TIP_STATES) if available else None, "tip delta state counts differ")
+    same(row["all_nonempty_tip_delta_paths_match_current_candidate"],
+         tip_count > 0 and tips["current_candidate_state"]["matches_current_tip"] == tip_count,
+         "tip preservation observation differs")
+    current = row["current_proposed_path_count"]
+    same(row["all_nonempty_current_proposed_paths_match_candidate"],
+         current > 0 and row["current_proposal_on_current_candidate_counts"]["matches_proposal"] == current,
+         "whole proposal preservation observation differs")
+    gate.require(row["independent_review_required"] is True and row["supersession_authorized"] is False
+                 and row["dependency_closed"] is False, "transition branch claims authority")
+
+
+def validate_compact(value, pin):
+    """Validate retained internal denominators without asserting native reproduction."""
+    p = gate.open_envelope(value, SCHEMA, pin)
+    rows = p["branches"]
+    gate.require(isinstance(rows, list) and 0 < len(rows) <= 2 * audit.MAX_BRANCHES,
+                 "invalid retained transition branch roster")
+    numbers = [audit._number(row["number"]) for row in rows]
+    same(numbers, sorted(set(numbers)), "retained transition branch order differs")
+    for row in rows:
+        _validate_compact_branch(row)
+    states = Counter(row["roster_state"] for row in rows)
+    retained = [row for row in rows if row["roster_state"] == "retained"]
+    same(p["roster_state_counts"], _counts(states, ROSTER_STATES), "transition roster states differ")
+    same(p["retained_head_relation_counts"],
+         _counts(Counter(row["head_relation"] for row in retained), RELATIONS),
+         "transition retained head states differ")
+    same(p["previous_branch_count"], sum(row["previous"] is not None for row in rows),
+         "previous transition branch denominator differs")
+    same(p["current_branch_count"], sum(row["current"] is not None for row in rows),
+         "current transition branch denominator differs")
+    same(p["distinct_branch_count"], len(rows), "transition branch denominator differs")
+    for key, field in (("relevant_source_reference_count", "relevant_path_count"),
+                       ("expanded_changed_source_reference_count", "expanded_changed_path_count"),
+                       ("unchanged_observation_reference_count", "unchanged_observation_path_count")):
+        same(p[key], sum(row[field] for row in rows), "transition source denominator differs")
+    gate.require(p["relevant_source_reference_count"] <= audit.MAX_REFERENCES,
+                 "retained transition source reference limit exceeded")
+    gate.require(all(p[key] is False for key in FLAGS) and p["independent_review_required"] is True
+                 and type(p["closed_dependency_count"]) is int and p["closed_dependency_count"] == 0
+                 and type(p["closed_requirement_count"]) is int and p["closed_requirement_count"] == 0,
+                 "retained transition claims authority")
+    return p
 
 
 def verify(value, pin, *inputs):
