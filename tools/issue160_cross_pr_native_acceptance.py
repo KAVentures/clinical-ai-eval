@@ -233,9 +233,9 @@ def _comparison(old, new):
     }
 
 
-def capture(repository, plan, plan_pin, value, previous_raw, current_raw, *, authorized=False):
-    gate.require(authorized is True, "explicit private comparison custody authorization required")
-    p, descriptors, rosters = _preflight(plan, plan_pin, value, previous_raw, current_raw)
+def _capture_preflight(repository, plan_pin, value, previous_raw, current_raw, preflight):
+    """Internal projection after exact plan and package preflight."""
+    p, descriptors, rosters = preflight
     a, b = descriptors
     first, second = rosters
     native_handoff = handoff.verify(value, p["handoff_sha256"], repository,
@@ -261,6 +261,12 @@ def capture(repository, plan, plan_pin, value, previous_raw, current_raw, *, aut
     })
     gate.require(len(gate.canonical(result)) <= gate.MAX_DOC_BYTES, "native comparison report exceeds limit")
     return result
+
+
+def capture(repository, plan, plan_pin, value, previous_raw, current_raw, *, authorized=False):
+    gate.require(authorized is True, "explicit private comparison custody authorization required")
+    preflight = _preflight(plan, plan_pin, value, previous_raw, current_raw)
+    return _capture_preflight(repository, plan_pin, value, previous_raw, current_raw, preflight)
 
 
 def verify(report, pin, *inputs, authorized=False):
