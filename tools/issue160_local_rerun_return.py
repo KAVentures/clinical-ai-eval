@@ -139,6 +139,28 @@ def verify(returned, pin, raw, manifest_pin, package_pin, *, authorized=False):
     return returned
 
 
+def _evidence_links(p, local, local_pin, receipt, receipt_pin, plan, plan_pin):
+    l = gate.open_envelope(local, inspect.SCHEMA, local_pin)
+    r = gate.open_envelope(receipt, rerun.SCHEMA, receipt_pin)
+    q = gate.open_envelope(plan, selection.PLAN, plan_pin)
+    for obj in (l, r, q):
+        same(obj["identity"], p["identity"], "returned item candidate identity differs")
+        same(obj["candidate_tree_sha256"], p["candidate_tree_sha256"], "returned item candidate tree differs")
+        same(obj["changed_test_report_sha256"], p["changed_test_report_sha256"],
+             "returned item changed-test report differs")
+    same(l["local_rerun_sha256"], receipt_pin, "returned item inspection receipt differs")
+    same(l["rerun_plan_sha256"], plan_pin, "returned item inspection plan differs")
+    same(r["rerun_plan_sha256"], plan_pin, "returned item receipt plan differs")
+    for obj, flags in ((l, inspect.FLAGS), (r, rerun.FLAGS), (q, selection.FLAGS)):
+        gate.require(all(obj[key] is False for key in flags)
+                     and obj["private_custody_required"] is True
+                     and obj["independent_review_required"] is True
+                     and type(obj["closed_task_count"]) is int and obj["closed_task_count"] == 0
+                     and type(obj["closed_requirement_count"]) is int and obj["closed_requirement_count"] == 0,
+                     "returned item evidence claims unestablished authority")
+    return l, r, q
+
+
 def prepare_item(returned, pin, raw, manifest_pin, package_pin, local, local_pin,
                  receipt, receipt_pin, plan, plan_pin, *, authorized=False):
     """Prepare a canonical batch item and independently retainable roster entry.
@@ -153,17 +175,7 @@ def prepare_item(returned, pin, raw, manifest_pin, package_pin, local, local_pin
     same(p["inspection_sha256"], local_pin, "returned item local inspection differs")
     same(p["local_rerun_sha256"], receipt_pin, "returned item local receipt differs")
     same(p["rerun_plan_sha256"], plan_pin, "returned item rerun plan differs")
-    l = gate.open_envelope(local, inspect.SCHEMA, local_pin)
-    r = gate.open_envelope(receipt, rerun.SCHEMA, receipt_pin)
-    q = gate.open_envelope(plan, selection.PLAN, plan_pin)
-    for obj in (l, r, q):
-        same(obj["identity"], p["identity"], "returned item candidate identity differs")
-        same(obj["candidate_tree_sha256"], p["candidate_tree_sha256"], "returned item candidate tree differs")
-        same(obj["changed_test_report_sha256"], p["changed_test_report_sha256"],
-             "returned item changed-test report differs")
-    same(l["local_rerun_sha256"], receipt_pin, "returned item inspection receipt differs")
-    same(l["rerun_plan_sha256"], plan_pin, "returned item inspection plan differs")
-    same(r["rerun_plan_sha256"], plan_pin, "returned item receipt plan differs")
+    _evidence_links(p, local, local_pin, receipt, receipt_pin, plan, plan_pin)
     payload = returned["payload"]
     item = {
         "handoff": h, "response": payload["canonical_response"], "supplement": value,
@@ -236,8 +248,17 @@ def project_item(prepared, pin, format, *, authorized=False):
         same(row[field], item[key]["sha256"], "prepared item pin roster differs")
     same(row["response_input_sha256"], gate.digest(item["response_input"]),
          "prepared explicit input differs")
-    sp = supplement._header(item["supplement"], row["supplement_sha256"],
-                            item["handoff"], row["handoff_sha256"])[0]
+    sp, reviewer, _ = supplement._header(item["supplement"], row["supplement_sha256"],
+                                         item["handoff"], row["handoff_sha256"])
+    for key in ("inspection_sha256", "local_rerun_sha256", "rerun_plan_sha256"):
+        same(sp[key], row[key], "prepared item evidence commitment differs")
+    _evidence_links(sp, item["inspection"], row["inspection_sha256"], item["receipt"],
+                    row["local_rerun_sha256"], item["rerun_plan"], row["rerun_plan_sha256"])
+    gate.open_envelope(item["response"], handoff.RESPONSE, row["response_sha256"])
+    expected = supplement.seal_response(item["supplement"], row["supplement_sha256"],
+                                         item["handoff"], row["handoff_sha256"], reviewer,
+                                         item["response_input"], authorized=True)
+    same(expected, item["response"], "prepared response does not reproduce")
     same(sp["journal_sha256"], p["journal_sha256"], "prepared item journal differs")
     same(sp["changed_test_report_sha256"], p["changed_test_report_sha256"], "prepared item report differs")
     same(sp["identity"], p["identity"], "prepared item identity differs")
