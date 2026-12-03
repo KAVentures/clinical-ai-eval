@@ -315,7 +315,7 @@ def capture_components(repository, previous, previous_pin, plan, plan_pin, provi
 def _project(metadata, plan_pin, provider_pin, export_pin, previous_pin, proposed_pin,
              delta, old_source, new_source, old_packets, new_packets):
     """Project already checked components; callers distinguish custody from native replay."""
-    p = gate.open_envelope(delta, transition.SCHEMA, delta["sha256"])
+    p = transition.validate_compact(delta, delta["sha256"])
     same(p["previous_roster_sha256"], previous_pin, "source refresh previous roster differs")
     same(p["current_roster_sha256"], proposed_pin, "source refresh proposed roster differs")
     gate.require(all(p[key] is False for key in transition.FLAGS)
