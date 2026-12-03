@@ -11,8 +11,10 @@ import argparse
 import hashlib
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 from . import issue160_advisory_test_balance as balance
@@ -44,6 +46,7 @@ LIMITATIONS = (
     "Each process exit status, timing profile, identity observation and canonical event XML is reconciled.",
     "Matching ordinary test identities and outcomes or subtest outcome totals do not establish equivalent test semantics.",
     "No parallel wall time or speedup is measured, no CI requirement is waived, and no clinical qualification is established.",
+    "Timeouts limit subprocess waits; trusted subprocesses can still spawn children or alter the environment. Scratch cleanup is not secure erasure.",
 )
 
 
@@ -75,7 +78,7 @@ def _external_key(repository, path):
     return key_path, private.key_commitment(private.read_private_key(key_path))
 
 
-def _environment(workspace):
+def _environment(scratch):
     # Preserve the approved operator environment except for implicit
     # pytest/Python injection paths. This is not credential isolation.
     # Trusted tests still have the same user's machine permissions.
@@ -84,7 +87,6 @@ def _environment(workspace):
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
     # Provide an external scratch location for standard tempfile users.
-    scratch = workspace / "scratch"
     env.update(TMPDIR=str(scratch), TEMP=str(scratch), TMP=str(scratch))
     return env
 
@@ -116,13 +118,21 @@ def _run(command, repository, env, seconds):
     # Deliberately discard raw stdout/stderr. Test names, parameters and
     # failure details can contain private information. The retained
     # minimized artifacts and process result are the supported diagnostic.
-    try:
-        result = subprocess.run(command, cwd=repository, env=env, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                timeout=seconds, check=False)
-    except subprocess.TimeoutExpired:
-        return "timeout", None
-    return "completed", result.returncode
+    with subprocess.Popen(command, cwd=repository, env=env, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                          start_new_session=os.name == "posix") as process:
+        try:
+            return "completed", process.wait(timeout=seconds)
+        except subprocess.TimeoutExpired:
+            if os.name == "posix":
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            else:
+                process.kill()
+            process.wait()
+            return "timeout", None
 
 
 def _json(raw):
@@ -147,7 +157,7 @@ def _read_profiles(root, source, commitment, status):
     same(q["pytest_exit_status"], status, "rehearsal process/identity status differs")
     raw_pin = hashlib.sha256(raw_e).hexdigest()
     receipt = reconcile.capture(i, i["sha256"], t, t["sha256"], raw_e, raw_pin, authorized=True)
-    return t, i, receipt
+    return t, i, receipt, raw_e
 
 
 def _member(root, name, maximum):
@@ -171,8 +181,6 @@ def _budget(root, allowed):
 
 def _run_one(repository, source, before, key, commitment, root, label, paths,
              env, remaining):
-    out = root / label
-    out.mkdir(mode=0o700)
     same(checkout.verify(repository, source), before, "rehearsal source boundary differs")
     same(private.key_commitment(private.read_private_key(key)), commitment,
          "rehearsal key changed before execution")
@@ -180,21 +188,32 @@ def _run_one(repository, source, before, key, commitment, root, label, paths,
     if seconds <= 0:
         return {"label": label, "state": "not_started_timeout", "exit_status": None,
                 "profiles_reconciled": False}, None
-    state, status = _run(_command(repository, source, key, out, paths), repository, env, seconds)
-    same(checkout.verify(repository, source), before, "rehearsal source changed during execution")
-    same(private.key_commitment(private.read_private_key(key)), commitment,
-         "rehearsal key changed during execution")
-    if state == "timeout":
-        return {"label": label, "state": state, "exit_status": None,
-                "profiles_reconciled": False}, None
-    try:
-        t, i, receipt = _read_profiles(out, source, commitment, status)
-    except (OSError, ValueError, TypeError, KeyError, RuntimeError):
-        return {"label": label, "state": "profiles_unavailable", "exit_status": status,
-                "profiles_reconciled": False}, None
-    gate.write_json(out / "reconciliation.json", receipt)
-    members = [label + "/" + name for name in PROFILE_NAMES]
-    _budget(root, members)
+    # Never retain unchecked subprocess outputs or pytest temporary
+    # fixture files in the published evidence directory. Stage each run
+    # in an external private temporary directory and copy only validated
+    # canonical artifacts. Scratch cleanup is not secure erasure.
+    with tempfile.TemporaryDirectory(prefix="issue160-run-", dir=env["TMPDIR"]) as temporary:
+        stage = Path(temporary)
+        state, status = _run(_command(repository, source, key, stage, paths), repository, env, seconds)
+        same(checkout.verify(repository, source), before, "rehearsal source changed during execution")
+        same(private.key_commitment(private.read_private_key(key)), commitment,
+             "rehearsal key changed during execution")
+        if state == "timeout":
+            return {"label": label, "state": state, "exit_status": None,
+                    "profiles_reconciled": False}, None
+        try:
+            t, i, receipt, raw_e = _read_profiles(stage, source, commitment, status)
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+            return {"label": label, "state": "profiles_unavailable", "exit_status": status,
+                    "profiles_reconciled": False}, None
+        out = root / label
+        out.mkdir(mode=0o700)
+        gate.write_json(out / "timing.json", t)
+        gate.write_json(out / "identities.json", i)
+        bundle._write_private(out / "events.xml", raw_e)
+        gate.write_json(out / "reconciliation.json", receipt)
+        members = [label + "/" + name for name in PROFILE_NAMES]
+        _budget(root, members)
     matched = receipt["payload"]["observed_profile_counts_reconcile"]
     return {
         "label": label, "state": "completed", "exit_status": status,
@@ -215,16 +234,20 @@ def capture(repository, source_commit, key_path, directory, shard_count, timeout
     root = _output(directory, repository, key)
     before = checkout.verify(repository, source)
     root.mkdir(mode=0o700)
-    (root / "scratch").mkdir(mode=0o700)
-    env = _environment(root)
+    with tempfile.TemporaryDirectory(prefix="issue160-scratch-", dir=str(root.parent)) as scratch:
+        return _capture_in_workspace(repository, source, key, commitment, root, count, seconds,
+                                     before, _environment(Path(scratch)))
+
+
+def _capture_in_workspace(repository, source, key, commitment, root, count, seconds, before, env):
     deadline = time.monotonic() + seconds
 
     def remaining():
         return deadline - time.monotonic()
 
-    # Publish a manifest only for bounded, completed observations. On a
-    # process or profile failure the partial private workspace is retained
-    # for the operator; it is not a successful receipt.
+    # Publish a manifest for bounded observed results, including explicit
+    # unavailable or unsuccessful runs. Unverified temporary files are
+    # not retained in the evidence directory.
     baseline_row, baseline = _run_one(repository, source, before, key, commitment, root,
                                       "baseline", ["tests_unit"], env, remaining)
     rows = [baseline_row]
