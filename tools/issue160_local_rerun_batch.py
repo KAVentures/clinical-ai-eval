@@ -306,12 +306,17 @@ def parser():
         if action == "freeze":
             cmd.add_argument("--response-roster", required=True)
         else:
-            for key in ("batch-plan", "batch-plan-sha256", "responses", "archives",
+            for key in ("archives",
                         "review", "review-sha256", "plan", "plan-sha256", "events", "event-pins",
                         "repository", "package", "manifest-sha256", "package-sha256",
                         "provider-plan", "provider-plan-sha256", "provider-observation",
                         "provider-observation-sha256", "provider-export", "provider-export-sha256"):
                 cmd.add_argument("--" + key, required=True)
+            # Keep the existing explicit input mode, and accept a complete
+            # published directory as a separate, independently pinned mode.
+            for key in ("batch-plan", "batch-plan-sha256", "responses",
+                        "input-directory", "input-manifest-sha256"):
+                cmd.add_argument("--" + key)
             cmd.add_argument("--resolutions")
             cmd.add_argument("--resolutions-sha256")
         if action in ("verify", "prepare-snapshot", "verify-snapshot"):
@@ -326,29 +331,62 @@ def parser():
     return p
 
 
+def _input_mode(a):
+    explicit = (a.batch_plan, a.batch_plan_sha256, a.responses)
+    published = (a.input_directory, a.input_manifest_sha256)
+    if any(value is not None for value in published):
+        gate.require(all(value is not None for value in published)
+                     and all(value is None for value in explicit),
+                     "choose exactly one complete published or explicit batch input mode")
+        gate._digest(a.input_manifest_sha256)
+        return "published", a.input_directory
+    gate.require(all(value is not None for value in explicit),
+                 "choose exactly one complete published or explicit batch input mode")
+    gate._digest(a.batch_plan_sha256)
+    return "explicit", a.responses
+
+
+def _load_batch(a, common, mode):
+    if mode == "published":
+        # Import lazily because the directory publisher depends on this
+        # canonical batch module. No source or candidate code is executed.
+        from . import issue160_local_rerun_batch_directory as published
+        manifest, plan, items = published.read(a.input_directory, a.input_manifest_sha256,
+                                                authorized=a.confirm_private_custody)
+        pin = manifest["payload"]["batch_plan_sha256"]
+        _plan(plan, pin, *common)
+        return plan, pin, items
+    plan = gate.read_json(a.batch_plan)
+    p = _plan(plan, a.batch_plan_sha256, *common)
+    return plan, a.batch_plan_sha256, _read_items(a.responses, len(p["ordered_local_response_roster"]))
+
+
+def _snapshot_target(a, target, protected):
+    candidate = Path(a.candidate_directory).resolve()
+    output = target.resolve()
+    gate.require(candidate != output and candidate not in output.parents and output not in candidate.parents,
+                 "snapshot receipt must be outside candidate directory")
+    if a.action == "prepare-snapshot":
+        snapshot._new_directory(a.candidate_directory, *protected)
+    else:
+        bundle._target(target, *protected, a.candidate_directory)
+
+
 def main(argv=None):
     a = parser().parse_args(argv)
     try:
-        protected = () if a.action == "freeze" else (a.repository, a.events, a.archives, a.responses)
+        mode, input_root = (None, None) if a.action == "freeze" else _input_mode(a)
+        protected = () if a.action == "freeze" else (a.repository, a.events, a.archives, input_root)
         target = bundle._target(a.output, *protected)
         if a.action in ("prepare-snapshot", "verify-snapshot"):
-            candidate = Path(a.candidate_directory).resolve()
-            output = target.resolve()
-            gate.require(candidate != output and candidate not in output.parents and output not in candidate.parents,
-                         "snapshot receipt must be outside candidate directory")
-            if a.action == "prepare-snapshot":
-                snapshot._new_directory(a.candidate_directory, *protected)
-            else:
-                bundle._target(target, *protected, a.candidate_directory)
+            _snapshot_target(a, target, protected)
         journal, report = gate.read_json(a.journal), gate.read_json(a.changed_test_report)
         common = (journal, a.journal_sha256, report, a.changed_test_report_sha256)
         if a.action == "freeze":
             result = freeze(*common, gate.read_json(a.response_roster), authorized=a.confirm_private_custody)
         else:
-            plan = gate.read_json(a.batch_plan)
-            p = _plan(plan, a.batch_plan_sha256, *common)
-            items = _read_items(a.responses, len(p["ordered_local_response_roster"]))
-            inputs = (plan, a.batch_plan_sha256, *common, items, tested._read_archives(a.archives),
+            plan, plan_pin, items = _load_batch(a, common, mode)
+            inputs = (plan, plan_pin, *common, items, tested._read_archives(a.archives),
                       view.cli_inputs(a))
             kwargs = dict(resolutions=gate.read_json(a.resolutions) if a.resolutions else None,
                           resolutions_pin=a.resolutions_sha256, authorized=a.confirm_private_custody)

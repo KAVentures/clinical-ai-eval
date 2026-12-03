@@ -171,14 +171,26 @@ def _member(path, row):
     return doc
 
 
+def _exact_members(root, expected, message):
+    """Enumerate at most the allowed roster, refusing symlinks immediately."""
+    gate.require(root.is_dir() and not root.is_symlink(), "private batch input directory required")
+    wanted = set(expected)
+    found = {}
+    for entry in root.iterdir():
+        gate.require(entry.name in wanted and entry.name not in found
+                     and not entry.is_symlink(), message)
+        found[entry.name] = entry
+    same(sorted(found), sorted(wanted), message)
+    return found
+
+
 def read(root, pin, *, authorized=False):
     gate.require(authorized is True, "explicit private batch directory authorization required")
     root = Path(root)
     gate.require(root.is_dir() and not root.is_symlink(), "private batch input directory required")
-    entries = {entry.name: entry for entry in root.iterdir()}
-    same(sorted(entries), sorted((MANIFEST, PLAN, RESPONSES)), "batch input directory roster differs")
-    gate.require(all(not entry.is_symlink() for entry in entries.values())
-                 and entries[RESPONSES].is_dir(), "unsupported batch input directory member")
+    entries = _exact_members(root, (MANIFEST, PLAN, RESPONSES), "batch input directory roster differs")
+    gate.require(entries[RESPONSES].is_dir() and entries[PLAN].is_file() and entries[MANIFEST].is_file(),
+                 "unsupported batch input directory member")
     raw_manifest = bundle._read_regular(entries[MANIFEST], MAX_MANIFEST_BYTES)
     manifest = bundle._json(raw_manifest)
     p = _header(manifest, pin)
@@ -190,9 +202,8 @@ def read(root, pin, *, authorized=False):
     roster = batch._roster(q["ordered_local_response_roster"])
     same(len(roster), p["response_count"], "batch input plan response count differs")
     responses = entries[RESPONSES]
-    actual = {entry.name: entry for entry in responses.iterdir()}
-    same(sorted(actual), [_name(index) for index in range(1, len(roster) + 1)],
-         "batch input response roster differs")
+    actual = _exact_members(responses, [_name(index) for index in range(1, len(roster) + 1)],
+                            "batch input response roster differs")
     items, raws = [], []
     for row, declared in zip(p["ordered_response_members"], roster):
         entry = actual[row["name"]]
@@ -287,8 +298,7 @@ def _prepared(root, pins):
     source = Path(root)
     gate.require(source.is_dir() and not source.is_symlink(), "private prepared response directory required")
     names = ["prepared-%03d.json" % index for index in range(1, len(pins) + 1)]
-    found = {entry.name: entry for entry in source.iterdir()}
-    same(sorted(found), names, "prepared response directory roster differs")
+    found = _exact_members(source, names, "prepared response directory roster differs")
     result, total = [], 0
     for name in names:
         entry = found[name]
