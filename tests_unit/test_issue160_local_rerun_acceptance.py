@@ -104,8 +104,8 @@ def test_directory_mode_reproduces_canonical_snapshot_without_mutating_sources(p
              for path in published.root.rglob("*") if path.is_file()}
     assert after == before
     assert not list(published.events.iterdir())
-    assert all(item["response_input"][0]["note"] not in capsys.readouterr().out
-               for item in published.items)
+    output = capsys.readouterr().out
+    assert all(item["response_input"][0]["note"] not in output for item in published.items)
 
 
 @pytest.mark.parametrize("kind", ["missing_manifest", "missing_directory", "mixed", "loose_missing_pin",

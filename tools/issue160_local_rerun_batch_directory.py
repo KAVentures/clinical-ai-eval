@@ -104,8 +104,7 @@ def build(journal, journal_pin, report, report_pin, prepared, pins, *, authorize
     items, rows, raw_items = [], [], []
     total = 0
     for value, pin in zip(prepared, pins):
-        item = returned.project_item(value, pin, "item", authorized=True)
-        row = returned.project_item(value, pin, "roster-entry", authorized=True)
+        item, row = returned.project_parts(value, pin, authorized=True)
         p = value["payload"]
         same(p["journal_sha256"], journal_pin, "prepared response belongs to another journal")
         same(p["changed_test_report_sha256"], report_pin, "prepared response belongs to another changed-test report")

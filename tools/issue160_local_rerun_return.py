@@ -157,7 +157,6 @@ def prepare_item(returned, pin, raw, manifest_pin, package_pin, local, local_pin
     same(p["inspection_sha256"], local_pin, "returned item local inspection differs")
     same(p["local_rerun_sha256"], receipt_pin, "returned item local receipt differs")
     same(p["rerun_plan_sha256"], plan_pin, "returned item rerun plan differs")
-    _evidence_links(p, local, local_pin, receipt, receipt_pin, plan, plan_pin)
     payload = returned["payload"]
     item = {
         "handoff": h, "response": payload["canonical_response"], "supplement": value,
@@ -168,6 +167,9 @@ def prepare_item(returned, pin, raw, manifest_pin, package_pin, local, local_pin
     row = {field: item[key]["sha256"] for field, key in zip(batch.PIN_FIELDS[:-1], batch.ITEM_FIELDS[:-1])}
     row["response_input_sha256"] = gate.digest(item["response_input"])
     batch._roster([row])
+    batch._retained_item(row, item, journal_pin=p["journal_sha256"],
+                         report_pin=p["changed_test_report_sha256"], identity=p["identity"],
+                         tree_pin=p["candidate_tree_sha256"])
     result = gate.seal(PREPARED, {
         "returned_response_sha256": pin,
         "original_transport_manifest_sha256": manifest_pin,
@@ -199,11 +201,11 @@ def verify_item(prepared, pin, *inputs, authorized=False):
     return result
 
 
-def project_item(prepared, pin, format, *, authorized=False):
-    """Extract one exact canonical item or roster entry from a retained preparation.
+def project_parts(prepared, pin, *, authorized=False):
+    """Validate once and return the canonical item and roster entry.
 
-    This is transport-level preparation only. A later native batch must
-    independently verify the declared pin roster and all evidence.
+    Only retained metadata is reproduced; original native evidence is
+    still required by the canonical batch.
     """
     gate.require(authorized is True, "explicit private returned batch projection authorization required")
     p = gate.open_envelope(prepared, PREPARED, pin)
@@ -230,21 +232,16 @@ def project_item(prepared, pin, format, *, authorized=False):
         same(row[field], item[key]["sha256"], "prepared item pin roster differs")
     same(row["response_input_sha256"], gate.digest(item["response_input"]),
          "prepared explicit input differs")
-    sp, reviewer, _ = supplement._header(item["supplement"], row["supplement_sha256"],
-                                         item["handoff"], row["handoff_sha256"])
-    for key in ("inspection_sha256", "local_rerun_sha256", "rerun_plan_sha256"):
-        same(sp[key], row[key], "prepared item evidence commitment differs")
-    _evidence_links(sp, item["inspection"], row["inspection_sha256"], item["receipt"],
-                    row["local_rerun_sha256"], item["rerun_plan"], row["rerun_plan_sha256"])
-    gate.open_envelope(item["response"], handoff.RESPONSE, row["response_sha256"])
-    expected = supplement.seal_response(item["supplement"], row["supplement_sha256"],
-                                         item["handoff"], row["handoff_sha256"], reviewer,
-                                         item["response_input"], authorized=True)
-    same(expected, item["response"], "prepared response does not reproduce")
-    same(sp["journal_sha256"], p["journal_sha256"], "prepared item journal differs")
-    same(sp["changed_test_report_sha256"], p["changed_test_report_sha256"], "prepared item report differs")
-    same(sp["identity"], p["identity"], "prepared item identity differs")
+    batch._retained_item(row, item, journal_pin=p["journal_sha256"],
+                         report_pin=p["changed_test_report_sha256"], identity=p["identity"])
+    return item, row
+
+
+def project_item(prepared, pin, format, *, authorized=False):
+    """Extract one canonical item or roster entry from a retained preparation."""
+    gate.require(authorized is True, "explicit private returned batch projection authorization required")
     gate.require(format in ("item", "roster-entry"), "unsupported returned batch projection")
+    item, row = project_parts(prepared, pin, authorized=True)
     return item if format == "item" else row
 
 
