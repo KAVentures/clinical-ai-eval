@@ -102,8 +102,8 @@ def _packet_scope(value, source, roster_pin):
     return p
 
 
-def _source_index(source, packet, roster_pin, roots, observed):
-    a = _audit_scope(source, roster_pin, roots, observed)
+def _source_index(source, packet, roster_pin, audit_payload):
+    a = audit_payload
     p = _packet_scope(packet, source, roster_pin)
     branches = _index(a["branches"], "number")
     branch_packets = _index(p["branch_review_packets"], "dependency_pr")
@@ -260,10 +260,11 @@ def _path_links(row, previous, current, remaining):
     }
 
 
-def _review_rows(value, previous_source, previous_packets, current_source, current_packets, observed):
+def _review_rows(value, previous_source, previous_packets, current_source, current_packets,
+                 previous_audit, current_audit, observed):
     p = value["payload"]
-    before = _source_index(previous_source, previous_packets, p["previous_roster_sha256"], p["previous"], observed)
-    after = _source_index(current_source, current_packets, p["current_roster_sha256"], p["current"], observed)
+    before = _source_index(previous_source, previous_packets, p["previous_roster_sha256"], previous_audit)
+    after = _source_index(current_source, current_packets, p["current_roster_sha256"], current_audit)
     same([row["number"] for row in p["branches"]], sorted(set(before) | set(after)),
          "source refresh transition branch roster differs")
     rows, total = [], 0
@@ -295,7 +296,6 @@ def _review_rows(value, previous_source, previous_packets, current_source, curre
             "independent_review_required": True,
             "dependency_closed": False,
         })
-    observed.finish()
     return rows
 
 
@@ -386,7 +386,17 @@ def _project(metadata, plan_pin, provider_pin, export_pin, previous_pin, propose
     gate.require(all(p[key] is False for key in transition.FLAGS)
                  and p["independent_review_required"] is True,
                  "source refresh transition claims authority")
-    rows = _review_rows(delta, old_source, old_packets, new_source, new_packets, observed)
+    previous_audit = _audit_scope(old_source, previous_pin, p["previous"], observed)
+    current_audit = _audit_scope(new_source, proposed_pin, p["current"], observed)
+    observed.finish()
+    # Do not expand packet navigation before all retained source evidence
+    # passes the bounded consistency checks above. Reproduce the canonical
+    # packets here for both native and custody paths rather than requiring
+    # each directory consumer to remember this separate prerequisite.
+    same(packets._project(old_source), old_packets, "previous retained packet projection differs")
+    same(packets._project(new_source), new_packets, "proposed retained packet projection differs")
+    rows = _review_rows(delta, old_source, old_packets, new_source, new_packets,
+                        previous_audit, current_audit, observed)
     paths = [link for row in rows for link in row["path_review_links"]]
     result = gate.seal(SCHEMA, {
         "provider_plan_sha256": plan_pin,
