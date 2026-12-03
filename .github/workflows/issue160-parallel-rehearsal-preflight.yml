@@ -1,0 +1,42 @@
+name: Issue 160 parallel rehearsal preflight
+on:
+  push:
+    branches:
+      - integration/issue-160-parallel-rehearsal
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: issue160-parallel-rehearsal-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  focused:
+    if: github.ref == 'refs/heads/integration/issue-160-parallel-rehearsal'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install existing development dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+      - name: Compile rehearsal tooling
+        run: python -m compileall -q tools tests_unit
+      - name: Exercise local rehearsal, clone separation and concurrent profile replay
+        run: |
+          python -m pytest -q \
+            tests_unit/test_issue160_rehearsal_checkout.py \
+            tests_unit/test_issue160_local_rehearsal.py \
+            tests_unit/test_issue160_parallel_rehearsal.py \
+            tests_unit/test_issue160_private_test_comparison.py \
+            tests_unit/test_issue160_private_profile_reconciliation.py
+      # Never upload private profile or key artifacts.
