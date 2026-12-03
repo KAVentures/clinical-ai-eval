@@ -376,3 +376,76 @@ def test_cli_actual_module_capture_verify_and_output_boundary(refreshed, tmp_pat
     assert run("capture", "--output", str(output)).returncode == 2
     assert run("capture", "--output", str(root / "forbidden.json")).returncode == 2
     assert git(root, "status", "--porcelain") == ""
+
+
+
+def test_shared_tree_pass_produces_exact_canonical_audits(refreshed, monkeypatch):
+    root, old, new = refreshed
+    op, np = audit.pin_roster(old), audit.pin_roster(new)
+    prior = audit.capture(root, old, op)
+    current = audit.capture(root, new, np)
+    expected = transition.capture(root, old, op, new, np)
+    seen = []
+    original = gate.Git.tree
+
+    def track(self, oid):
+        seen.append(oid)
+        return original(self, oid)
+
+    monkeypatch.setattr(gate.Git, "tree", track)
+    actual, a, b = transition.capture_components(root, old, op, new, np)
+    assert (actual, a, b) == (expected, prior, current)
+    # The common root trees are read once. The changed dependency's
+    # new head is not a root and is read once in its branch pair.
+    for oid in {old["main_commit"], old["candidate_commit"], new["candidate_commit"],
+                new["branches"][0]["head_commit"]}:
+        assert seen.count(oid) == 1
+    assert len(seen) == len(set(seen))
+
+
+def test_identical_roster_transition_shares_same_branch_pair_trees(refreshed, monkeypatch):
+    root, old, _ = refreshed
+    pin = audit.pin_roster(old)
+    expected = audit.capture(root, old, pin)
+    seen = []
+    original = gate.Git.tree
+
+    def track(self, oid):
+        seen.append(oid)
+        return original(self, oid)
+
+    monkeypatch.setattr(gate.Git, "tree", track)
+    delta, a, b = transition.capture_components(root, old, pin, old, pin)
+    assert a == b == expected
+    assert delta["payload"]["expanded_changed_source_reference_count"] == 0
+    assert seen.count(old["branches"][1]["head_commit"]) == 1
+    assert seen.count(old["main_commit"]) == 1
+
+
+def test_shared_tree_pass_preserves_audit_overlap_and_prefix_semantics(tmp_path):
+    root = tmp_path / "repo"
+    base = start(root)
+    git(root, "checkout", "-b", "first")
+    put(root, "shared.py", "one\n")
+    put(root, "node", "old file\n")
+    first = commit(root, "first")
+    git(root, "checkout", "-b", "second", base)
+    put(root, "shared.py", "two\n")
+    put(root, "node/child.py", "child\n")
+    second = commit(root, "second")
+    old = roster(base, first, [branch(1, base, first)])
+    new = roster(base, first, [branch(1, base, first), branch(2, base, second)])
+    _, a, b = transition.capture_components(root, old, audit.pin_roster(old), new, audit.pin_roster(new))
+    assert a == audit.capture(root, old, audit.pin_roster(old))
+    assert b == audit.capture(root, new, audit.pin_roster(new))
+    assert b["payload"]["shared_proposal_paths"][0]["different_proposed_entries"]
+    assert b["payload"]["file_directory_proposal_overlaps"][0]["prefix"] == "node"
+
+
+def test_transition_is_invariant_to_roster_order(refreshed):
+    root, old, new = refreshed
+    expected = snapshot(root, old, new)
+    old, new = copy.deepcopy(old), copy.deepcopy(new)
+    old["branches"].reverse()
+    new["branches"].reverse()
+    assert snapshot(root, old, new) == expected
