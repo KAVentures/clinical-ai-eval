@@ -296,7 +296,7 @@ def _review_rows(value, previous_source, previous_packets, current_source, curre
     return rows
 
 
-def capture(repository, previous, previous_pin, plan, plan_pin, provider_value, provider_pin,
+def capture_components(repository, previous, previous_pin, plan, plan_pin, provider_value, provider_pin,
             export, export_pin, proposed, proposed_pin, *, authorized=False):
     gate.require(authorized is True, "explicit private source refresh review authorization required")
     metadata, refreshed = _provider_refresh(plan, plan_pin, previous, previous_pin,
@@ -346,7 +346,11 @@ def capture(repository, previous, previous_pin, plan, plan_pin, provider_value, 
         "limitations": list(LIMITATIONS),
     })
     gate.require(len(gate.canonical(result)) <= gate.MAX_DOC_BYTES, "source refresh review exceeds document budget")
-    return result
+    return result, delta, old_source, new_source, old_packets, new_packets
+
+
+def capture(*inputs, authorized=False):
+    return capture_components(*inputs, authorized=authorized)[0]
 
 
 def verify(value, pin, *inputs, authorized=False):
