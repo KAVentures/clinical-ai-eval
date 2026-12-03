@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -68,6 +69,21 @@ def _timeout(value):
     return value
 
 
+_ENDPOINT = re.compile(re.escape("repos/" + audit.REPOSITORY) +
+                       r"(?:/git/ref/heads/main|/git/commits/[0-9a-f]{40}|/pulls/[1-9][0-9]*|"
+                       r"/pulls\?state=open&sort=created&direction=asc&per_page=100&page=[1-9][0-9]*|"
+                       r"/actions/runs/[1-9][0-9]*/attempts/[1-9][0-9]*"
+                       r"(?:/jobs\?per_page=100&page=[1-9][0-9]*)?|"
+                       r"/actions/runs/[1-9][0-9]*/artifacts\?per_page=100&page=[1-9][0-9]*|"
+                       r"/actions/artifacts/[1-9][0-9]*/zip)?\Z")
+
+
+def _allowed_endpoint(endpoint):
+    gate.require(isinstance(endpoint, str) and len(endpoint) <= 512 and
+                 _ENDPOINT.fullmatch(endpoint) is not None, "unexpected collection endpoint")
+    return endpoint
+
+
 class GhReader:
     """Trusted local gh CLI, no shell, output headers, prompts or credential logging.
 
@@ -83,12 +99,11 @@ class GhReader:
         self.executable = str(Path(executable).resolve(strict=True))
 
     def __call__(self, endpoint, maximum):
-        gate.require(isinstance(endpoint, str) and (endpoint.startswith("repos/" + audit.REPOSITORY + "/")
-                     or endpoint == "repos/" + audit.REPOSITORY), "unexpected collection endpoint")
+        _allowed_endpoint(endpoint)
         # No shell interpolation, configuration aliases or user-supplied
         # flags. Do not retain stderr, headers or authentication material.
         env = dict(os.environ)
-        for key in ("GH_DEBUG", "DEBUG", "GH_PAGER", "PAGER", "GH_HOST", "GH_REPO"):
+        for key in ("GH_DEBUG", "DEBUG", "GH_PAGER", "PAGER", "GH_HOST", "GH_REPO", "GH_FORCE_TTY"):
             env.pop(key, None)
         env.update(GH_PROMPT_DISABLED="1", GH_NO_UPDATE_NOTIFIER="1",
                    GH_NO_EXTENSION_UPDATE_NOTIFIER="1")
@@ -132,6 +147,7 @@ class Collector:
         self.json_total = 0
 
     def request(self, name, endpoint, limit=MAX_RESPONSE, *, archive=False):
+        _allowed_endpoint(endpoint)
         gate.require(name not in self.files and name not in DERIVED and name != MANIFEST,
                      "duplicate collection member")
         gate.require(len(self.requests) < MAX_REQUESTS, "provider request budget exceeded")
