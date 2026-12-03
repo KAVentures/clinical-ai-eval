@@ -1,6 +1,5 @@
 """Cross-PR supplemental test replay against exact synthetic native packages."""
 import copy
-from pathlib import Path
 
 import pytest
 
@@ -10,14 +9,16 @@ from tools import issue160_cross_pr_native_acceptance as native
 from tools import issue160_cross_pr_source_handoff as handoff
 from tools import issue160_cross_pr_test_assurance as cross
 from tools import issue160_integration_gate as gate
+from tools import issue160_pytest_event_junit as events
 from tests_unit.test_issue160_combined_candidate_evidence import prepared
 from tests_unit.test_issue160_citation_traceability import graph, git
 from tests_unit.test_issue160_cross_pr_native_acceptance import successor
 from tests_unit.test_issue160_ci_pytest_matrix import fixture
+from tests_unit.test_issue160_pytest_event_integration import fixture as event_fixture
 
 
-def side(prepared, **kwargs):
-    args = fixture(prepared, **kwargs)
+def side(prepared, *, use_event_format=False, **kwargs):
+    args = event_fixture(prepared, **kwargs)[0] if use_event_format else fixture(prepared, **kwargs)
     matrix, mp, package_inputs, archives = args
     observation = tested.capture(*args, authorized=True)
     root, package, manifest_pin, package_pin = package_inputs
@@ -262,3 +263,38 @@ def test_cli_freeze_capture_verify_exact_private_inputs(ready, tmp_path, capsys)
     assert run("capture", report, *capture_args)[0] == 2
     assert run("verify", replay, *capture_args, "--report", str(report), "--report-sha256", report_pin) == (0, report_pin)
     assert replay.read_bytes() == report.read_bytes()
+
+
+def test_mixed_reporting_formats_never_subtract_incomparable_denominators(prepared):
+    value = capture(inputs(prepared, successor(prepared),
+                           right_kwargs={"use_event_format": True}))
+    projection = value["payload"]["test_projection"]
+    assert projection["schema"] == "issue160-cross-pr-pytest-projection/2"
+    row = envs(value)["3.12"]
+    assert row["previous_report_format"] == tested.LEGACY_FORMAT
+    assert row["current_report_format"] == events.FORMAT
+    assert row["previous_reported_case_count"] == 3
+    assert row["current_reported_case_count"] == 6
+    assert row["observation_state"] == "different_report_formats"
+    assert row["reported_count_delta"] is None
+    assert row["reported_case_count_delta"] is None
+    assert row["same_reported_denominator"] is None
+    assert envs(value)["3.9"]["observation_state"] == "same_reported_counts"
+    for path in projection["payload"]["selected_test_path_changes"]:
+        obs = path["environment_changes"][2]
+        if obs["previous_counts"] is not None and obs["current_counts"] is not None:
+            assert obs["observation_state"] == "different_report_formats"
+            assert obs["reported_count_delta"] is None
+
+
+def test_event_to_event_changes_are_descriptive_not_test_identity_pairs(prepared):
+    value = capture(inputs(prepared, successor(prepared),
+                           left_kwargs={"use_event_format": True, "subtests": 4},
+                           right_kwargs={"use_event_format": True, "subtests": 5}))
+    row = envs(value)["3.12"]
+    assert row["previous_report_format"] == row["current_report_format"] == events.FORMAT
+    assert row["observation_state"] == "changed_reported_counts"
+    assert row["reported_case_count_delta"] == 1
+    assert row["reported_count_delta"]["passed"] == 1
+    assert not row["paired_test_identity_established"]
+    assert not value["payload"]["test_identity_pairing_established"]
