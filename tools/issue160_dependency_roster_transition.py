@@ -481,7 +481,118 @@ def _validate_compact_branch(row):
                  and row["dependency_closed"] is False, "transition branch claims authority")
 
 
-def validate_compact(value, pin):
+ROOT_FIELDS = ("main_commit", "candidate_commit", "main_tree_sha256", "candidate_tree_sha256",
+               "main_tree_path_count", "candidate_tree_path_count")
+SNAPSHOT_FIELDS = (*audit.ROSTER_FIELDS, "fork_commit", "fork_tree_sha256", "head_tree_sha256",
+                   "fork_is_declared_base", "head_is_ancestor_of_main",
+                   "head_is_ancestor_of_candidate", "fork_path_count", "head_path_count")
+TRANSITION_FIELDS = (
+    "issue", "repository", "candidate_pr", "object_format", "previous_roster_sha256",
+    "current_roster_sha256", "previous_scope_note", "current_scope_note", "previous", "current",
+    "main_relation", "candidate_relation", "previous_branch_count", "current_branch_count",
+    "distinct_branch_count", "roster_state_counts", "retained_head_relation_counts",
+    "newly_listed_pr_numbers", "no_longer_listed_pr_numbers",
+    "rewound_or_diverged_head_pr_numbers", "forward_head_pr_numbers",
+    "nonempty_tip_delta_matching_candidate_pr_numbers", "relevant_source_reference_count",
+    "expanded_changed_source_reference_count", "unchanged_observation_reference_count",
+    "branches", "independent_review_required", "closed_requirement_count",
+    "closed_dependency_count", *FLAGS, "limitations",
+)
+
+
+def _relation_header(old, new, relation):
+    gate.require(relation in RELATIONS, "invalid retained commit relation")
+    same(relation == "identical", old == new, "retained commit equality/relation differs")
+
+
+def _scope_header(p, observed):
+    gate.fields(p, TRANSITION_FIELDS)
+    same(p["limitations"], list(LIMITATIONS), "retained transition limitations differ")
+    fmt = p["object_format"]
+    same(fmt, observed.object_format, "retained transition object format differs")
+    for side in ("previous", "current"):
+        roots = p[side]
+        gate.fields(roots, ROOT_FIELDS)
+        for key in ("main", "candidate"):
+            observed.tree(roots[key + "_commit"], roots[key + "_tree_sha256"], roots[key + "_tree_path_count"])
+        snapshots = []
+        for row in p["branches"]:
+            snapshot = row[side]
+            if snapshot is None:
+                continue
+            gate.fields(snapshot, SNAPSHOT_FIELDS)
+            same(snapshot["number"], row["number"], "retained branch snapshot number differs")
+            for key in ("fork", "head"):
+                observed.tree(snapshot[key + "_commit"], snapshot[key + "_tree_sha256"], snapshot[key + "_path_count"])
+            same(snapshot["fork_is_declared_base"], snapshot["fork_commit"] == snapshot["base_commit"],
+                 "retained snapshot fork equality differs")
+            for key in ("head_is_ancestor_of_main", "head_is_ancestor_of_candidate"):
+                gate.require(type(snapshot[key]) is bool, "invalid retained branch ancestry flag")
+            gate.require(snapshot["head_commit"] != roots["main_commit"] or snapshot["head_is_ancestor_of_main"],
+                         "retained snapshot identical main/head lacks ancestry")
+            gate.require(snapshot["head_commit"] != roots["candidate_commit"] or snapshot["head_is_ancestor_of_candidate"],
+                         "retained snapshot identical candidate/head lacks ancestry")
+            gate.require(not snapshot["head_is_ancestor_of_main"] or snapshot["head_is_ancestor_of_candidate"],
+                         "retained snapshot main ancestry inconsistent")
+            snapshots.append({key: snapshot[key] for key in audit.ROSTER_FIELDS})
+        reconstructed = audit.normalize({
+            "schema": audit.ROSTER, "issue": p["issue"], "repository": p["repository"],
+            "candidate_pr": p["candidate_pr"], "object_format": fmt,
+            "main_commit": roots["main_commit"], "candidate_commit": roots["candidate_commit"],
+            "scope_note": p[side + "_scope_note"], "branches": snapshots,
+        })
+        same(audit.pin_roster(reconstructed), p[side + "_roster_sha256"],
+             "retained transition roster commitment differs")
+    for key in ("main", "candidate"):
+        _relation_header(p["previous"][key + "_commit"], p["current"][key + "_commit"], p[key + "_relation"])
+
+
+def _observe_path_entries(row, p, observed):
+    before, after = row["previous"], row["current"]
+    expected = "newly_listed" if before is None else "no_longer_listed" if after is None else "retained"
+    gate.require(before is not None or after is not None, "retained transition branch absent in both scopes")
+    same(row["roster_state"], expected, "retained branch membership differs")
+    if expected == "retained":
+        metadata = [key for key in ("title", "draft", "base_ref", "base_commit", "head_commit")
+                    if before[key] != after[key]]
+        same(row["changed_roster_fields"], metadata, "retained changed roster fields differ")
+        for key in ("base", "fork", "head"):
+            _relation_header(before[key + "_commit"], after[key + "_commit"], row[key + "_relation"])
+    else:
+        for key in ("changed_roster_fields", "base_relation", "fork_relation", "head_relation"):
+            gate.require(row[key] is None, "unavailable branch comparison has relation")
+    for item in row["changed_paths"]:
+        path = item["path"]
+        for side in ("previous", "current"):
+            roots, branch = p[side], row[side]
+            for key in ("main", "candidate"):
+                observed.entry(roots[key + "_commit"], path, item[side + "_" + key + "_entry"])
+            proposal = item[side + "_proposal"]
+            if proposal is not None:
+                gate.require(branch is not None, "absent dependency claims proposed path")
+                gate.fields(proposal, ("fork_entry", "proposed_entry"))
+                observed.entry(branch["fork_commit"], path, proposal["fork_entry"])
+                observed.entry(branch["head_commit"], path, proposal["proposed_entry"])
+        tip = item["tip_delta"]
+        if tip is not None:
+            gate.require(before is not None and after is not None, "absent dependency claims tip change")
+            observed.entry(before["head_commit"], path, tip["previous_tip_entry"])
+            observed.entry(after["head_commit"], path, tip["current_tip_entry"])
+            for side, branch, key in (("previous", before, "previous_tip_entry"), ("current", after, "current_tip_entry")):
+                # A non-proposed path has equal fork and head entries.
+                if item[side + "_proposal"] is None:
+                    observed.entry(branch["fork_commit"], path, tip[key])
+        elif before is not None and after is not None:
+            a, z = item["previous_proposal"], item["current_proposal"]
+            if a is not None or z is not None:
+                entry = a["proposed_entry"] if a is not None else z["proposed_entry"]
+                for branch, proposal in ((before, a), (after, z)):
+                    observed.entry(branch["head_commit"], path, entry)
+                    if proposal is None:
+                        observed.entry(branch["fork_commit"], path, entry)
+
+
+def validate_compact(value, pin, *, observed=None):
     """Validate retained internal denominators without asserting native reproduction."""
     p = gate.open_envelope(value, SCHEMA, pin)
     rows = p["branches"]
@@ -489,8 +600,13 @@ def validate_compact(value, pin):
                  "invalid retained transition branch roster")
     numbers = [audit._number(row["number"]) for row in rows]
     same(numbers, sorted(set(numbers)), "retained transition branch order differs")
+    local = observed is None
+    if local:
+        observed = audit.RetainedEntries(p["object_format"], maximum=8 * audit.MAX_REFERENCES)
+    _scope_header(p, observed)
     for row in rows:
         _validate_compact_branch(row)
+        _observe_path_entries(row, p, observed)
     states = Counter(row["roster_state"] for row in rows)
     retained = [row for row in rows if row["roster_state"] == "retained"]
     same(p["roster_state_counts"], _counts(states, ROSTER_STATES), "transition roster states differ")
@@ -502,6 +618,16 @@ def validate_compact(value, pin):
     same(p["current_branch_count"], sum(row["current"] is not None for row in rows),
          "current transition branch denominator differs")
     same(p["distinct_branch_count"], len(rows), "transition branch denominator differs")
+    for field, selected in (
+        ("newly_listed_pr_numbers", [row["number"] for row in rows if row["roster_state"] == "newly_listed"]),
+        ("no_longer_listed_pr_numbers", [row["number"] for row in rows if row["roster_state"] == "no_longer_listed"]),
+        ("forward_head_pr_numbers", [row["number"] for row in retained if row["head_relation"] == "forward"]),
+        ("rewound_or_diverged_head_pr_numbers", [row["number"] for row in retained
+                                                  if row["head_relation"] in ("rewound", "diverged")]),
+        ("nonempty_tip_delta_matching_candidate_pr_numbers", [row["number"] for row in retained
+             if row["all_nonempty_tip_delta_paths_match_current_candidate"]]),
+    ):
+        same(p[field], selected, "retained transition branch selection differs")
     for key, field in (("relevant_source_reference_count", "relevant_path_count"),
                        ("expanded_changed_source_reference_count", "expanded_changed_path_count"),
                        ("unchanged_observation_reference_count", "unchanged_observation_path_count")):
@@ -512,6 +638,8 @@ def validate_compact(value, pin):
                  and type(p["closed_dependency_count"]) is int and p["closed_dependency_count"] == 0
                  and type(p["closed_requirement_count"]) is int and p["closed_requirement_count"] == 0,
                  "retained transition claims authority")
+    if local:
+        observed.finish()
     return p
 
 
