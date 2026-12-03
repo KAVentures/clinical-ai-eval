@@ -221,6 +221,40 @@ verified by retained custody. Keep the independent manifest and
 original native inputs; do not treat a successful custody receipt
 as semantic review or approval.
 
+## Cross-receipt ancestry and delta invariants
+
+Retained ancestry claims are checked as a directed acyclic graph.
+Identical commits are reflexively ancestral; positive assertions must
+not form a cycle between distinct commits. A negative ancestry
+assertion must agree with the transitive closure of all retained
+positive assertions. Unobserved relationships stay unknown. A
+reported unique merge base must be a common ancestor of both
+inputs and cannot contradict known ancestry or a known better
+common ancestor. Repeated observations of one unordered commit
+pair must agree on its unique merge base.
+
+The retained audit and transition validators also register the exact
+claimed complete delta path rosters between tree commitments. Two
+observations of the same pair must agree even if the comparison
+is reversed. A nonempty delta must have distinct endpoint tree
+commitments and distinct explicit entries for every changed path.
+When both endpoint path counts are retained, additions minus
+deletions must reproduce the difference. Known changed entries
+observed elsewhere in the receipts must be included in the delta.
+
+Finally, unchanged-path claims compose along chains of tree deltas.
+If a path is unchanged along a connected chain, incompatible
+explicit observations at the endpoints are inconsistent. The
+validator does not materialize unknown intermediate entries or
+claim that the underlying retained assertions are true.
+
+The graph and delta reference counts and comparison work are
+bounded. Exhausting a budget fails closed rather than silently
+dropping checks. These are internal consistency constraints and
+not substitutes for independently reading the native Git objects,
+checking provider state, or verifying full integration CI. No
+review or supersession authority is added.
+
 ## Actual integration checkpoint (3 December 2026)
 
 At the retained live API check of PR #168 head
@@ -254,7 +288,8 @@ python -m pytest -q \
   tests_unit/test_issue160_source_review_packets.py \
   tests_unit/test_issue160_provider_refresh_review.py \
   tests_unit/test_issue160_provider_refresh_directory.py \
-  tests_unit/test_issue160_retained_source_consistency.py
+  tests_unit/test_issue160_retained_source_consistency.py \
+  tests_unit/test_issue160_retained_observation_invariants.py
 ```
 
 The tests use real synthetic Git objects and retained synthetic
