@@ -73,6 +73,11 @@ def test_git_clean_filter_cannot_hide_raw_source_byte_mismatch(native):
     put(root, ".gitattributes", "nested/source.py text eol=crlf\n")
     head = commit(root, "normalize source")
     (root / "nested/source.py").write_bytes(b"VALUE = 1\r\n")
+    # Refresh the normalized index entry, as a checkout with the declared
+    # eol conversion would. The pinned blob remains LF, while the actual
+    # working bytes are CRLF; status alone now reports a clean checkout.
+    git(root, "add", "--renormalize", "nested/source.py")
+    assert git(root, "rev-parse", "HEAD") == head
     assert git(root, "status", "--porcelain") == ""
     with pytest.raises(ValueError, match="raw tracked file differs"):
         checkout.verify(root, head)
