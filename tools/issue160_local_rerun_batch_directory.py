@@ -104,8 +104,7 @@ def build(journal, journal_pin, report, report_pin, prepared, pins, *, authorize
     items, rows, raw_items = [], [], []
     total = 0
     for value, pin in zip(prepared, pins):
-        item = returned.project_item(value, pin, "item", authorized=True)
-        row = returned.project_item(value, pin, "roster-entry", authorized=True)
+        item, row = returned._project_pair(value, pin, authorized=True)
         p = value["payload"]
         same(p["journal_sha256"], journal_pin, "prepared response belongs to another journal")
         same(p["changed_test_report_sha256"], report_pin, "prepared response belongs to another changed-test report")
@@ -212,10 +211,8 @@ def read(root, pin, *, authorized=False):
         gate.fields(item, batch.ITEM_FIELDS)
         same(gate.digest(item), row["item_sha256"], "batch input item canonical digest differs")
         same(gate.digest(declared), row["roster_entry_sha256"], "batch input roster digest differs")
-        for key, field in zip(batch.ITEM_FIELDS[:-1], batch.PIN_FIELDS[:-1]):
-            same(item[key]["sha256"], declared[field], "batch input item pin roster differs")
-        same(gate.digest(item["response_input"]), declared["response_input_sha256"],
-             "batch input explicit response digest differs")
+        batch._compact_item(declared, item, journal_pin=p["journal_sha256"],
+                            report_pin=p["changed_test_report_sha256"], identity=p["identity"])
         items.append(item)
         raws.append(directory._json(item))
     # Rebuild the exact manifest from retained members. This checks only

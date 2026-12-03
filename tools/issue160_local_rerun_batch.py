@@ -124,31 +124,68 @@ def _size(item):
     return size
 
 
-def _item(row, item, report, report_pin, journal_pin):
+def _evidence_links(p, local, local_pin, receipt, receipt_pin, plan, plan_pin):
+    l = gate.open_envelope(local, inspect.SCHEMA, local_pin)
+    r = gate.open_envelope(receipt, rerun.SCHEMA, receipt_pin)
+    q = gate.open_envelope(plan, selection.PLAN, plan_pin)
+    for obj in (l, r, q):
+        same(obj["identity"], p["identity"], "returned item candidate identity differs")
+        same(obj["candidate_tree_sha256"], p["candidate_tree_sha256"], "returned item candidate tree differs")
+        same(obj["changed_test_report_sha256"], p["changed_test_report_sha256"],
+             "returned item changed-test report differs")
+    same(l["local_rerun_sha256"], receipt_pin, "returned item inspection receipt differs")
+    same(l["rerun_plan_sha256"], plan_pin, "returned item inspection plan differs")
+    same(r["rerun_plan_sha256"], plan_pin, "returned item receipt plan differs")
+    for obj, flags in ((l, inspect.FLAGS), (r, rerun.FLAGS), (q, selection.FLAGS)):
+        gate.require(all(obj[key] is False for key in flags)
+                     and obj["private_custody_required"] is True
+                     and obj["independent_review_required"] is True
+                     and type(obj["closed_task_count"]) is int and obj["closed_task_count"] == 0
+                     and type(obj["closed_requirement_count"]) is int and obj["closed_requirement_count"] == 0,
+                     "returned item evidence claims unestablished authority")
+    return l, r, q
+
+
+def _compact_item(row, item, *, journal_pin, report_pin, identity=None):
+    """Check compact response and evidence commitments, without native replay.
+
+    A retained structurally consistent item may still be forged. This
+    helper deliberately does not attest execution or replace _item's
+    projection against the original report and subsequent native replay.
+    """
     gate.fields(item, ITEM_FIELDS)
     h, response, value = (item[key] for key in ("handoff", "response", "supplement"))
     hp, rp, sp = (row[key] for key in ("handoff_sha256", "response_sha256", "supplement_sha256"))
     p, reviewer, _ = supplement._header(value, sp, h, hp)
     same(p["journal_sha256"], journal_pin, "local batch item journal differs")
     same(p["changed_test_report_sha256"], report_pin, "local batch item report differs")
+    if identity is not None:
+        same(p["identity"], identity, "local batch item identity differs")
     for key in ("inspection_sha256", "local_rerun_sha256", "rerun_plan_sha256"):
         same(p[key], row[key], "local batch evidence commitment differs")
     same(gate.digest(item["response_input"]), row["response_input_sha256"],
          "local batch explicit response input differs")
     local, receipt, plan = (item[key] for key in ("inspection", "receipt", "rerun_plan"))
     lp, rr, pp = (row[key] for key in ("inspection_sha256", "local_rerun_sha256", "rerun_plan_sha256"))
-    gate.open_envelope(local, inspect.SCHEMA, lp)
-    gate.open_envelope(receipt, rerun.SCHEMA, rr)
-    gate.open_envelope(plan, selection.PLAN, pp)
+    _evidence_links(p, local, lp, receipt, rr, plan, pp)
     gate.open_envelope(response, handoff.RESPONSE, rp)
+    expected = supplement.seal_response(value, sp, h, hp, reviewer, item["response_input"], authorized=True)
+    same(expected, response, "local batch response does not reproduce")
+    return p, (local, lp, receipt, rr, plan, pp)
+
+
+def _item(row, item, report, report_pin, journal_pin):
+    p, local_inputs = _compact_item(row, item, journal_pin=journal_pin, report_pin=report_pin,
+                                     identity=report["payload"]["identity"])
+    h, response, value = (item[key] for key in ("handoff", "response", "supplement"))
+    hp, sp = row["handoff_sha256"], row["supplement_sha256"]
+    local, lp, *_ = local_inputs
     chosen = [{"path": entry["path"], "task_id": entry["task_id"]} for entry in p["associations"]]
     projected = supplement._project(h, hp, local, lp, report, report_pin, chosen)
     same(projected, value, "local batch supplement does not reproduce")
-    expected = supplement.seal_response(value, sp, h, hp, reviewer, item["response_input"], authorized=True)
-    same(expected, response, "local batch response does not reproduce")
     return {
         "handoff": h, "response": response,
-        "local_inputs": (local, lp, receipt, rr, plan, pp),
+        "local_inputs": local_inputs,
         "association_ids": [entry["association_id"] for entry in p["associations"]],
         "paths": sorted({entry["path"] for entry in p["associations"]}),
         "tasks": sorted({entry["task_id"] for entry in p["associations"]}),
