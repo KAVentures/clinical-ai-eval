@@ -139,12 +139,26 @@ original changed-test report.
 batch_args=(
   "${native_args[@]}" "${common[@]}"
   --archives "$PYTEST_ARCHIVE_DIR"
-  --batch-plan "$BATCH_DIR/batch-plan.json" --batch-plan-sha256 "$BATCH_PLAN_PIN"
-  --responses "$BATCH_DIR/responses"
+  --input-directory "$BATCH_DIR" --input-manifest-sha256 "$BATCH_MANIFEST_PIN"
 )
 python -m tools.issue160_local_rerun_batch capture \
   "${batch_args[@]}" --output "$NEW_BATCH_PROPOSAL"
 ```
+
+The recommended published-directory input mode verifies the complete
+retained directory against its independent manifest digest on every
+capture, verify and snapshot invocation. It verifies exact member
+bytes, canonical response/evidence commitments, and the original
+plan scope before loading native archives. It protects the entire
+input directory against output or candidate snapshot writes.
+
+For backwards compatibility the explicit-input mode accepts the
+three arguments --batch-plan, --batch-plan-sha256 and --responses.
+Use all three together, instead of the published-directory pair,
+when preparing your own independently pinned plan and numbered item
+directory. Do not mix the modes. Explicit mode does not attest a
+published directory manifest. Both modes use the same canonical
+native replay and produce identical proposals for identical inputs.
 
 The native batch requires the exact report, journal, ordered plan,
 all original responses and their evidence pins. It preflights every
@@ -201,7 +215,8 @@ python -m pytest -q \
   tests_unit/test_issue160_local_rerun_handoff_package.py \
   tests_unit/test_issue160_local_rerun_batch.py \
   tests_unit/test_issue160_local_rerun_return.py \
-  tests_unit/test_issue160_local_rerun_batch_directory.py
+  tests_unit/test_issue160_local_rerun_batch_directory.py \
+  tests_unit/test_issue160_local_rerun_operator.py
 ```
 
 Synthetic Git and CI evidence fixtures exercise exact transport,
