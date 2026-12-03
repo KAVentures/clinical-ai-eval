@@ -13,6 +13,8 @@ from pathlib import Path
 import sys
 
 from . import issue160_ci_pytest_matrix as tested
+from . import issue160_changed_test_rerun_plan as selection
+from . import issue160_local_focused_test_rerun as rerun
 from . import issue160_integration_gate as gate
 from . import issue160_local_rerun_handoff as supplement
 from . import issue160_local_rerun_inspection as inspect
@@ -136,8 +138,8 @@ def _item(row, item, report, report_pin, journal_pin):
     local, receipt, plan = (item[key] for key in ("inspection", "receipt", "rerun_plan"))
     lp, rr, pp = (row[key] for key in ("inspection_sha256", "local_rerun_sha256", "rerun_plan_sha256"))
     gate.open_envelope(local, inspect.SCHEMA, lp)
-    gate.open_envelope(receipt, inspect.rerun.SCHEMA, rr)
-    gate.open_envelope(plan, inspect.selection.PLAN, pp)
+    gate.open_envelope(receipt, rerun.SCHEMA, rr)
+    gate.open_envelope(plan, selection.PLAN, pp)
     gate.open_envelope(response, handoff.RESPONSE, rp)
     chosen = [{"path": entry["path"], "task_id": entry["task_id"]} for entry in p["associations"]]
     projected = supplement._project(h, hp, local, lp, report, report_pin, chosen)
@@ -277,6 +279,8 @@ def _read_items(root, count):
     directory = Path(root)
     gate.require(directory.is_dir() and not directory.is_symlink(),
                  "private local batch response directory required")
+    gate.require(type(count) is int and 1 <= count <= batch.MAX_RESPONSES,
+                 "invalid local batch directory item count")
     names = ["response-%03d.json" % index for index in range(1, count + 1)]
     found = {}
     total = 0
