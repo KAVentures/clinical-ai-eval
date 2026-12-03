@@ -102,6 +102,7 @@ def _header(receipt, pin, plan, plan_pin, report, report_pin):
     gate.require(isinstance(sources, list) and len(sources) == p["selected_path_count"],
                  "selected source commitments differ")
     same([row["path"] for row in sources], p["selected_paths"], "selected source roster differs")
+    total = 0
     for row in sources:
         gate.fields(row, ("path", "git_entry", "size_bytes", "source_sha256"))
         entry = gate._entry(row["git_entry"], "sha1")
@@ -110,6 +111,8 @@ def _header(receipt, pin, plan, plan_pin, report, report_pin):
         size = row["size_bytes"]
         gate.require(type(size) is int and 0 <= size <= rerun.MAX_TEST_SOURCE_BYTES,
                      "invalid selected source size")
+        total += size
+        gate.require(total <= rerun.MAX_TOTAL_TEST_SOURCE_BYTES, "aggregate selected test source budget exceeded")
         gate._digest(row["source_sha256"])
     return p
 
