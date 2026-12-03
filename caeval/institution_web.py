@@ -153,6 +153,7 @@ def _dashboard(directory, actor):
         body += "<p><a href='/lifecycle-monitor'>Clinical AI lifecycle monitoring</a></p>"
     if role in ("admin","operator"):
         body += "<p><a href='/diagnostic-imaging'>Diagnostic imaging research</a></p>"
+        body += "<p><a href='/protected-replay'>Protected research replay evidence</a></p>"
         body += "<p><a href='/rag-trace'>Synthetic RAG context rehearsal</a></p>"
     if role in ("admin","operator","observer","reviewer"):
         body += "<p><a href='/hospital-referral'>Hospital-specific referral policy</a></p>"
@@ -164,6 +165,8 @@ def _dashboard(directory, actor):
         body += "<p><a href='/validation'>Prospective validation cohorts</a></p>"
         body += "<p><a href='/patient-review'>Patient transcript physician review</a></p>"
         body += "<p><a href='/world-review'>Patient-world validity review</a></p>"
+    if role in ("admin","operator","reviewer"):
+        body += "<p><a href='/protected-audit'>Protected physician audit research</a></p>"
     if role == "reviewer":
         body += "<p><a href='/my-independent-reviews'>My independent reviews</a></p>"
         body += "<h2>Assigned blinded reviews</h2>"
@@ -216,10 +219,15 @@ def _review_page(doc, actor):
 
 
 class InstitutionApp:
-    def __init__(self, directory, origin, *, identity=None):
+    def __init__(self, directory, origin, *, identity=None, protected_source_root=None):
         self.identity = identity
         self.directory = Path(directory).resolve()
         buyer.load(self.directory)
+        # Trusted server configuration, never a request-controlled path.
+        if protected_source_root is not None:
+            from . import oversight_source_projection
+            protected_source_root=oversight_source_projection.private_root(self.directory,protected_source_root)
+        self.protected_source_root=protected_source_root
         parsed = urllib.parse.urlsplit(origin)
         if (parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password
                 or parsed.path not in ("", "/") or parsed.query or parsed.fragment
@@ -286,6 +294,36 @@ class InstitutionApp:
                 else:
                     self.identity.logout(self.directory,env,token)
                 return respond("303 See Other",extra=[("Location","/login"),("Set-Cookie",COOKIE+"=; Max-Age=0; Secure; HttpOnly; SameSite=Strict; Path=/")])
+            if path in ("/protected-audit","/protected-audit-review","/protected-audit-packet","/protected-audit-submit","/protected-audit-source","/protected-audit-source-verdict"):
+                from . import oversight_native_audit_web as protected_audit
+                if method=="GET":
+                    kind,body=protected_audit.read(self.directory,actor,path,_query(env))
+                    if kind=="packet":
+                        return respond("200 OK",body,
+                            extra=[("Content-Disposition",'attachment; filename="protected-audit-own-packet.json"')],
+                            content_type="application/json; charset=utf-8")
+                    return respond("200 OK",body)
+                form=_form(env)
+                _csrf(actor,form)
+                if path==protected_audit.SOURCE:
+                    return respond("200 OK",protected_audit.source_page(self.directory,actor,form,self.protected_source_root))
+                location=(protected_audit.source_verdict(self.directory,actor,form)
+                          if path==protected_audit.SOURCE_VERDICT else
+                          protected_audit.submit(self.directory,actor,path,form))
+                return respond("303 See Other",extra=[("Location",location)])
+            if path in ("/protected-replay","/protected-replay-coverage","/protected-replay-scope","/protected-replay-withdraw","/protected-replay-publish","/protected-replay-retract"):
+                from . import oversight_institution_routes as protected_replay
+                access.require(actor,"admin","operator")
+                if method=="GET":
+                    return respond("200 OK",protected_replay.read(self.directory,actor,path,_query(env)))
+                form=_form(env)
+                _csrf(actor,form)
+                kind,body=protected_replay.write(self.directory,actor,path,form)
+                if kind=="scope":
+                    return respond("200 OK",body,
+                        extra=[("Content-Disposition",'attachment; filename="protected-replay-scope.json"')],
+                        content_type="application/json; charset=utf-8")
+                return respond("303 See Other",extra=[("Location",body)])
             if path=="/retention" and method=="GET":
                 from . import institution_retention_web as retention_web
                 access.require(actor,"admin")
@@ -1238,8 +1276,8 @@ class QuietHandler(WSGIRequestHandler):
         pass
 
 
-def serve(directory,origin,port=8767):
-    app=InstitutionApp(directory,origin)
+def serve(directory,origin,port=8767,*,protected_source_root=None):
+    app=InstitutionApp(directory,origin,protected_source_root=protected_source_root)
     # Reference local gateway only; TLS terminates at approved reverse proxy.
     with make_server("127.0.0.1",port,app,handler_class=QuietHandler) as server:
         server.serve_forever()

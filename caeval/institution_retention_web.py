@@ -21,6 +21,26 @@ def render(directory,actor):
         body+="<label><input type='checkbox' name='hold_"+esc(ident)+"' value='yes'"+(" checked" if ident in p.get("synthetic_holds",[]) else "")+"> "+esc(ident)+"</label>"
     body+="<label>Governance rationale<textarea name='rationale' required maxlength='2000'></textarea></label>"
     body+="<label><input type='checkbox' name='confirm' value='yes' required> Approve this explicit policy revision and hold inventory.</label><button>Approve retention policy</button></form>"
+    replay=data["protected_replay_metadata"]
+    body+=("<h2>Protected research replay metadata</h2><p>"+esc(replay["association_count"])+
+        " associations and "+esc(replay["event_count"])+" history events retained. Not eligible for automatic deletion. External source packages are not included in this store.</p>")
+    audit=data["protected_audit_metadata"]
+    body+=("<h2>Protected physician audit research</h2><p>"+esc(audit["study_count"])+
+        " studies and "+esc(audit["event_count"])+" history events retained. Not eligible for automatic deletion. External source cases are not included in this store.</p>")
+    sources=data["protected_source_metadata"]
+    body+=("<h2>Protected source delivery metadata</h2><p>"+esc(sources["study_count"])+
+        " source-bound studies and "+esc(sources["first_delivery_count"])+" first-delivery receipts retained. External source bytes are not checked by this view.</p>")
+    registration=data["protected_registration_metadata"]
+    body+=("<h2>Prospective protected study registrations</h2><p>"+esc(registration["registration_count"])+
+        " immutable registration receipts retained. External portable lock custody is separate.</p>")
+    custody=data["protected_custody_review_metadata"]
+    body+="<h2>Protected independent custody reviews</h2><p>"+esc(custody["registration_count"])+" registered plans, "+esc(custody["report_count"])+" admitted reports and "+esc(custody["withdrawal_count"])+" evidence-linked withdrawals retained. No automatic deletion; external source packages remain in separate custody.</p>"
+    holds=data["protected_custody_hold_metadata"]
+    body+="<p>"+esc(holds["event_count"])+" custody hold events and "+esc(holds["active_hold_count"])+" undismissed concerns retained. Historical concerns can remain undismissed after terminal withdrawal.</p>"
+    federations=data["protected_federation_lock_metadata"]
+    body+="<h2>Protected federation lock registrations</h2><p>"+esc(federations["registration_count"])+" registrations, "+esc(federations["consumed_count"])+" linked; no automatic deletion.</p>"
+    releases=data["protected_committee_release_metadata"]
+    body+="<h2>Protected committee release history</h2><p>"+esc(releases["release_count"])+" releases and "+esc(releases["retraction_count"])+" retractions retained.</p>"
     body+="<h2>Policy history</h2>"
     for row in reversed(data["history"]):
         body+="<p>"+esc(row["id"])+" · "+esc(row["policy"]["approved_by"])+"</p>"
