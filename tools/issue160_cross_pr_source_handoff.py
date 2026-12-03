@@ -112,7 +112,8 @@ def _delta(before, after):
     }
 
 
-def capture(repository, previous, previous_pin, current, current_pin, *, authorized=False):
+def _capture_components(repository, previous, previous_pin, current, current_pin, *, authorized=False):
+    """Return the handoff and the exact native audits used to construct it."""
     gate.require(authorized is True, "explicit private source custody authorization required")
     old, new = _pinned(previous, previous_pin), _pinned(current, current_pin)
     gate.require(old["candidate_pr"] != new["candidate_pr"],
@@ -178,7 +179,12 @@ def capture(repository, previous, previous_pin, current, current_pin, *, authori
     }
     receipt = gate.seal(SCHEMA, payload)
     gate.require(len(gate.canonical(receipt)) < gate.MAX_DOC_BYTES, "handoff receipt exceeds limit")
-    return receipt
+    return receipt, first, second
+
+
+def capture(repository, previous, previous_pin, current, current_pin, *, authorized=False):
+    return _capture_components(repository, previous, previous_pin, current, current_pin,
+                               authorized=authorized)[0]
 
 
 def verify(receipt, pin, repository, previous, previous_pin, current, current_pin, *, authorized=False):
