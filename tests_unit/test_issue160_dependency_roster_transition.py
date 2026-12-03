@@ -449,3 +449,45 @@ def test_transition_is_invariant_to_roster_order(refreshed):
     old["branches"].reverse()
     new["branches"].reverse()
     assert snapshot(root, old, new) == expected
+
+
+
+@pytest.mark.parametrize("kind", ["expanded_count", "omitted_count", "proposal_count", "reason",
+                                  "tip_count", "tip_state", "residual", "duplicate_path", "closure",
+                                  "top_count", "relation_counts"])
+def test_compact_transition_checks_retained_denominators_without_git(refreshed, monkeypatch, kind):
+    root, old, new = refreshed
+    value = snapshot(root, old, new)
+    assert transition.validate_compact(value, value["sha256"]) == value["payload"]
+
+    def edit(p):
+        row = p["branches"][0]
+        if kind == "expanded_count":
+            row["expanded_changed_path_count"] += 1
+        elif kind == "omitted_count":
+            row["unchanged_observation_path_count"] += 1
+        elif kind == "proposal_count":
+            row["proposal_transition_counts"]["unchanged"] += 1
+        elif kind == "reason":
+            row["changed_paths"][0]["reasons"] = []
+        elif kind == "tip_count":
+            row["tip_delta_path_count"] = 0
+        elif kind == "tip_state":
+            tip = next(item["tip_delta"] for item in row["changed_paths"] if item["tip_delta"] is not None)
+            tip["current_candidate_state"] = "matches_previous_tip"
+        elif kind == "residual":
+            counter = row["previous_proposal_on_previous_candidate_counts"]
+            counter["matches_proposal"] -= 1
+            counter["different_from_both"] += 1
+        elif kind == "duplicate_path":
+            row["changed_paths"][1]["path"] = row["changed_paths"][0]["path"]
+        elif kind == "closure":
+            row["dependency_closed"] = True
+        elif kind == "top_count":
+            p["relevant_source_reference_count"] += 1
+        else:
+            p["retained_head_relation_counts"]["forward"] += 1
+    altered = reseal(value, edit)
+    monkeypatch.setattr(gate, "Git", lambda *a: pytest.fail("compact validation accessed Git"))
+    with pytest.raises(ValueError):
+        transition.validate_compact(altered, altered["sha256"])
