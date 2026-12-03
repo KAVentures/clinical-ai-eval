@@ -9,6 +9,7 @@ new supplement and reviewer response. No test is executed by this module.
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 import sys
 
 from . import issue160_ci_pytest_matrix as tested
@@ -439,9 +440,15 @@ def main(argv=None):
     a = parser().parse_args(argv)
     try:
         protected = () if a.action == "seal-response" else (a.repository, a.events, a.archives)
-        if a.action in ("prepare-snapshot", "verify-snapshot"):
+        if a.action == "verify-snapshot":
             protected = (*protected, a.candidate_directory)
         target = bundle._target(a.output, *protected)
+        if a.action == "prepare-snapshot":
+            candidate = snapshot._new_directory(a.candidate_directory, a.repository, a.events, a.archives)
+            resolved, receipt_path = candidate.resolve(), Path(target).resolve()
+            gate.require(receipt_path != resolved and resolved not in receipt_path.parents
+                         and receipt_path not in resolved.parents,
+                         "snapshot receipt must be outside candidate directory")
         h = gate.read_json(a.handoff)
         if a.action == "seal-response":
             result = seal_response(gate.read_json(a.supplement), a.supplement_sha256,
@@ -467,8 +474,6 @@ def main(argv=None):
                     else:
                         # Candidate-directory writes happen only after the supplement,
                         # ordinary response and native import independently reproduce.
-                        if a.action == "prepare-snapshot":
-                            snapshot._new_directory(a.candidate_directory, a.repository, a.events, a.archives)
                         computed = prepare_snapshot(gate.read_json(a.proposal), a.proposal_sha256,
                                                     *response, **kwargs)
                         result, events_ = computed
