@@ -8,7 +8,6 @@ unchanged. No keyed item identities are copied into the derived report.
 from __future__ import annotations
 
 import argparse
-from collections import Counter, defaultdict
 import hashlib
 import sys
 
@@ -210,7 +209,7 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="action", required=True)
     for action in ("capture", "verify"):
         command = sub.add_parser(action)
-        for key in ("identity-profile", "identity-profile-sha256", "timing-profile",
+        for key in ("repository", "identity-profile", "identity-profile-sha256", "timing-profile",
                     "timing-profile-sha256", "event-report", "event-report-sha256", "output"):
             command.add_argument("--" + key, required=True)
         command.add_argument("--confirm-private-custody", required=True, action="store_true")
@@ -219,15 +218,14 @@ def main(argv=None):
             command.add_argument("--report-sha256", required=True)
     a = parser.parse_args(argv)
     try:
-        # Never overwrite existing files; protect the source checkout by
-        # using an explicit repository-independent new private location.
+        target = bundle._target(a.output, a.repository)
         inputs = (gate.read_json(a.identity_profile), a.identity_profile_sha256,
                   gate.read_json(a.timing_profile), a.timing_profile_sha256,
                   bundle._read_regular(a.event_report, events.MAX_XML_BYTES), a.event_report_sha256)
         auth = a.confirm_private_custody
         value = (capture(*inputs, authorized=auth) if a.action == "capture" else
                  verify(gate.read_json(a.report), a.report_sha256, *inputs, authorized=auth))
-        gate.write_json(a.output, value)
+        gate.write_json(target, value)
         print(value["sha256"])
         return 0
     except (OSError, ValueError, RuntimeError, TypeError, KeyError, AttributeError, RecursionError):
