@@ -187,9 +187,23 @@ def capture(repository, roster, roster_pin):
         row = _summarize(branch, fork, changes, git, main, candidate)
         row.update(fork_tree_sha256=gate._tree_digest(fork_tree), head_tree_sha256=gate._tree_digest(head_tree))
         rows.append(row)
+    return _report(frozen, roster_pin, main_tree, candidate_tree, rows)
+
+
+def _report(frozen, roster_pin, main_tree, candidate_tree, rows):
+    """Seal the canonical audit from native tree observations.
+
+    Internal callers must obtain rows through exact Git reads and the
+    canonical delta/summarizer; this is not a public metadata-only verifier.
+    Sharing this projection preserves the existing receipt schema.
+    """
+    same([row["number"] for row in rows], [row["number"] for row in frozen["branches"]],
+         "dependency branch report roster differs")
+    reference_count = sum(row["changed_path_count"] for row in rows)
+    require(reference_count <= MAX_REFERENCES, "branch source reference limit exceeded")
     shared, prefix = _overlap(rows)
     result = gate.seal(REPORT, {"issue": 160, "repository": REPOSITORY, "roster_sha256": roster_pin,
-        "candidate_pr": frozen["candidate_pr"], "main_commit": main, "candidate_commit": candidate,
+        "candidate_pr": frozen["candidate_pr"], "main_commit": frozen["main_commit"], "candidate_commit": frozen["candidate_commit"],
         "main_tree_sha256": gate._tree_digest(main_tree), "candidate_tree_sha256": gate._tree_digest(candidate_tree),
         "scope_note": frozen["scope_note"], "branch_count": len(rows), "source_reference_count": reference_count,
         "branches": rows, "shared_proposal_paths": shared, "file_directory_proposal_overlaps": prefix,

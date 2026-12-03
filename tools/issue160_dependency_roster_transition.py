@@ -78,15 +78,21 @@ def _root(git, value, cache):
     }
 
 
-def _branch(git, row, roots, cache):
+def _branch(git, row, roots, cache, local_cache, include_audit):
     if row is None:
-        return None, None, None
+        return None, None, None, None
     base, head = (git.commit(row[key]) for key in ("base_commit", "head_commit"))
     fork = audit._merge_base(git, base, head)
     # Only the main/candidate trees are shared across branches. Per-branch
     # head/fork trees are discarded after the transition is projected.
-    f = cache[fork] if fork in cache else git.tree(fork)
-    h = f if fork == head else cache[head] if head in cache else git.tree(head)
+    def read(oid):
+        if oid in cache:
+            return cache[oid]
+        if oid not in local_cache:
+            local_cache[oid] = git.tree(oid)
+        return local_cache[oid]
+
+    f, h = read(fork), read(head)
     snapshot = {
         **row,
         "fork_commit": fork,
@@ -98,7 +104,13 @@ def _branch(git, row, roots, cache):
         "fork_path_count": len(f),
         "head_path_count": len(h),
     }
-    return snapshot, f, h
+    audit_row = None
+    if include_audit:
+        changes = audit._delta(f, h, cache[roots["main_commit"]], cache[roots["candidate_commit"]])
+        audit_row = audit._summarize(row, fork, changes, git, roots["main_commit"], roots["candidate_commit"])
+        audit_row.update(fork_tree_sha256=snapshot["fork_tree_sha256"],
+                         head_tree_sha256=snapshot["head_tree_sha256"])
+    return snapshot, f, h, audit_row
 
 
 def _proposal(fork, head, path):
@@ -250,9 +262,12 @@ def _path_rows(old_fork, old_head, new_fork, new_head, old_main, old_candidate,
     }
 
 
-def _branch_transition(git, number, before, after, previous, current, cache, remaining):
-    old, of, oh = _branch(git, before, previous, cache)
-    new, nf, nh = _branch(git, after, current, cache)
+def _branch_transition(git, number, before, after, previous, current, cache, remaining, include_audits):
+    # At most four distinct fork/head trees per branch pair are retained.
+    # This cache is not shared across unrelated dependencies.
+    local_cache = {}
+    old, of, oh, old_audit = _branch(git, before, previous, cache, local_cache, include_audits)
+    new, nf, nh, new_audit = _branch(git, after, current, cache, local_cache, include_audits)
     state = "newly_listed" if old is None else "no_longer_listed" if new is None else "retained"
     metadata = None if state != "retained" else [
         key for key in ("title", "draft", "base_ref", "base_commit", "head_commit")
@@ -263,7 +278,7 @@ def _branch_transition(git, number, before, after, previous, current, cache, rem
     paths = _path_rows(of, oh, nf, nh, cache[previous["main_commit"]],
                        cache[previous["candidate_commit"]], cache[current["main_commit"]],
                        cache[current["candidate_commit"]], remaining)
-    return {
+    row = {
         "number": number,
         "roster_state": state,
         "previous": old,
@@ -277,9 +292,10 @@ def _branch_transition(git, number, before, after, previous, current, cache, rem
         "supersession_authorized": False,
         "dependency_closed": False,
     }
+    return row, old_audit, new_audit
 
 
-def capture(repository, previous_roster, previous_pin, current_roster, current_pin):
+def _capture(repository, previous_roster, previous_pin, current_roster, current_pin, *, include_audits):
     previous, current = _pinned(previous_roster, previous_pin), _pinned(current_roster, current_pin)
     for key in ("schema", "repository", "issue", "candidate_pr", "object_format"):
         same(previous[key], current[key], "dependency roster transition scope differs")
@@ -291,10 +307,14 @@ def capture(repository, previous_roster, previous_pin, current_roster, current_p
     same(git.object_format, previous["object_format"], "repository object format differs")
     cache = {}
     old_root, new_root = _root(git, previous, cache), _root(git, current, cache)
-    rows, total = [], 0
+    rows, old_rows, new_rows, total = [], [], [], 0
     for number in numbers:
-        row = _branch_transition(git, number, old_index.get(number), new_index.get(number),
-                                 old_root, new_root, cache, audit.MAX_REFERENCES - total)
+        row, old_audit, new_audit = _branch_transition(git, number, old_index.get(number), new_index.get(number),
+                                 old_root, new_root, cache, audit.MAX_REFERENCES - total, include_audits)
+        if old_audit is not None:
+            old_rows.append(old_audit)
+        if new_audit is not None:
+            new_rows.append(new_audit)
         total += row["relevant_path_count"]
         gate.require(total <= audit.MAX_REFERENCES, "dependency transition source reference limit exceeded")
         rows.append(row)
@@ -337,7 +357,24 @@ def capture(repository, previous_roster, previous_pin, current_roster, current_p
         "limitations": list(LIMITATIONS),
     })
     gate.require(len(gate.canonical(result)) <= gate.MAX_DOC_BYTES, "dependency transition exceeds document budget")
-    return result
+    if not include_audits:
+        return result
+    old_source = audit._report(previous, previous_pin, cache[old_root["main_commit"]],
+                               cache[old_root["candidate_commit"]], old_rows)
+    new_source = audit._report(current, current_pin, cache[new_root["main_commit"]],
+                               cache[new_root["candidate_commit"]], new_rows)
+    return result, old_source, new_source
+
+
+def capture(repository, previous_roster, previous_pin, current_roster, current_pin):
+    return _capture(repository, previous_roster, previous_pin, current_roster, current_pin,
+                    include_audits=False)
+
+
+def capture_components(repository, previous_roster, previous_pin, current_roster, current_pin):
+    """Return identical canonical audit receipts and transition from one native tree pass."""
+    return _capture(repository, previous_roster, previous_pin, current_roster, current_pin,
+                    include_audits=True)
 
 
 def verify(value, pin, *inputs):

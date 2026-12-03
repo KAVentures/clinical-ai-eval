@@ -302,9 +302,8 @@ def capture(repository, previous, previous_pin, plan, plan_pin, provider_value, 
     metadata, refreshed = _provider_refresh(plan, plan_pin, previous, previous_pin,
                                             provider_value, provider_pin, export, export_pin,
                                             proposed, proposed_pin)
-    delta = transition.capture(repository, previous, previous_pin, refreshed, proposed_pin)
-    old_source = audit.capture(repository, previous, previous_pin)
-    new_source = audit.capture(repository, refreshed, proposed_pin)
+    delta, old_source, new_source = transition.capture_components(repository, previous, previous_pin,
+                                                                   refreshed, proposed_pin)
     # Both source audits just read exact native Git objects. Reuse the
     # canonical projection without immediately repeating those same reads.
     old_packets, new_packets = packets._project(old_source), packets._project(new_source)
