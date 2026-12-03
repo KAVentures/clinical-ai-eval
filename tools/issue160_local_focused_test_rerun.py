@@ -29,6 +29,7 @@ from . import issue160_retained_pytest_report as junit
 SCHEMA = "issue160-local-focused-test-rerun/1"
 MAX_TIMEOUT = 3600
 MAX_TEST_SOURCE_BYTES = 16 * 1024 * 1024
+MAX_TOTAL_TEST_SOURCE_BYTES = 64 * 1024 * 1024
 STATES = ("completed", "timed_out")
 FLAGS = tuple(sorted(set(selection.FLAGS) - {"rerun_executed"} | {
     "runner_environment_independently_attested",
@@ -59,6 +60,16 @@ def _timeout(value):
 def _clean(git):
     raw = git._run("status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none")
     gate.require(not raw, "trusted rerun checkout must be clean including untracked files")
+    # Git status alone is insufficient if an index entry suppresses
+    # worktree inspection. Reject those flags on every tracked path,
+    # not just the selected tests: imported code can also be modified.
+    raw = git._run("ls-files", "-v", "-z")
+    gate.require(not raw or raw.endswith(b"\0"), "truncated Git index roster")
+    entries = raw[:-1].split(b"\0") if raw else []
+    gate.require(len(entries) <= gate.MAX_PATHS, "Git index roster exceeds limit")
+    for entry in entries:
+        gate.require(entry.startswith(b"H ") and len(entry) > 2,
+                     "rerun checkout has unsupported index flags")
 
 
 def _regular(root, path, entry):
@@ -103,11 +114,15 @@ def _checkout(repository, plan):
     tree = git.tree(identity["checkout_sha"])
     same(gate._tree_digest(tree), p["candidate_tree_sha256"], "rerun complete tree differs")
     sources = []
+    total = 0
     for path in p["selected_paths"]:
         entry = tree.get(path)
         gate.require(entry is not None and entry["type"] == "blob" and entry["mode"] in ("100644", "100755"),
                      "selected rerun path is not a regular Git blob")
-        sources.append(_regular(root, path, entry))
+        source = _regular(root, path, entry)
+        total += source["size_bytes"]
+        gate.require(total <= MAX_TOTAL_TEST_SOURCE_BYTES, "aggregate selected test source budget exceeded")
+        sources.append(source)
     return root, sources
 
 
@@ -190,6 +205,8 @@ def run(repository, plan, plan_pin, report, report_pin, *, timeout=300, authoriz
         event_file = scratch / "events.xml"
         env = _environment(scratch)
         state, status = _execute(_command(paths, event_file, root), root, env, timeout)
+        gate.require((state == "completed" and type(status) is int) or
+                     (state == "timed_out" and status is None), "invalid local process observation")
         # Recheck source even when the subprocess timed out. A mutation
         # is a hard failure, not a successful rerun observation.
         _, after = _checkout(repository, plan)
