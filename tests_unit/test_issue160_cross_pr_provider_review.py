@@ -1,7 +1,6 @@
 """Exact cross-PR provider scope joins, not provider authentication."""
 import copy
-import subprocess
-import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -249,7 +248,7 @@ def test_resealed_comparison_does_not_replace_native_and_provider_replay(ready, 
         review.verify(bad, bad["sha256"], *ready, authorized=True)
 
 
-def test_cli_freeze_capture_and_verify_private_output(ready, tmp_path):
+def test_cli_freeze_capture_and_verify_private_output(ready, tmp_path, capsys):
     root, plan, pin, native_plan, accepted, pair, old, new, left, right = ready
     docs = {"native-plan": native_plan, "native-acceptance": accepted, "handoff": pair}
     for side, triple in (("previous", left), ("current", right)):
@@ -273,9 +272,9 @@ def test_cli_freeze_capture_and_verify_private_output(ready, tmp_path):
                          p[side + "_provider"][member + "_sha256"]))
     frozen, report, replay = (tmp_path / name for name in ("plan.json", "report.json", "replay.json"))
     def run(action, target, *extra):
-        return subprocess.run([sys.executable, "-m", "tools.issue160_cross_pr_provider_review",
-                               action, *common, "--output", str(target), *extra],
-                              capture_output=True, text=True, check=False)
+        code = review.main([action, *common, "--output", str(target), *extra])
+        output = capsys.readouterr()
+        return SimpleNamespace(returncode=code, stdout=output.out, stderr=output.err)
     assert run("freeze", frozen, *pins).returncode == 2
     assert not frozen.exists()
     first = run("freeze", frozen, *pins, "--confirm-private-custody")
