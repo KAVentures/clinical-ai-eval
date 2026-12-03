@@ -116,7 +116,7 @@ def _header(value, pin):
     return p, names
 
 
-def _roster(root, names):
+def _roster(root, names, *, manifest=rehearsal.MANIFEST):
     # Inspect the directory itself; do not allow uncommitted scratch,
     # symlinks, extra files or alternate source artifacts.
     gate.require(root.is_dir() and not root.is_symlink(), "private rehearsal directory required")
@@ -129,7 +129,7 @@ def _roster(root, names):
             directory, member = parts
             nested.setdefault(directory, set()).add(member)
             top.add(directory)
-    top.add(rehearsal.MANIFEST)
+    top.add(manifest)
     actual = set()
     for entry in root.iterdir():
         gate.require(entry.name in top and not entry.is_symlink(), "unexpected rehearsal workspace member")
