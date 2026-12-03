@@ -200,12 +200,14 @@ jobs:
 
       - name: Retain installed acceptance receipt
         id: retain_installed_receipt
-        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.installed_acceptance.outcome != 'skipped' }}
+        # The release receipt verifier intentionally rejects non-main PRs.
+        # Stacked PRs still execute all installed acceptance and payload tests.
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && github.base_ref == 'main' && steps.installed_acceptance.outcome != 'skipped' }}
         run: |
           python tools/issue160_ci_evidence.py capture --report /tmp/issue160-acceptance/report.json --receipt-directory /tmp/issue160-acceptance/receipts --output /tmp/issue160-acceptance/manifest.json
 
       - name: Upload installed acceptance evidence
-        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.retain_installed_receipt.outcome == 'success' }}
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && github.base_ref == 'main' && steps.retain_installed_receipt.outcome == 'success' }}
         uses: actions/upload-artifact@v4
         with:
           name: issue160-installed-${{ github.run_id }}-${{ github.run_attempt }}
