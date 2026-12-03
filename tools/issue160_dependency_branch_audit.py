@@ -247,6 +247,101 @@ def retained_roster(payload, object_format):
     })
 
 
+MAX_RETAINED_COMMITS = 8 * MAX_BRANCHES + 8
+MAX_DELTA_REFERENCES = 4 * MAX_REFERENCES
+MAX_DELTA_COMPARISONS = 16 * MAX_REFERENCES
+
+
+class RetainedAncestry:
+    """Check implications of retained assertions, not native Git ancestry.
+
+    Unknown relations stay unknown. Positive observations form a DAG,
+    and negatives must agree with the transitive closure of that DAG.
+    """
+    def __init__(self, object_format, *, maximum=MAX_RETAINED_COMMITS):
+        self.object_format = object_format
+        require(type(maximum) is int and 0 < maximum <= MAX_RETAINED_COMMITS,
+                "invalid retained ancestry node limit")
+        self.maximum = maximum
+        self.nodes = set()
+        self.positive = defaultdict(set)
+        self.negative = set()
+        self.merge_bases = set()
+
+    def _node(self, value):
+        oid = gate._oid(value, self.object_format)
+        if oid not in self.nodes:
+            require(len(self.nodes) < self.maximum, "retained ancestry node budget exceeded")
+            self.nodes.add(oid)
+        return oid
+
+    def assertion(self, ancestor, descendant, observed):
+        ancestor, descendant = self._node(ancestor), self._node(descendant)
+        require(type(observed) is bool, "retained ancestry assertion must be Boolean")
+        if ancestor == descendant:
+            require(observed, "retained commit is not its own ancestor")
+        elif observed:
+            require((ancestor, descendant) not in self.negative,
+                    "contradictory retained ancestry assertions")
+            self.positive[ancestor].add(descendant)
+        else:
+            require(descendant not in self.positive.get(ancestor, ()),
+                    "contradictory retained ancestry assertions")
+            self.negative.add((ancestor, descendant))
+
+    def relation(self, before, after, relation):
+        require(relation in ("identical", "forward", "rewound", "diverged"),
+                "invalid retained ancestry relation")
+        same(relation == "identical", before == after, "retained ancestry relation equality differs")
+        self.assertion(before, after, relation in ("identical", "forward"))
+        self.assertion(after, before, relation in ("identical", "rewound"))
+
+    def merge_base(self, base, head, fork):
+        self.assertion(fork, base, True)
+        self.assertion(fork, head, True)
+        self.merge_bases.add((base, head, fork))
+
+    def finish(self):
+        ordered = sorted(self.nodes)
+        index = {oid: i for i, oid in enumerate(ordered)}
+        indegree = {oid: 0 for oid in ordered}
+        for destinations in self.positive.values():
+            for oid in destinations:
+                indegree[oid] += 1
+        ready = [oid for oid in ordered if indegree[oid] == 0]
+        topology = []
+        while ready:
+            oid = ready.pop()
+            topology.append(oid)
+            for dst in sorted(self.positive.get(oid, ())):
+                indegree[dst] -= 1
+                if indegree[dst] == 0:
+                    ready.append(dst)
+        require(len(topology) == len(ordered), "retained ancestry contains a directed cycle")
+        # A bounded bitset per node avoids repeated graph walks.
+        reachable = {}
+        for oid in reversed(topology):
+            mask = 1 << index[oid]
+            for dst in self.positive.get(oid, ()):
+                mask |= reachable[dst]
+            reachable[oid] = mask
+
+        def reaches(a, b):
+            return bool(reachable[a] & (1 << index[b]))
+
+        for a, b in self.negative:
+            require(not reaches(a, b), "retained negative ancestry contradicts a positive path")
+        for base, head, fork in self.merge_bases:
+            require(not reaches(base, head) or fork == base,
+                    "retained merge base contradicts known base ancestry")
+            require(not reaches(head, base) or fork == head,
+                    "retained merge base contradicts known head ancestry")
+            for other in ordered:
+                if other != fork and reaches(fork, other):
+                    require(not (reaches(other, base) and reaches(other, head)),
+                            "retained merge base has a known better common ancestor")
+
+
 class RetainedEntries:
     """Check consistency of partial observations of immutable Git trees.
 
@@ -262,6 +357,9 @@ class RetainedEntries:
         self.entries = {}
         self.path_counts = {}
         self.count = 0
+        self.ancestry = RetainedAncestry(object_format)
+        self.deltas = {}
+        self.delta_references = 0
 
     def tree(self, commit, digest, path_count=None):
         commit = gate._oid(commit, self.object_format)
@@ -294,12 +392,50 @@ class RetainedEntries:
             require(self.count <= self.maximum, "retained source observation budget exceeded")
             known[path] = entry
 
+    def delta(self, before, after, paths):
+        """Check a claimed complete delta against retained observations only."""
+        require(before in self.digests and after in self.digests, "retained delta lacks tree commitment")
+        a, b = self.digests[before], self.digests[after]
+        names = [gate._path(path) for path in paths]
+        require(len(names) <= MAX_REFERENCES and names == sorted(set(names)),
+                "invalid retained delta path roster")
+        require(bool(names) == (a != b), "retained delta/tree digest equality differs")
+        left, right = self.entries.get(a, {}), self.entries.get(b, {})
+        for path in names:
+            require(path in left and path in right and left[path] != right[path],
+                    "retained delta path lacks distinct endpoint entries")
+        key = tuple(sorted((a, b)))
+        roster = frozenset(names)
+        if key in self.deltas:
+            require(self.deltas[key] == roster, "same retained tree pair has contradictory delta rosters")
+        else:
+            self.delta_references += len(roster)
+            require(self.delta_references <= MAX_DELTA_REFERENCES, "retained delta reference budget exceeded")
+            self.deltas[key] = roster
+
+    def _finish_deltas(self):
+        comparisons = 0
+        for (a, b), paths in self.deltas.items():
+            left, right = self.entries.get(a, {}), self.entries.get(b, {})
+            if a in self.path_counts and b in self.path_counts:
+                balance = sum((right[path] is not None) - (left[path] is not None) for path in paths)
+                same(self.path_counts[b] - self.path_counts[a], balance,
+                     "retained delta does not reconcile endpoint path counts")
+            small, large = (left, right) if len(left) <= len(right) else (right, left)
+            comparisons += len(small)
+            require(comparisons <= MAX_DELTA_COMPARISONS, "retained delta comparison budget exceeded")
+            for path, entry in small.items():
+                if path in large and entry != large[path]:
+                    require(path in paths, "known changed tree entry omitted from retained delta")
+
     def finish(self):
+        self.ancestry.finish()
         for digest, entries in self.entries.items():
             present = {path for path, entry in entries.items() if entry is not None}
             require(len(present) <= self.path_counts.get(digest, gate.MAX_PATHS),
                     "retained tree present path budget exceeded")
             require(not any(gate._paths(present)), "retained tree contains file/directory collision")
+        self._finish_deltas()
 
 
 def _retained_branch(row, payload, object_format, observed):
@@ -322,6 +458,9 @@ def _retained_branch(row, payload, object_format, observed):
             "identical candidate/head cannot lack ancestry")
     require(not row["head_is_ancestor_of_main"] or row["head_is_ancestor_of_candidate"],
             "retained main ancestor absent from descendant candidate")
+    observed.ancestry.merge_base(base, head, fork)
+    observed.ancestry.assertion(head, main, row["head_is_ancestor_of_main"])
+    observed.ancestry.assertion(head, candidate, row["head_is_ancestor_of_candidate"])
     require(row["semantic_review_still_required"] is True and row["supersession_authorized"] is False,
             "retained branch claims review authority")
     paths = row["paths"]
@@ -347,6 +486,7 @@ def _retained_branch(row, payload, object_format, observed):
         same(path["candidate_state"], _state(before, proposal, path["candidate_entry"]),
              "retained candidate source state differs")
     same(names, sorted(set(names)), "retained source path order or identity differs")
+    observed.delta(fork, head, names)
     for side in ("main", "candidate"):
         counts = _counts(paths, side + "_state")
         same(row[side + "_counts"], counts, "retained source state denominator differs")
@@ -381,6 +521,7 @@ def validate_retained(value, pin, object_format, *, observed=None):
         same(observed.object_format, object_format, "retained source object format differs")
     observed.tree(p["main_commit"], p["main_tree_sha256"])
     observed.tree(p["candidate_commit"], p["candidate_tree_sha256"])
+    observed.ancestry.assertion(p["main_commit"], p["candidate_commit"], True)
     total = 0
     for row in rows:
         _retained_branch(row, p, object_format, observed)
