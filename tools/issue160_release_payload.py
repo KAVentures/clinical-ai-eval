@@ -1,0 +1,421 @@
+"""Read-only application wheel source and installed-payload comparison.
+
+This is deliberately not a package installer, runtime attestation, dependency
+verifier, SBOM, or clinical/deployment gate. Run from independently trusted
+review tools, with the approved wheelhouse and stopped, IT-controlled release.
+The candidate package is never imported or executed by this module.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import csv
+import email.parser
+import hashlib
+import io
+import os
+from pathlib import Path
+import re
+import stat
+import sys
+import zipfile
+
+SCHEMA = "issue160-application-payload/1"
+MAX_FILES = 12000
+MAX_FILE_BYTES = 64 * 1024 * 1024
+MAX_TOTAL_BYTES = 512 * 1024 * 1024
+MAX_PATH = 1024
+PACKAGE_ROOTS = ("caeval", "targets")
+RUNTIME_SUFFIXES = {"tests": (".yaml",), "configs": (".toml",),
+                    "prompts": (".txt",), "schemas": (".json",),
+                    "casepacks": (".py", ".json")}
+GENERATED_METADATA = frozenset(("RECORD", "INSTALLER", "REQUESTED", "direct_url.json"))
+FLAGS = ("clinical_validation", "merge_authorized", "deployment_authorized",
+         "installed_runtime_integrity_verified", "dependency_integrity_verified",
+         "build_reproducibility_established", "wheel_authenticity_established",
+         "concurrent_mutation_protection_established")
+HEX = re.compile(r"[0-9a-f]{64}\Z")
+OID = re.compile(r"[0-9a-f]{40}\Z")
+
+
+class PayloadError(ValueError):
+    """Unsupported, malformed or unavailable application payload."""
+
+
+def require(condition, message):
+    if not condition:
+        raise PayloadError(message)
+
+
+def _path(value):
+    require(isinstance(value, str) and 0 < len(value) <= MAX_PATH and
+            all(32 <= ord(c) < 127 for c in value) and "\\" not in value and ":" not in value,
+            "unsupported application payload path")
+    require(all(p not in ("", ".", "..") and p.casefold() != ".git" and
+                not p.endswith((".", " ")) for p in value.split("/")), "unsafe application payload path")
+    return value
+
+
+def _digest(value):
+    require(isinstance(value, str) and HEX.fullmatch(value), "invalid SHA-256 pin")
+    return value
+
+
+def _oid(value):
+    require(isinstance(value, str) and OID.fullmatch(value), "invalid Git blob pin")
+    return value
+
+
+def _source_target(path):
+    """Exact audited build layout; new file kinds require explicit review."""
+    if path == "selection_rules.yaml":
+        return "caeval/_data/" + path
+    parts = path.split("/")
+    if len(parts) < 2:
+        return None
+    if parts[0] in PACKAGE_ROOTS:
+        require("_data" not in parts and "__pycache__" not in parts and path.endswith(".py"),
+                "unsupported tracked application package file")
+        return path
+    if parts[0] in RUNTIME_SUFFIXES:
+        if "private_qualification" in parts or "__pycache__" in parts:
+            return None
+        require(path.endswith(RUNTIME_SUFFIXES[parts[0]]), "unsupported tracked runtime data file")
+        return "caeval/_data/" + path
+    return None
+
+
+def expected_sources(tree):
+    """Map the pinned Git tree's selected regular source blobs to wheel paths."""
+    require(isinstance(tree, dict), "complete pinned Git tree required")
+    rows = {}
+    folded = set()
+    for path, entry in sorted(tree.items()):
+        target = _source_target(path)
+        if target is None:
+            continue
+        target = _path(target)
+        require(isinstance(entry, dict) and entry.get("type") == "blob" and
+                entry.get("mode") in ("100644", "100755"), "application source must be a regular Git blob")
+        require(target.casefold() not in folded, "colliding application source paths")
+        folded.add(target.casefold())
+        rows[target] = {"source_path": _path(path), "git_blob_sha1": _oid(entry.get("oid"))}
+        require(len(rows) <= MAX_FILES, "application source roster exceeds limit")
+    require({"caeval/__init__.py", "targets/__init__.py", "caeval/_data/selection_rules.yaml"} <= set(rows),
+            "required application sources absent")
+    return rows
+
+
+def _hashes(raw):
+    return {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
+            "git_blob_sha1": hashlib.sha1(("blob %d\0" % len(raw)).encode("ascii") + raw).hexdigest()}
+
+
+def _regular_open(path):
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0) |
+                 getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    handle = os.fdopen(fd, "rb")
+    info = os.fstat(handle.fileno())
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        handle.close()
+        raise PayloadError("regular unlinked file required")
+    return handle
+
+
+def _file_hash(path, remaining):
+    with _regular_open(path) as handle:
+        before = os.fstat(handle.fileno())
+        require(0 <= before.st_size <= min(MAX_FILE_BYTES, remaining), "installed payload exceeds size limit")
+        raw = handle.read(before.st_size + 1)
+        after = os.fstat(handle.fileno())
+        require(len(raw) == before.st_size and
+                (before.st_size, before.st_mtime_ns, before.st_ino) ==
+                (after.st_size, after.st_mtime_ns, after.st_ino), "installed file changed during read")
+        return _hashes(raw)
+
+
+def _wheel_info(raw):
+    fields = email.parser.BytesParser().parsebytes(raw)
+    require(fields.get_all("Root-Is-Purelib") == ["true"] and
+            fields.get_all("Wheel-Version") == ["1.0"], "only the current pure-Python wheel layout is supported")
+
+
+def _record(raw, members, record_path):
+    require(len(raw) <= MAX_FILE_BYTES, "wheel RECORD too large")
+    try:
+        rows = csv.reader(io.StringIO(raw.decode("utf-8"), newline=""), strict=True)
+        seen = set()
+        for row in rows:
+            require(len(row) == 3, "invalid wheel RECORD row")
+            path, checksum, size = row
+            _path(path)
+            require(path in members and path not in seen, "unexpected or duplicated wheel RECORD member")
+            seen.add(path)
+            if path == record_path:
+                require(checksum == size == "", "RECORD must not self-hash")
+            else:
+                entry = members[path]
+                expected = base64.urlsafe_b64encode(bytes.fromhex(entry["sha256"])).decode("ascii").rstrip("=")
+                require(checksum == "sha256=" + expected and size == str(entry["bytes"]),
+                        "wheel RECORD digest or size differs")
+        require(seen == set(members), "wheel RECORD omits members")
+    except (csv.Error, UnicodeError) as exc:
+        raise PayloadError("invalid wheel RECORD encoding") from exc
+
+
+def inspect_wheel(path, expected_sha, dist_info):
+    """Hash the approved archive and compare its complete regular-file roster.
+
+    This checks RECORD consistency but does not trust RECORD in place of the
+    externally approved archive hash. No archive member is extracted.
+    """
+    _digest(expected_sha)
+    _path(dist_info)
+    require("/" not in dist_info and dist_info.endswith(".dist-info"), "invalid application metadata directory")
+    members = {}
+    metadata = {}
+    folded = set()
+    total = 0
+    try:
+        with _regular_open(path) as handle:
+            before = os.fstat(handle.fileno())
+            require(0 < before.st_size <= MAX_TOTAL_BYTES, "application wheel exceeds size limit")
+            digest = hashlib.sha256()
+            size = 0
+            for block in iter(lambda: handle.read(1024 * 1024), b""):
+                size += len(block)
+                require(size <= before.st_size, "wheel changed during read")
+                digest.update(block)
+            require(size == before.st_size and digest.hexdigest() == expected_sha,
+                    "application wheel differs from approved bytes")
+            handle.seek(0)
+            with zipfile.ZipFile(handle) as archive:
+                entries = archive.infolist()
+                require(0 < len(entries) <= MAX_FILES, "wheel member count exceeds limit")
+                for entry in entries:
+                    name = _path(entry.filename)
+                    mode = entry.external_attr >> 16
+                    require(entry.orig_filename == name and not entry.is_dir() and
+                            stat.S_IFMT(mode) in (0, stat.S_IFREG) and not (entry.flag_bits & 1) and
+                            entry.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED),
+                            "unsupported application wheel member")
+                    require(name.casefold() not in folded and "/" in name, "duplicate or top-level wheel member")
+                    folded.add(name.casefold())
+                    require(name.split("/", 1)[0] in (*PACKAGE_ROOTS, dist_info), "unexpected wheel root")
+                    require(0 <= entry.file_size <= MAX_FILE_BYTES, "wheel member too large")
+                    total += entry.file_size
+                    require(total <= MAX_TOTAL_BYTES, "expanded application wheel exceeds limit")
+                    with archive.open(entry) as stream:
+                        raw = stream.read(entry.file_size + 1)
+                    require(len(raw) == entry.file_size, "wheel member length differs")
+                    members[name] = _hashes(raw)
+                    if name in (dist_info + "/RECORD", dist_info + "/WHEEL"):
+                        metadata[name] = raw
+                require(all(dist_info + "/" + name in members for name in ("METADATA", "WHEEL", "RECORD")),
+                        "required wheel metadata absent")
+                _check_namespace(members)
+                _wheel_info(metadata[dist_info + "/WHEEL"])
+                _record(metadata[dist_info + "/RECORD"], members, dist_info + "/RECORD")
+            after = os.fstat(handle.fileno())
+            require((before.st_size, before.st_mtime_ns, before.st_ino) ==
+                    (after.st_size, after.st_mtime_ns, after.st_ino), "wheel changed during read")
+    except (zipfile.BadZipFile, UnicodeError, EOFError, RuntimeError) as exc:
+        raise PayloadError("malformed application wheel") from exc
+    return members
+
+
+def _check_namespace(members):
+    """Reject case-folded directory aliases and file/directory conflicts."""
+    kinds = {}
+    for path in members:
+        parts = path.split("/")
+        for index in range(1, len(parts) + 1):
+            prefix = "/".join(parts[:index])
+            key = prefix.casefold()
+            entry = (prefix, index == len(parts))
+            require(key not in kinds or kinds[key] == entry, "colliding wheel namespace")
+            kinds[key] = entry
+
+
+def compare_source(expected, wheel, dist_info):
+    observed = {path: meta for path, meta in wheel.items() if not path.startswith(dist_info + "/")}
+    rows = []
+    for path in sorted(set(expected) | set(observed)):
+        want, got = expected.get(path), observed.get(path)
+        state = ("unexpected_wheel_file" if want is None else "missing_wheel_file" if got is None else
+                 "exact_source_blob" if want["git_blob_sha1"] == got["git_blob_sha1"] else "changed_wheel_file")
+        rows.append({"path": path, "source": want, "wheel": got, "state": state})
+    return rows
+
+
+def _directory(path):
+    require(path.is_dir() and not path.is_symlink(), "regular stopped-release directory required")
+    return path
+
+
+def site_packages(destination):
+    """Resolve the expected local layout without invoking installed Python."""
+    dest = _directory(Path(destination).absolute())
+    env = _directory(dest / "venv")
+    if os.name == "nt":
+        return _directory(_directory(env / "Lib") / "site-packages")
+    lib = _directory(env / "lib")
+    python = _directory(lib / ("python%d.%d" % sys.version_info[:2]))
+    return _directory(python / "site-packages")
+
+
+def _walk_roots(site, dist_info):
+    """Strictly inventory only the application namespaces and metadata tree."""
+    files = {}
+    folded = set()
+    pending = []
+    count = 0
+    for root in (*PACKAGE_ROOTS, dist_info):
+        path = site / root
+        if path.is_symlink():
+            raise PayloadError("linked installed application root")
+        if path.exists():
+            pending.append((_directory(path), root))
+    while pending:
+        directory, prefix = pending.pop()
+        _directory(directory)
+        with os.scandir(directory) as scan:
+            for item in scan:
+                count += 1
+                require(count <= MAX_FILES * 2, "installed application inventory exceeds limit")
+                path = _path(prefix + "/" + item.name)
+                require(path.casefold() not in folded, "case-colliding installed application paths")
+                folded.add(path.casefold())
+                if item.is_dir(follow_symlinks=False):
+                    pending.append((Path(item.path), path))
+                else:
+                    require(item.is_file(follow_symlinks=False), "nonregular installed application file")
+                    files[path] = Path(item.path)
+                    require(len(files) <= MAX_FILES, "installed application file count exceeds limit")
+    return files
+
+
+def compare_installed(site, wheel, dist_info):
+    """Compare stable wheel files and enumerate intentionally unverified data.
+
+    Installer-generated metadata and bytecode cannot be treated as verified
+    runtime bytes. Extra package files, missing source and changed source are
+    reported separately. Other distributions and Python itself are out of scope.
+    """
+    site = _directory(Path(site))
+    for index, sibling in enumerate(site.iterdir()):
+        require(index < MAX_FILES * 2, "site-packages root roster exceeds limit")
+        name = sibling.name.casefold().replace("-", "_")
+        if name.startswith("clinical_ai_eval_") and name.endswith(".dist_info"):
+            require(sibling.name == dist_info, "multiple application metadata directories")
+    expected = {p: m for p, m in wheel.items() if p != dist_info + "/RECORD"}
+    files = _walk_roots(site, dist_info)
+    rows = []
+    total = 0
+    for path in sorted(set(expected) | set(files) | {dist_info + "/RECORD"}):
+        wanted, actual = expected.get(path), files.get(path)
+        got = None
+        if actual is None:
+            state = "missing_installed_file"
+        elif wanted is not None:
+            got = _file_hash(actual, MAX_TOTAL_BYTES - total)
+            total += got["bytes"]
+            state = "exact_wheel_bytes" if wanted == got else "changed_installed_file"
+        elif path.startswith(dist_info + "/") and path[len(dist_info) + 1:] in GENERATED_METADATA:
+            state = "unverified_installer_metadata"
+        elif path.split("/")[0] in PACKAGE_ROOTS and "__pycache__" in path.split("/") and path.endswith(".pyc"):
+            state = "unverified_bytecode"
+        else:
+            state = "unexpected_installed_file"
+        rows.append({"path": path, "wheel": wanted, "installed": got, "state": state})
+    return rows
+
+
+def summarize(source_rows, installed_rows):
+    source_matches = all(row["state"] == "exact_source_blob" for row in source_rows)
+    allowed = ("exact_wheel_bytes", "unverified_installer_metadata", "unverified_bytecode")
+    installed_matches = None if installed_rows is None else all(row["state"] in allowed for row in installed_rows)
+    return {"source_payload_matches": source_matches,
+            "installed_stable_payload_matches": installed_matches,
+            "unverified_installer_metadata_count": None if installed_rows is None else
+            sum(r["state"] == "unverified_installer_metadata" for r in installed_rows),
+            "unverified_bytecode_count": None if installed_rows is None else
+            sum(r["state"] == "unverified_bytecode" for r in installed_rows),
+            **{name: False for name in FLAGS}}
+
+
+def capture(repository, bundle, release_id, source_commit, destination=None):
+    # These are reviewed source tools, never installed candidate code.
+    if __package__:
+        from . import issue160_integration_gate as gate, offline_release as release
+    else:
+        import issue160_integration_gate as gate
+        import offline_release as release
+    _digest(release_id)
+    _oid(source_commit)
+    manifest = release.verify(bundle, release_id)
+    require(manifest["source_commit"] == source_commit, "release source commit differs")
+    git = gate.Git(repository)
+    require(git.object_format == "sha1", "SHA-1 Git tree required for this source comparison")
+    tree = git.tree(git.commit(source_commit))
+    expected = expected_sources(tree)
+    matches = [(name, item) for name, item in manifest["wheels"].items() if item["name"] == "clinical-ai-eval"]
+    require(len(matches) == 1, "one approved application wheel required")
+    filename, item = matches[0]
+    dist_info = filename.split("-")[0] + "-" + item["version"] + ".dist-info"
+    wheel = inspect_wheel(release.root(bundle) / filename, item["sha256"], dist_info)
+    source_rows = compare_source(expected, wheel, dist_info)
+    installed_rows = None if destination is None else compare_installed(site_packages(destination), wheel, dist_info)
+    return gate.seal(SCHEMA, {"release_id": release_id, "source_commit": source_commit,
+                              "source_tree_sha256": gate._tree_digest(tree), "wheel_filename": filename,
+                              "wheel_sha256": item["sha256"], "source_rows": source_rows,
+                              "installed_rows": installed_rows, **summarize(source_rows, installed_rows)})
+
+
+def verify(report, expected_report, repository, bundle, release_id, source_commit, destination=None):
+    if __package__:
+        from . import issue160_integration_gate as gate
+    else:
+        import issue160_integration_gate as gate
+    gate.open_envelope(report, SCHEMA, expected_report)
+    rebuilt = capture(repository, bundle, release_id, source_commit, destination)
+    require(gate.canonical(rebuilt) == gate.canonical(report), "application payload report differs from replay")
+    return rebuilt
+
+
+def main(argv=None):
+    if __package__:
+        from . import issue160_integration_gate as gate
+    else:
+        import issue160_integration_gate as gate
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--repository", required=True)
+    p.add_argument("--bundle", required=True)
+    p.add_argument("--approve-release", required=True)
+    p.add_argument("--source-commit", required=True)
+    p.add_argument("--installed")
+    p.add_argument("--output", required=True)
+    p.add_argument("--verify-report")
+    p.add_argument("--report-sha256")
+    a = p.parse_args(argv)
+    try:
+        require(bool(a.verify_report) == bool(a.report_sha256), "report and independent pin required together")
+        output = Path(a.output).resolve()
+        for directory in (a.repository, a.bundle, a.installed):
+            if directory is not None:
+                root = Path(directory).resolve(strict=True)
+                require(output != root and root not in output.parents, "write report outside inspected roots")
+        args = (a.repository, a.bundle, a.approve_release, a.source_commit, a.installed)
+        result = (verify(gate.read_json(a.verify_report), a.report_sha256, *args)
+                  if a.verify_report else capture(*args))
+        gate.write_json(a.output, result)
+        payload = result["payload"]
+        print(result["sha256"])
+        return 0 if payload["source_payload_matches"] and payload["installed_stable_payload_matches"] is not False else 3
+    except (OSError, ValueError, RuntimeError, TypeError, KeyError, RecursionError):
+        print("Application payload verification unavailable; no release or clinical conclusion.", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -37,7 +37,47 @@ jobs:
       - name: Run the full self-test suite
         # pytest, not unittest discover: three modules use pytest fixtures and
         # raises, and discover cannot import them.
-        run: python -m pytest tests_unit -q
+        id: full_self_test
+        env:
+          ISSUE160_TIMING_DIAGNOSTICS: ${{ vars.ISSUE160_TIMING_DIAGNOSTICS }}
+        run: |
+          mkdir -m 700 "${RUNNER_TEMP}/issue160-pytest"
+          timing_args=()
+          # Diagnostics are explicitly opt-in. The outcome report remains
+          # byte/schema compatible and the full test selection is unchanged.
+          if [ "$ISSUE160_TIMING_DIAGNOSTICS" = "1" ]; then
+            timing_args=(-p tools.issue160_pytest_timing
+              --issue160-timing-profile="${RUNNER_TEMP}/issue160-pytest/timing.json"
+              --issue160-timing-source="$(git rev-parse HEAD)")
+          fi
+          python -m pytest tests_unit -q -p tools.issue160_pytest_event_junit --issue160-event-junit="${RUNNER_TEMP}/issue160-pytest/events.xml" "${timing_args[@]}"
+
+      - name: Retain minimized pytest evidence
+        id: retain_pytest_evidence
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && github.base_ref == 'main' && (steps.full_self_test.outcome == 'success' || steps.full_self_test.outcome == 'failure') }}
+        run: |
+          python -m tools.issue160_ci_pytest_matrix capture-runner --repository . --python-version "${{ matrix.python-version }}" --raw-report "${RUNNER_TEMP}/issue160-pytest/events.xml" --require-event-report --output "${RUNNER_TEMP}/issue160-pytest/pytest-summary.json"
+
+      - name: Upload minimized pytest evidence
+        if: ${{ !cancelled() && steps.retain_pytest_evidence.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: issue160-pytest-${{ matrix.python-version }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/issue160-pytest/pytest-summary.json
+          if-no-files-found: error
+          retention-days: 30
+
+      # Separate operational telemetry, not a required assurance artifact.
+      # Never substitute timing for the outcome retention/upload steps.
+      - name: Upload optional operational timing diagnostics
+        if: ${{ !cancelled() && vars.ISSUE160_TIMING_DIAGNOSTICS == '1' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: issue160-operational-timing-${{ matrix.python-version }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/issue160-pytest/timing.json
+          if-no-files-found: warn
+          retention-days: 7
 
   capabilities:
     # Fails if the registries disagree or the README table has drifted. A family
@@ -49,7 +89,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: |
+      - name: Check capability registry and integration
+        run: |
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
           python -m caeval.cli capabilities --check
@@ -141,3 +182,124 @@ jobs:
         run: |
           unset CAEVAL_HOME PYTHONPATH
           /tmp/clean/bin/python tools/research_release_rehearsal.py
+
+      - name: Combined installed institutional and federation acceptance
+        id: installed_acceptance
+        timeout-minutes: 45
+        run: |
+          # Preserve the preceding minimal-core wheel acceptance. Use a
+          # separate approved wheelhouse for the optional signing feature.
+          # No new workflow or matrix job, and no model API credentials.
+          python -m pip download --only-binary=:all: --dest /tmp/approved-federation-wheels dist/*.whl 'cryptography>=41'
+          SOURCE_COMMIT="$(git rev-parse HEAD)"
+          python tools/offline_release.py prepare /tmp/approved-federation-wheels --version "$(python -c 'from caeval.version import __version__; print(__version__)')" --source-commit "$SOURCE_COMMIT"
+          RELEASE_ID="$(python -c 'import json; print(json.load(open("/tmp/approved-federation-wheels/release.json"))["release_id"])')"
+          python tools/offline_release.py install /tmp/approved-federation-wheels --approve-release "$RELEASE_ID" --destination /tmp/clean-federation-release --confirm-trusted-wheels
+          mkdir -m 700 /tmp/issue160-acceptance
+          python tools/issue160_installed_acceptance.py --bundle /tmp/approved-federation-wheels --approve-release "$RELEASE_ID" --installed /tmp/clean-federation-release --source-commit "$SOURCE_COMMIT" --stage-timeout 300 --confirm-trusted-wheels --output /tmp/issue160-acceptance/report.json --receipt-directory /tmp/issue160-acceptance/receipts
+
+      - name: Retain installed acceptance receipt
+        id: retain_installed_receipt
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.installed_acceptance.outcome != 'skipped' }}
+        run: |
+          python tools/issue160_ci_evidence.py capture --report /tmp/issue160-acceptance/report.json --receipt-directory /tmp/issue160-acceptance/receipts --output /tmp/issue160-acceptance/manifest.json
+
+      - name: Upload installed acceptance evidence
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.retain_installed_receipt.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: issue160-installed-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            /tmp/issue160-acceptance/manifest.json
+            /tmp/issue160-acceptance/report.json
+            /tmp/issue160-acceptance/receipts/*.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Compare approved core application and dependency payloads
+        id: core_payload_comparison
+        run: |
+          mkdir -m 700 /tmp/issue160-payload-comparison
+          SOURCE_COMMIT="$(git rev-parse HEAD)"
+          RELEASE_ID="$(python -c 'import json; print(json.load(open("/tmp/approved-wheels/release.json"))["release_id"])')"
+          application_status=0
+          python tools/issue160_release_payload.py --repository . --bundle /tmp/approved-wheels --approve-release "$RELEASE_ID" --source-commit "$SOURCE_COMMIT" --installed /tmp/clean-release --output /tmp/issue160-payload-comparison/core-application.json || application_status=$?
+          dependency_status=0
+          python tools/issue160_dependency_payload.py --bundle /tmp/approved-wheels --approve-release "$RELEASE_ID" --installed /tmp/clean-release --output /tmp/issue160-payload-comparison/core-dependencies.json || dependency_status=$?
+          if [ "$application_status" -ne 0 ] || [ "$dependency_status" -ne 0 ]; then
+            echo "Payload comparison failed: application=$application_status dependency=$dependency_status"
+            exit 3
+          fi
+
+      - name: Compare approved signing application and dependency payloads
+        id: signing_payload_comparison
+        if: ${{ !cancelled() && steps.installed_acceptance.outcome == 'success' }}
+        run: |
+          mkdir -p -m 700 /tmp/issue160-payload-comparison
+          SOURCE_COMMIT="$(git rev-parse HEAD)"
+          RELEASE_ID="$(python -c 'import json; print(json.load(open("/tmp/approved-federation-wheels/release.json"))["release_id"])')"
+          application_status=0
+          python tools/issue160_release_payload.py --repository . --bundle /tmp/approved-federation-wheels --approve-release "$RELEASE_ID" --source-commit "$SOURCE_COMMIT" --installed /tmp/clean-federation-release --output /tmp/issue160-payload-comparison/signing-application.json || application_status=$?
+          dependency_status=0
+          python tools/issue160_dependency_payload.py --bundle /tmp/approved-federation-wheels --approve-release "$RELEASE_ID" --installed /tmp/clean-federation-release --output /tmp/issue160-payload-comparison/signing-dependencies.json || dependency_status=$?
+          if [ "$application_status" -ne 0 ] || [ "$dependency_status" -ne 0 ]; then
+            echo "Payload comparison failed: application=$application_status dependency=$dependency_status"
+            exit 3
+          fi
+          if [ '${{ steps.core_payload_comparison.outcome }}' != 'success' ]; then
+            echo 'Core comparison did not pass; combined receipt assessment unavailable.'
+            exit 3
+          fi
+          # Reconcile the original comparison receipts before the upload.
+          # These are runner-local release IDs, not independent approvals.
+          python - "$SOURCE_COMMIT" "$RELEASE_ID" <<'PY'
+          import sys
+          from pathlib import Path
+          from tools import issue160_integration_gate as gate
+          from tools import issue160_payload_receipts as comparison
+
+          root = Path("/tmp/issue160-payload-comparison")
+          core = gate.read_json("/tmp/approved-wheels/release.json")["release_id"]
+          reports = {name: gate.read_json(root / name) for name in comparison.REPORT_NAMES}
+          result = comparison.assess(reports, sys.argv[1], {"core": core, "signing": sys.argv[2]})
+          print("Payload receipt consistency:", result["sha256"])
+          if not result["payload"]["required_payload_receipts_consistent"]:
+              sys.exit(3)
+          PY
+
+      - name: Upload approved payload comparison evidence
+        if: ${{ !cancelled() && (steps.core_payload_comparison.outcome == 'success' || steps.core_payload_comparison.outcome == 'failure' || steps.signing_payload_comparison.outcome == 'success' || steps.signing_payload_comparison.outcome == 'failure') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: issue160-payload-comparison-${{ github.run_id }}-${{ github.run_attempt }}
+          path: /tmp/issue160-payload-comparison/*.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Clean installed citation workflow acceptance
+        id: citation_acceptance
+        timeout-minutes: 30
+        run: |
+          # Development fixture generator uses the checkout; every operator
+          # command uses the separate unmodified approved core interpreter.
+          python -m pip install -e ".[dev]"
+          mkdir -m 700 /tmp/issue160-citation-acceptance
+          SOURCE_COMMIT="$(git rev-parse HEAD)"
+          RELEASE_ID="$(python -c 'import json; print(json.load(open("/tmp/approved-wheels/release.json"))["release_id"])')"
+          python -m tools.issue160_citation_wheel_acceptance --bundle /tmp/approved-wheels --approve-release "$RELEASE_ID" --installed /tmp/clean-release --source-commit "$SOURCE_COMMIT" --stage-timeout 120 --confirm-trusted-wheels --output /tmp/issue160-citation-acceptance/report.json
+
+      - name: Retain citation acceptance evidence
+        id: retain_citation_receipt
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && github.base_ref == 'main' && steps.citation_acceptance.outcome == 'success' }}
+        run: python -m tools.issue160_citation_ci_evidence capture --report /tmp/issue160-citation-acceptance/report.json --output /tmp/issue160-citation-acceptance/manifest.json
+
+      - name: Upload citation acceptance evidence
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && github.base_ref == 'main' && steps.retain_citation_receipt.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: issue160-citation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            /tmp/issue160-citation-acceptance/manifest.json
+            /tmp/issue160-citation-acceptance/report.json
+          if-no-files-found: error
+          retention-days: 30

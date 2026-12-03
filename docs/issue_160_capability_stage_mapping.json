@@ -1,0 +1,114 @@
+{
+  "schema": "issue160-capability-stage-mapping/1",
+  "capability_spec_sha256": "38bdfcbba6ee708d1a5304fdb8cb1f621f4b99a4ae530d220e423351f7d8da7c",
+  "scope_note": "Partial developer-proposed correspondence between selected capability rows and the exact installed synthetic stage receipts. These observations cannot close any gate; obtain independent semantic review.",
+  "rows": [
+    {
+      "id": "agent-interop",
+      "stages": [
+        "native-mcp"
+      ],
+      "observation_scope": "Only the installed native MCP synthetic grant, mock execution, receipt, isolation and revocation path."
+    },
+    {
+      "id": "browser-and-identity",
+      "stages": [
+        "hospital-launch",
+        "protected-handoff"
+      ],
+      "observation_scope": "Only synthetic first-run HTTP, workbench handoff, role restrictions and browser read-only projection."
+    },
+    {
+      "id": "combined-acceptance",
+      "stages": [
+        "hospital-launch",
+        "native-mcp",
+        "protected-handoff",
+        "federation-complete",
+        "federation-missing_and_revoked",
+        "federation-source_discrepancy",
+        "federation-missing_review"
+      ],
+      "observation_scope": "Only the seven exact installed synthetic acceptance stages; not the complete two-candidate lifecycle or real hospital pilot."
+    },
+    {
+      "id": "combined-recovery",
+      "stages": [
+        "federation-complete",
+        "federation-missing_and_revoked",
+        "federation-source_discrepancy",
+        "federation-missing_review"
+      ],
+      "observation_scope": "Only synthetic native custody inventory, backup/restore and restored session revocation in federation scenarios; not aggregate monitor recovery."
+    },
+    {
+      "id": "federation-custody-review",
+      "stages": [
+        "federation-complete",
+        "federation-missing_and_revoked",
+        "federation-source_discrepancy",
+        "federation-missing_review"
+      ],
+      "observation_scope": "Only the four synthetic custody/replay, admission, adverse roster, recovery and sharing scenarios."
+    },
+    {
+      "id": "integration-baseline",
+      "stages": [
+        "hospital-launch",
+        "native-mcp"
+      ],
+      "observation_scope": "Only the installed synthetic launch and native MCP acceptance stages; not full integrated baseline or source resolution review."
+    },
+    {
+      "id": "offline-replay",
+      "stages": [
+        "protected-handoff",
+        "federation-complete",
+        "federation-missing_and_revoked",
+        "federation-source_discrepancy",
+        "federation-missing_review"
+      ],
+      "observation_scope": "Only installed synthetic handoff and federation replay and custody observations; not every research analyzer."
+    },
+    {
+      "id": "research-handoff",
+      "stages": [
+        "protected-handoff"
+      ],
+      "observation_scope": "Only protected synthetic native account, scoped association, acknowledgement, projection and withdrawal observations."
+    },
+    {
+      "id": "retained-ci-receipts",
+      "stages": [
+        "hospital-launch",
+        "native-mcp",
+        "protected-handoff",
+        "federation-complete",
+        "federation-missing_and_revoked",
+        "federation-source_discrepancy",
+        "federation-missing_review"
+      ],
+      "observation_scope": "Only existence and revalidation of the seven native stage receipts; not independent provider authenticity or workflow correctness."
+    },
+    {
+      "id": "signed-multisite-shadow",
+      "stages": [
+        "federation-complete",
+        "federation-missing_and_revoked",
+        "federation-source_discrepancy",
+        "federation-missing_review"
+      ],
+      "observation_scope": "Only synthetic independent site journal and original site signature revalidation, not real site custody or clinical transport."
+    },
+    {
+      "id": "storage-and-release",
+      "stages": [
+        "federation-complete",
+        "federation-missing_and_revoked",
+        "federation-source_discrepancy",
+        "federation-missing_review"
+      ],
+      "observation_scope": "Only synthetic protected custody inventory, backup/restore and restored receipt observations; not complete retention or release security."
+    }
+  ]
+}

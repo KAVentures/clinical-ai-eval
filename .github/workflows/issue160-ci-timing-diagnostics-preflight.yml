@@ -1,0 +1,62 @@
+name: Issue 160 CI timing diagnostics preflight
+on:
+  push:
+    branches:
+      - integration/issue-160-ci-timing-diagnostics
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: issue160-ci-timing-diagnostics-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  focused:
+    if: github.ref == 'refs/heads/integration/issue-160-ci-timing-diagnostics'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install existing development dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+      - name: Compile evidence tooling
+        run: python -m compileall -q tools tests_unit
+      - name: Exercise operational timing and original event retention together
+        run: |
+          mkdir -m 700 "${RUNNER_TEMP}/timing-preflight"
+          python -m pytest -q \
+            -p tools.issue160_pytest_timing \
+            --issue160-timing-profile="${RUNNER_TEMP}/timing-preflight/timing.json" \
+            --issue160-timing-source="$(git rev-parse HEAD)" \
+            -p tools.issue160_pytest_event_junit \
+            --issue160-event-junit="${RUNNER_TEMP}/timing-preflight/events.xml" \
+            tests_unit/test_issue160_pytest_timing.py \
+            tests_unit/test_issue160_advisory_test_balance.py \
+            tests_unit/test_issue160_pytest_event_junit.py
+      - name: Verify the two separate diagnostic and evidence outputs
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import os
+          from tools import issue160_integration_gate as gate
+          from tools import issue160_pytest_timing as timing
+          from tools import issue160_pytest_event_junit as events
+
+          root = Path(os.environ["RUNNER_TEMP"]) / "timing-preflight"
+          value = gate.read_json(root / "timing.json")
+          p = timing.validate(value, value["sha256"])
+          assert p["collection_finished"] and p["pytest_exit_status"] == 0
+          assert p["collected_item_count"] > 0
+          assert not p["full_ci_verified"]
+          assert events.inspect_report((root / "events.xml").read_bytes()) is not None
+          PY
