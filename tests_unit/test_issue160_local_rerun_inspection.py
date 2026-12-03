@@ -280,3 +280,12 @@ def test_matching_report_formats_do_not_imply_same_testcases(ready, monkeypatch)
     assert all(value == 0 for value in row["local_minus_original_outcome_counts"].values())
     assert row["comparison_state"] == "descriptive_outcome_counts_comparable"
     assert row["same_testcases_established"] is False
+
+
+
+def test_inspection_requires_independent_receipt_pin_even_when_source_matches(local, monkeypatch):
+    args = list(retained(local, monkeypatch))
+    args[2] = args[4]
+    monkeypatch.setattr(inspect, "_source", lambda *a: pytest.fail("substituted receipt pin reached Git"))
+    with pytest.raises(ValueError, match="digest differs"):
+        check(args)
