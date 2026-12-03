@@ -22,10 +22,9 @@ REPORT = "issue160-cross-pr-source-history/1"
 EXTENSION = "issue160-cross-pr-source-history-extension/1"
 MAX_OBSERVATIONS = 12
 MAX_TOTAL_INPUT_BYTES = 192 * 1024 * 1024
-MAX_DEPENDENCIES = audit.MAX_BRANCHES * MAX_OBSERVATIONS
+MAX_DEPENDENCIES = (audit.MAX_BRANCHES + 1) * MAX_OBSERVATIONS
 MAX_PLAN_BYTES = 128 * 1024
 ROLES = ("candidate", "dependency", "not_listed")
-PRESENCE = ("present", "not_listed")
 RELATIONS = ("identical", "forward", "rewound", "diverged")
 FLAGS = tuple(sorted(set(handoff.FLAGS) | {
     "chronology_authenticated", "historical_dependency_resolved",
@@ -110,9 +109,14 @@ def _preflight(plan, plan_pin, rosters, pairs):
         frozen.append(normalized)
     for index, (value, pin) in enumerate(zip(pairs, p["adjacent_handoff_sha256"])):
         payload = gate.open_envelope(value, handoff.SCHEMA, pin)
+        gate.require(isinstance(payload, dict) and "previous" in payload and "current" in payload,
+                     "invalid adjacent handoff header")
         for key, row in (("previous", p["observations"][index]), ("current", p["observations"][index + 1])):
             expected = {"pr": row["pr_number"], "roster_sha256": row["roster_sha256"],
                         "main_commit": row["main_commit"], "candidate_commit": row["candidate_commit"]}
+            gate.fields(payload[key], (*expected, "audit_sha256", "candidate_tree_sha256"))
+            gate._digest(payload[key]["audit_sha256"])
+            gate._digest(payload[key]["candidate_tree_sha256"])
             same({field: payload[key][field] for field in expected}, expected,
                  "adjacent handoff does not join the declared observations")
     return p, frozen
