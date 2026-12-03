@@ -9,11 +9,14 @@ new supplement and reviewer response. No test is executed by this module.
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 
 from . import issue160_ci_pytest_matrix as tested
 from . import issue160_integration_gate as gate
 from . import issue160_local_rerun_inspection as inspect
+from . import issue160_local_focused_test_rerun as rerun
+from . import issue160_retained_pytest_report as junit
 from . import issue160_native_changed_test_evidence as changed
 from . import issue160_native_source_reconciliation_view as view
 from . import issue160_private_combined_replay as bundle
@@ -206,6 +209,54 @@ def verify(value, pin, *inputs, authorized=False, **kwargs):
     return result
 
 
+def _retained_outcomes(p, row):
+    """Check only the supplied compact metadata; native replay stays mandatory."""
+    original = row["original_ci_reported_outcome_counts"]
+    local = row["local_reported_outcome_counts"]
+    delta = row["local_minus_original_outcome_counts"]
+    if original is not None:
+        original = tested._counts(original)
+    if local is not None:
+        local = tested._counts(local)
+    gate.require(row["local_path_state"] == (None if local is None else changed._state(local)),
+                 "supplement local outcome state differs")
+    minor = p["matching_original_python_minor"]
+    state = row["comparison_state"]
+    if minor is None:
+        gate.require(original is None and row["original_ci_path_state"] is None
+                     and row["original_ci_job_required_success_observed"] is None,
+                     "unmatched Python version claims original outcomes")
+        expected = "no_matching_ci_python_minor"
+    else:
+        gate.require(type(row["original_ci_job_required_success_observed"]) is bool,
+                     "invalid original job observation")
+        source = row["original_ci_path_state"]
+        gate.require(source in changed.PATH_STATES, "invalid original path observation")
+        if original is None:
+            gate.require(source in ("receipt_not_available", "path_not_tracked_in_checkout"),
+                         "unavailable original outcomes contradict path state")
+            expected = "original_path_outcomes_unavailable"
+        else:
+            same(source, changed._state(original), "supplement original outcome state differs")
+            if local is None:
+                expected = "local_path_outcomes_unavailable"
+            else:
+                gate.require(state in ("different_report_denominators", "descriptive_outcome_counts_comparable"),
+                             "invalid retained outcome comparison")
+                expected = state
+    same(state, expected, "supplement comparison state differs")
+    if state == "descriptive_outcome_counts_comparable":
+        gate.fields(delta, junit.STATUSES)
+        gate.require(all(type(delta[key]) is int for key in junit.STATUSES),
+                     "invalid descriptive outcome differences")
+        same(delta, {key: local[key] - original[key] for key in junit.STATUSES},
+             "supplement descriptive outcome differences differ")
+    else:
+        gate.require(delta is None, "incomparable outcomes claim descriptive differences")
+    if p["execution_state_reported"] == "timed_out":
+        gate.require(local is None, "timed out local invocation claims retained outcomes")
+
+
 def _header(value, pin, h, hpin):
     p = gate.open_envelope(value, SCHEMA, pin)
     gate.require(len(gate.canonical(value)) <= MAX_SUPPLEMENT_BYTES, "local handoff supplement exceeds budget")
@@ -230,6 +281,15 @@ def _header(value, pin, h, hpin):
                  and type(p["closed_task_count"]) is int and p["closed_task_count"] == 0
                  and all(p[key] is False for key in FLAGS), "supplement claims unestablished authority")
     same(p["limitations"], list(LIMITATIONS), "supplement limitations differ")
+    version = p["local_python_version"]
+    gate.require(isinstance(version, str) and re.fullmatch(r"[1-9][0-9]{0,2}\\.[0-9]{1,3}\\.[0-9]{1,4}", version),
+                 "invalid retained local Python version")
+    minor = ".".join(version.split(".")[:2])
+    same(p["matching_original_python_minor"], minor if minor in tested.VERSIONS else None,
+         "retained Python minor comparison differs")
+    state, status = p["execution_state_reported"], p["process_exit_code_reported"]
+    gate.require(state in rerun.STATES and ((state == "completed" and type(status) is int)
+                 or (state == "timed_out" and status is None)), "invalid retained local execution state")
     rows = p["associations"]
     gate.require(isinstance(rows, list) and 1 <= len(rows) <= MAX_ASSOCIATIONS, "bounded association roster required")
     selected = _selection([{"path": row["path"], "task_id": row["task_id"]} for row in rows])
@@ -253,6 +313,7 @@ def _header(value, pin, h, hpin):
                      "invalid selected association")
         gate.require(row["task_closed"] is False and row["same_testcases_established"] is False,
                      "association claims unestablished authority")
+        _retained_outcomes(p, row)
         index[ident] = row
     return p, reviewer, index
 
