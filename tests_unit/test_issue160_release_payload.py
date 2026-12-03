@@ -1,0 +1,303 @@
+"""Synthetic wheel and stopped-installation tests; no candidate execution."""
+import base64
+import csv
+import hashlib
+import io
+import os
+from pathlib import Path
+import sys
+import zipfile
+
+import pytest
+
+from tools import issue160_release_payload as payload
+
+DIST = "clinical_ai_eval-0.22.1.dist-info"
+APP = {
+    "caeval/__init__.py": b"# candidate bytes\n",
+    "caeval/analysis.py": b"raise RuntimeError('must never import candidate')\n",
+    "caeval/_data/selection_rules.yaml": b"rules: []\n",
+    "caeval/_data/prompts/prompt.txt": b"A synthetic prompt\n",
+    "caeval/_data/casepacks/patient/public_dev/demo.json": b"{}\n",
+    "targets/__init__.py": b"# targets\n",
+}
+META = {DIST + "/METADATA": b"Metadata-Version: 2.1\nName: clinical-ai-eval\nVersion: 0.22.1\n",
+        DIST + "/WHEEL": b"Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+        DIST + "/entry_points.txt": b"[console_scripts]\nexample=caeval.analysis:main\n"}
+
+
+def tree():
+    out = {}
+    for path, raw in APP.items():
+        name = path.removeprefix("caeval/_data/")
+        out[name] = {"type": "blob", "mode": "100644", "oid": payload._hashes(raw)["git_blob_sha1"]}
+    out["casepacks/patient/private_qualification/secret.json"] = {
+        "type": "blob", "mode": "100644", "oid": "e" * 40}
+    out["docs/readme.md"] = {"type": "blob", "mode": "100644", "oid": "d" * 40}
+    return out
+
+
+def record(files):
+    buf = io.StringIO(newline="")
+    writer = csv.writer(buf)
+    for name, raw in sorted(files.items()):
+        digest = base64.urlsafe_b64encode(hashlib.sha256(raw).digest()).decode().rstrip("=")
+        writer.writerow((name, "sha256=" + digest, str(len(raw))))
+    writer.writerow((DIST + "/RECORD", "", ""))
+    return buf.getvalue().encode()
+
+
+def wheel(path, files=None, record_transform=None, extras=(), *, compression=zipfile.ZIP_DEFLATED):
+    files = {**APP, **META} if files is None else dict(files)
+    raw_record = record(files)
+    if record_transform:
+        raw_record = record_transform(raw_record)
+    files[DIST + "/RECORD"] = raw_record
+    with zipfile.ZipFile(path, "w", compression=compression) as z:
+        for name, raw in files.items():
+            z.writestr(name, raw)
+        for name, raw in extras:
+            z.writestr(name, raw)
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+@pytest.fixture
+def approved(tmp_path):
+    path = tmp_path / "approved.whl"
+    digest = wheel(path)
+    return path, digest
+
+
+def installed(tmp_path, approved):
+    path, digest = approved
+    site = tmp_path / "site-packages"
+    site.mkdir()
+    with zipfile.ZipFile(path) as z:
+        for name in z.namelist():
+            target = site / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(z.read(name))
+    (site / DIST / "RECORD").write_bytes(b"installer-generated\n")
+    (site / DIST / "INSTALLER").write_text("pip\n")
+    (site / DIST / "direct_url.json").write_text('{"url":"private fixture path"}')
+    return site, payload.inspect_wheel(path, digest, DIST)
+
+
+def test_exact_payload_and_no_private_casepack(approved):
+    path, digest = approved
+    expected = payload.expected_sources(tree())
+    assert set(expected) == set(APP)
+    assert not any("private_qualification" in name for name in expected)
+    observed = payload.inspect_wheel(path, digest, DIST)
+    rows = payload.compare_source(expected, observed, DIST)
+    summary = payload.summarize(rows, None)
+    assert summary["source_payload_matches"] is True
+    assert summary["installed_stable_payload_matches"] is None
+    assert summary["unverified_bytecode_count"] is None
+    assert all(summary[k] is False for k in payload.FLAGS)
+    assert all(r["state"] == "exact_source_blob" for r in rows)
+
+
+@pytest.mark.parametrize("name", list(APP))
+@pytest.mark.parametrize("change", ["missing", "changed"])
+def test_source_mismatch_for_every_file(tmp_path, name, change):
+    files = {**APP, **META}
+    if change == "missing":
+        del files[name]
+    else:
+        files[name] += b"changed"
+    path = tmp_path / "wheel.whl"
+    digest = wheel(path, files)
+    rows = payload.compare_source(payload.expected_sources(tree()), payload.inspect_wheel(path, digest, DIST), DIST)
+    assert not payload.summarize(rows, None)["source_payload_matches"]
+    assert [r["state"] for r in rows if r["path"] == name] == [change + "_wheel_file"]
+
+
+def test_extra_public_or_private_payload_is_visible(tmp_path):
+    files = {**APP, **META, "caeval/_data/casepacks/private_qualification/secret.json": b"secret"}
+    path = tmp_path / "wheel.whl"
+    digest = wheel(path, files)
+    rows = payload.compare_source(payload.expected_sources(tree()), payload.inspect_wheel(path, digest, DIST), DIST)
+    assert [r["state"] for r in rows].count("unexpected_wheel_file") == 1
+    assert not payload.summarize(rows, None)["source_payload_matches"]
+
+
+@pytest.mark.parametrize("change", ["symlink", "gitlink", "unknown_extension", "tracked_data", "case_collision", "required_missing"])
+def test_source_layout_fail_closed(change):
+    t = tree()
+    if change == "symlink":
+        t["caeval/analysis.py"]["mode"] = "120000"
+    elif change == "gitlink":
+        t["caeval/analysis.py"]["type"] = "commit"
+    elif change == "unknown_extension":
+        t["caeval/new.so"] = t["caeval/analysis.py"]
+    elif change == "tracked_data":
+        t["caeval/_data/extra.py"] = t["caeval/analysis.py"]
+    elif change == "case_collision":
+        t["caeval/Analysis.py"] = t["caeval/analysis.py"]
+    else:
+        del t["targets/__init__.py"]
+    with pytest.raises(payload.PayloadError):
+        payload.expected_sources(t)
+
+
+@pytest.mark.parametrize("name", ["../escape", "/absolute", "caeval/../escape", "caeval\\escape", "caeval/a:b", "rogue.pth",
+                                  "unapproved/x.py", "caeval/a/", "caeval/analysis.py", "caeval/Analysis.py", "caeval/a./x.py"])
+def test_malformed_wheel_member(tmp_path, name):
+    path = tmp_path / "bad.whl"
+    with pytest.warns(UserWarning) if name == "caeval/analysis.py" else __import__("contextlib").nullcontext():
+        digest = wheel(path, extras=[(name, b"x")])
+    with pytest.raises(payload.PayloadError):
+        payload.inspect_wheel(path, digest, DIST)
+
+
+@pytest.mark.parametrize("mutator", [lambda raw: raw.replace(b"sha256=", b"md5=", 1),
+                                    lambda raw: raw.split(b"\n", 1)[1],
+                                    lambda raw: raw + raw.splitlines(keepends=True)[0],
+                                    lambda raw: raw.replace(b"RECORD,,", b"RECORD,invalid,3"),
+                                    lambda raw: raw + b"other,sha256=none,1\n"])
+def test_record_inconsistency(tmp_path, mutator):
+    path = tmp_path / "bad.whl"
+    digest = wheel(path, record_transform=mutator)
+    with pytest.raises(payload.PayloadError):
+        payload.inspect_wheel(path, digest, DIST)
+
+
+@pytest.mark.parametrize("names", [("caeval/A/x.py", "caeval/a/y.py"), ("caeval/dir", "caeval/dir/x.py")])
+def test_namespace_collisions(tmp_path, names):
+    files = {**APP, **META, **{n: b"x" for n in names}}
+    path = tmp_path / "bad.whl"
+    digest = wheel(path, files)
+    with pytest.raises(payload.PayloadError):
+        payload.inspect_wheel(path, digest, DIST)
+
+
+def test_invalid_wheel_header(tmp_path):
+    path = tmp_path / "bad.whl"
+    files = {**APP, **META, DIST + "/WHEEL": b"Wheel-Version: 1.0\nRoot-Is-Purelib: false\n"}
+    digest = wheel(path, files)
+    with pytest.raises(payload.PayloadError):
+        payload.inspect_wheel(path, digest, DIST)
+
+
+def test_wrong_approved_digest_and_mutation(approved):
+    path, digest = approved
+    with pytest.raises(payload.PayloadError):
+        payload.inspect_wheel(path, "0" * 64, DIST)
+    with path.open("ab") as handle:
+        handle.write(b"trailing mutation")
+    with pytest.raises(payload.PayloadError):
+        payload.inspect_wheel(path, digest, DIST)
+
+
+def test_installed_payload_with_explicit_unverified_metadata_and_bytecode(tmp_path, approved):
+    site, observed = installed(tmp_path, approved)
+    cache = site / "caeval/__pycache__"
+    cache.mkdir()
+    (cache / "analysis.cpython-312.pyc").write_bytes(b"not executed or trusted")
+    rows = payload.compare_installed(site, observed, DIST)
+    summary = payload.summarize(payload.compare_source(payload.expected_sources(tree()), observed, DIST), rows)
+    assert summary["source_payload_matches"] and summary["installed_stable_payload_matches"]
+    assert summary["unverified_bytecode_count"] == 1
+    assert summary["unverified_installer_metadata_count"] == 3
+    assert summary["installed_runtime_integrity_verified"] is False
+    assert all(r["installed"] is None for r in rows if r["state"].startswith("unverified_"))
+
+
+@pytest.mark.parametrize("name", list(APP) + list(META))
+@pytest.mark.parametrize("change", ["missing", "changed"])
+def test_installed_each_stable_file(tmp_path, approved, name, change):
+    site, observed = installed(tmp_path, approved)
+    target = site / name
+    if change == "missing":
+        target.unlink()
+    else:
+        target.write_bytes(b"tampered")
+    rows = payload.compare_installed(site, observed, DIST)
+    assert not payload.summarize([], rows)["installed_stable_payload_matches"]
+    assert [r["state"] for r in rows if r["path"] == name] == [change + "_installed_file"]
+
+
+@pytest.mark.parametrize("name", ["caeval/injected.py", "targets/rogue.pyc", DIST + "/extra.txt"])
+def test_extra_installed_file(tmp_path, approved, name):
+    site, observed = installed(tmp_path, approved)
+    target = site / name
+    target.write_bytes(b"unexpected")
+    rows = payload.compare_installed(site, observed, DIST)
+    assert not payload.summarize([], rows)["installed_stable_payload_matches"]
+    assert [r["state"] for r in rows if r["path"] == name] == ["unexpected_installed_file"]
+
+
+def test_missing_installed_record(tmp_path, approved):
+    site, observed = installed(tmp_path, approved)
+    (site / DIST / "RECORD").unlink()
+    rows = payload.compare_installed(site, observed, DIST)
+    assert [r["state"] for r in rows if r["path"] == DIST + "/RECORD"] == ["missing_installed_file"]
+    assert not payload.summarize([], rows)["installed_stable_payload_matches"]
+
+
+def test_duplicate_installed_distribution(tmp_path, approved):
+    site, observed = installed(tmp_path, approved)
+    (site / "clinical_ai_eval-0.99.dist-info").mkdir()
+    with pytest.raises(payload.PayloadError):
+        payload.compare_installed(site, observed, DIST)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="requires POSIX test link permissions")
+@pytest.mark.parametrize("kind", ["root_symlink", "file_symlink", "directory_symlink", "hardlink", "fifo"])
+def test_unsafe_installed_files(tmp_path, approved, kind):
+    site, observed = installed(tmp_path, approved)
+    source = site / "caeval/analysis.py"
+    foreign = tmp_path / "foreign"
+    foreign.write_bytes(source.read_bytes())
+    if kind == "root_symlink":
+        import shutil
+        shutil.rmtree(site / "caeval")
+        (site / "caeval").symlink_to(tmp_path, target_is_directory=True)
+    elif kind == "file_symlink":
+        source.unlink()
+        source.symlink_to(foreign)
+    elif kind == "directory_symlink":
+        (site / "caeval/alias").symlink_to(tmp_path, target_is_directory=True)
+    elif kind == "hardlink":
+        source.unlink()
+        os.link(foreign, source)
+    else:
+        source.unlink()
+        os.mkfifo(source)
+    with pytest.raises((payload.PayloadError, OSError)):
+        payload.compare_installed(site, observed, DIST)
+
+
+def test_expected_venv_layout(tmp_path):
+    env = tmp_path / "venv"
+    site = env / ("Lib" if os.name == "nt" else "lib/python%d.%d" % sys.version_info[:2]) / "site-packages"
+    site.mkdir(parents=True)
+    assert payload.site_packages(tmp_path) == site
+
+
+def test_size_and_inventory_budgets(tmp_path, approved, monkeypatch):
+    path, digest = approved
+    with monkeypatch.context() as m:
+        m.setattr(payload, "MAX_FILE_BYTES", 2)
+        with pytest.raises(payload.PayloadError):
+            payload.inspect_wheel(path, digest, DIST)
+    with monkeypatch.context() as m:
+        m.setattr(payload, "MAX_FILES", 2)
+        with pytest.raises(payload.PayloadError):
+            payload.inspect_wheel(path, digest, DIST)
+    site, observed = installed(tmp_path, approved)
+    with monkeypatch.context() as m:
+        m.setattr(payload, "MAX_FILE_BYTES", 2)
+        with pytest.raises(payload.PayloadError):
+            payload.compare_installed(site, observed, DIST)
+
+
+def test_zip_special_file_refused(tmp_path):
+    path = tmp_path / "bad.whl"
+    info = zipfile.ZipInfo("caeval/symlink.py")
+    info.create_system = 3
+    info.external_attr = 0o120777 << 16
+    digest = wheel(path, extras=[(info, b"target")])
+    with pytest.raises(payload.PayloadError):
+        payload.inspect_wheel(path, digest, DIST)

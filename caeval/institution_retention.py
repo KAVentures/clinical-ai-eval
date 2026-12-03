@@ -113,12 +113,97 @@ def approve(directory,actor,spec,previous,*,confirmed=False):
         return ident
 
 
+def _protected_replay_inventory(conn):
+    from . import oversight_institution_inventory as protected_replay
+    try:
+        return protected_replay.inspect_connection(conn)
+    except ValueError as exc:
+        raise access.AccessDenied("protected research metadata integrity failure; refuse maintenance") from exc
+
+
+def _protected_audit_inventory(conn):
+    from . import oversight_native_audit_inventory as protected_audit
+    try:
+        return protected_audit.inspect_connection(conn)
+    except ValueError as exc:
+        raise access.AccessDenied("protected audit study integrity failure; refuse maintenance") from exc
+
+
+def _protected_source_inventory(conn):
+    from . import oversight_native_source
+    try:
+        return oversight_native_source.inspect_connection(conn)
+    except ValueError as exc:
+        raise access.AccessDenied("protected source metadata integrity failure; refuse maintenance") from exc
+
+
+def _registration_inventory(conn):
+    from . import oversight_native_study_lock
+    try:
+        return oversight_native_study_lock.inspect_connection(conn)
+    except ValueError as exc:
+        raise access.AccessDenied("native prospective registration integrity failure; refuse maintenance") from exc
+
+
+def _committee_release_inventory(conn):
+    from . import oversight_committee_release
+    try:
+        return oversight_committee_release.inspect_connection(conn)
+    except ValueError as exc:
+        raise access.AccessDenied("committee release integrity failure; refuse maintenance") from exc
+
+
+def _federation_lock_inventory(conn):
+    from . import oversight_native_federation_lock
+    try:
+        return oversight_native_federation_lock.inspect_connection(conn)
+    except ValueError as exc:
+        raise access.AccessDenied("native federation lock integrity failure; refuse maintenance") from exc
+
+
+def _custody_review_inventory(conn):
+    from . import oversight_native_custody_registry
+    try:
+        return oversight_native_custody_registry.inspect_connection(conn)
+    except ValueError as exc:
+        raise access.AccessDenied("native custody review integrity failure; refuse maintenance") from exc
+
+
 def view(directory,actor):
     with access.db(directory) as conn:
         _admin(conn,actor)
         _schema(conn)
         history=_policies(conn)
+        inventory=_protected_replay_inventory(conn)["payload"]
+        audit_inventory=_protected_audit_inventory(conn)["payload"]
+        source_inventory=_protected_source_inventory(conn)["payload"]
+        registration=_registration_inventory(conn)["payload"]
+        releases=_committee_release_inventory(conn)["payload"]
+        federations=_federation_lock_inventory(conn)["payload"]
+        custody=_custody_review_inventory(conn)["payload"]
+        hold_counts=custody.get("hold_inventory",{}).get("payload",{})
         return {"current":history[-1] if history else None,"history":history,
+            "protected_custody_review_metadata":{"registration_count":custody["registration_count"],
+                "report_count":custody["report_count"],"withdrawal_count":custody["withdrawal_count"],
+                "eligible_for_automated_deletion":0,"external_source_packages_included":False},
+            "protected_custody_hold_metadata":{"event_count":hold_counts.get("event_count",0),
+                "active_hold_count":hold_counts.get("active_hold_count",0),
+                "eligible_for_automated_deletion":0},
+            "protected_federation_lock_metadata":{"registration_count":federations["registration_count"],
+                "consumed_count":federations["consumed_count"],"eligible_for_automated_deletion":0},
+            "protected_committee_release_metadata":{"release_count":releases["release_count"],
+                "retraction_count":releases["retraction_count"],"eligible_for_automated_deletion":0},
+            "protected_registration_metadata":{"registration_count":registration["registration_count"],
+                "eligible_for_automated_deletion":0,"portable_locks_included":False},
+            "protected_source_metadata":{"study_count":source_inventory["study_count"],
+                "first_delivery_count":source_inventory["first_delivery_count"],"eligible_for_automated_deletion":0,
+                "external_source_bytes_checked":False},
+            "protected_audit_metadata":{"study_count":audit_inventory["study_count"],
+                "event_count":audit_inventory["event_count"],"eligible_for_automated_deletion":0,
+                "external_source_cases_included":False},
+            "protected_replay_metadata":{"association_count":inventory["association_count"],
+                "event_count":inventory["event_count"],"eligible_for_automated_deletion":0,
+                "external_source_packages_included":False},
             "synthetic_reports":[{"id":r["id"],"plan_id":r["plan_id"]} for r in conn.execute(
                 "SELECT id,plan_id FROM synthetic_fhir_reports ORDER BY id")],
             "limitations":LIMITATIONS[:]}
@@ -160,6 +245,13 @@ def _preview(directory,conn,as_of):
         failures=[list(r) for r in conn.execute("SELECT rowid,user_key,at FROM failures WHERE at<? ORDER BY rowid",
             (as_of-max(access.WINDOW_SECONDS,policy["failure_retention_days"]*86400),))]
     refs=_protected(conn)
+    replay_inventory=_protected_replay_inventory(conn)
+    audit_inventory=_protected_audit_inventory(conn)
+    source_inventory=_protected_source_inventory(conn)
+    registration=_registration_inventory(conn)
+    releases=_committee_release_inventory(conn)
+    federations=_federation_lock_inventory(conn)
+    custody=_custody_review_inventory(conn)
     for row in conn.execute("SELECT * FROM synthetic_fhir_reports ORDER BY id"):
         doc=fhir._read(directory,conn,row)
         at=conn.execute("SELECT at FROM audit WHERE seq=?",(row["audit_seq"],)).fetchone()[0]
@@ -174,6 +266,23 @@ def _preview(directory,conn,as_of):
         "expired_sessions":len(sessions),"obsolete_login_failures":len(failures),
         "authentication_inventory_digest":buyer_plan._digest([sessions,failures]),
         "synthetic_rehearsals_to_delete":eligible,"protected_rehearsals":protected,
+        "protected_custody_review_inventory_sha256":custody["sha256"],
+        "protected_custody_review_registrations_retained":custody["payload"]["registration_count"],
+        "protected_custody_review_reports_retained":custody["payload"]["report_count"],
+        "protected_custody_review_withdrawals_retained":custody["payload"]["withdrawal_count"],
+        "protected_custody_hold_events_retained":custody["payload"].get("hold_inventory",{}).get("payload",{}).get("event_count",0),
+        "protected_federation_lock_inventory_sha256":federations["sha256"],
+        "protected_federation_locks_retained":federations["payload"]["registration_count"],
+        "protected_committee_release_inventory_sha256":releases["sha256"],
+        "protected_committee_releases_retained":releases["payload"]["release_count"],
+        "protected_registration_inventory_sha256":registration["sha256"],
+        "protected_registrations_retained":registration["payload"]["registration_count"],
+        "protected_source_inventory_sha256":source_inventory["sha256"],
+        "protected_source_studies_retained":source_inventory["payload"]["study_count"],
+        "protected_audit_inventory_sha256":audit_inventory["sha256"],
+        "protected_audit_studies_retained":audit_inventory["payload"]["study_count"],
+        "protected_replay_inventory_sha256":replay_inventory["sha256"],
+        "protected_replay_associations_retained":replay_inventory["payload"]["association_count"],
         "held_rehearsals":held,"hold_all":policy["hold_all"],"limitations":LIMITATIONS[:]}
     return {**material,"digest":buyer_plan._digest(material)},sessions,failures
 
