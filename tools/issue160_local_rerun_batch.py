@@ -345,12 +345,9 @@ def _preflight_archives(report, archives):
     return rows
 
 
-def preflight(plan, plan_pin, journal, journal_pin, report, report_pin, items, archives, *,
-              resolutions=None, resolutions_pin=None, authorized=False):
-    """Check compact inputs and exact bindings, without Git or native replay."""
-    gate.require(authorized is True, "explicit private local batch preflight authorization required")
-    p, validated, _ = _preflight(plan, plan_pin, journal, journal_pin, report, report_pin,
-                                 items, archives, resolutions, resolutions_pin)
+def _project_preflight(p, validated, plan_pin, journal, journal_pin, report, report_pin,
+                       items, archives, resolutions_pin):
+    """Project one already validated roster; never repeat native or metadata replay."""
     j = handoff._note_header(journal, journal_pin)
     rows = [_preflight_response(row, item, entry, ordinal)
             for ordinal, (row, item, entry) in enumerate(
@@ -423,6 +420,16 @@ def preflight(plan, plan_pin, journal, journal_pin, report, report_pin, items, a
     return result
 
 
+def preflight(plan, plan_pin, journal, journal_pin, report, report_pin, items, archives, *,
+              resolutions=None, resolutions_pin=None, authorized=False):
+    """Check compact inputs and exact bindings, without Git or native replay."""
+    gate.require(authorized is True, "explicit private local batch preflight authorization required")
+    p, validated, _ = _preflight(plan, plan_pin, journal, journal_pin, report, report_pin,
+                                 items, archives, resolutions, resolutions_pin)
+    return _project_preflight(p, validated, plan_pin, journal, journal_pin, report, report_pin,
+                              items, archives, resolutions_pin)
+
+
 def verify_preflight(value, pin, *inputs, authorized=False, **kwargs):
     gate.require(authorized is True, "explicit private local batch preflight authorization required")
     gate.open_envelope(value, PREFLIGHT, pin)
@@ -431,11 +438,31 @@ def verify_preflight(value, pin, *inputs, authorized=False, **kwargs):
     return result
 
 
+def _expected_preflight(value, pin):
+    gate.require((value is None) == (pin is None), "expected preflight and independent pin required together")
+    if value is not None:
+        p = gate.open_envelope(value, PREFLIGHT, pin)
+        gate.require(all(p[key] is False for key in PREFLIGHT_FLAGS)
+                     and p["private_custody_required"] is True
+                     and p["independent_review_required"] is True
+                     and p["native_replay_required"] is True
+                     and p["retained_input_bindings_checked"] is True
+                     and type(p["closed_task_count"]) is int and p["closed_task_count"] == 0
+                     and type(p["closed_requirement_count"]) is int and p["closed_requirement_count"] == 0,
+                     "expected preflight claims unestablished authority")
+
+
 def capture(plan, plan_pin, journal, journal_pin, report, report_pin, items, archives, note_inputs, *,
-            resolutions=None, resolutions_pin=None, authorized=False):
+            resolutions=None, resolutions_pin=None, expected_preflight=None,
+            expected_preflight_pin=None, authorized=False):
     gate.require(authorized is True, "explicit private local batch authorization required")
+    _expected_preflight(expected_preflight, expected_preflight_pin)
     p, validated, pairs = _preflight(plan, plan_pin, journal, journal_pin, report, report_pin, items,
                                      archives, resolutions, resolutions_pin)
+    if expected_preflight is not None:
+        observed = _project_preflight(p, validated, plan_pin, journal, journal_pin, report, report_pin,
+                                      items, archives, resolutions_pin)
+        same(expected_preflight, observed, "reviewed batch preflight does not reproduce")
     repository = note_inputs[-1][0]
     # The common report has an exact frozen digest and one set of native
     # inputs. Reproduce it once, never once for every returned response.
@@ -575,6 +602,9 @@ def parser():
                 cmd.add_argument("--" + key)
             cmd.add_argument("--resolutions")
             cmd.add_argument("--resolutions-sha256")
+        if action in ("capture", "verify", "prepare-snapshot", "verify-snapshot"):
+            cmd.add_argument("--expected-preflight")
+            cmd.add_argument("--expected-preflight-sha256")
         if action == "verify-preflight":
             cmd.add_argument("--preflight", required=True)
             cmd.add_argument("--preflight-sha256", required=True)
@@ -647,10 +677,16 @@ def main(argv=None):
         else:
             plan, plan_pin, items = _load_batch(a, mode, common)
             inputs = (plan, plan_pin, *common, items, tested._read_archives(a.archives))
-            if not metadata_only:
-                inputs = (*inputs, view.cli_inputs(a))
             kwargs = dict(resolutions=gate.read_json(a.resolutions) if a.resolutions else None,
                           resolutions_pin=a.resolutions_sha256, authorized=a.confirm_private_custody)
+            if not metadata_only:
+                gate.require((a.expected_preflight is None) == (a.expected_preflight_sha256 is None),
+                             "expected preflight and independent pin required together")
+                if a.expected_preflight is not None:
+                    expected = gate.read_json(a.expected_preflight)
+                    _expected_preflight(expected, a.expected_preflight_sha256)
+                    kwargs.update(expected_preflight=expected, expected_preflight_pin=a.expected_preflight_sha256)
+                inputs = (*inputs, view.cli_inputs(a))
             if a.action == "preflight":
                 result = preflight(*inputs, **kwargs)
             elif a.action == "verify-preflight":
