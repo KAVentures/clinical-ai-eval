@@ -266,7 +266,7 @@ class RetainedAncestry:
         self.nodes = set()
         self.positive = defaultdict(set)
         self.negative = set()
-        self.merge_bases = set()
+        self.merge_bases = {}
 
     def _node(self, value):
         oid = gate._oid(value, self.object_format)
@@ -297,9 +297,13 @@ class RetainedAncestry:
         self.assertion(after, before, relation in ("identical", "rewound"))
 
     def merge_base(self, base, head, fork):
+        key = tuple(sorted((gate._oid(base, self.object_format), gate._oid(head, self.object_format))))
+        fork = gate._oid(fork, self.object_format)
+        require(key not in self.merge_bases or self.merge_bases[key] == fork,
+                "same retained commit pair has contradictory unique merge bases")
         self.assertion(fork, base, True)
         self.assertion(fork, head, True)
-        self.merge_bases.add((base, head, fork))
+        self.merge_bases[key] = fork
 
     def finish(self):
         ordered = sorted(self.nodes)
@@ -331,7 +335,7 @@ class RetainedAncestry:
 
         for a, b in self.negative:
             require(not reaches(a, b), "retained negative ancestry contradicts a positive path")
-        for base, head, fork in self.merge_bases:
+        for (base, head), fork in self.merge_bases.items():
             require(not reaches(base, head) or fork == base,
                     "retained merge base contradicts known base ancestry")
             require(not reaches(head, base) or fork == head,
@@ -388,8 +392,8 @@ class RetainedEntries:
         if path in known:
             same(known[path], entry, "same retained tree/path has contradictory entries")
         else:
+            require(self.count < self.maximum, "retained source observation budget exceeded")
             self.count += 1
-            require(self.count <= self.maximum, "retained source observation budget exceeded")
             known[path] = entry
 
     def delta(self, before, after, paths):
@@ -409,8 +413,9 @@ class RetainedEntries:
         if key in self.deltas:
             require(self.deltas[key] == roster, "same retained tree pair has contradictory delta rosters")
         else:
+            require(self.delta_references + len(roster) <= MAX_DELTA_REFERENCES,
+                    "retained delta reference budget exceeded")
             self.delta_references += len(roster)
-            require(self.delta_references <= MAX_DELTA_REFERENCES, "retained delta reference budget exceeded")
             self.deltas[key] = roster
 
     def _finish_deltas(self):
