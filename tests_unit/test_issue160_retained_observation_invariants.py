@@ -436,3 +436,101 @@ def test_retained_compact_records_require_exact_schema(refreshed, monkeypatch, k
     forbid_git(monkeypatch)
     with pytest.raises(ValueError):
         transition.validate_compact(forged, forged["sha256"])
+
+
+
+def test_native_refresh_projects_each_canonical_packet_once(ready_refresh, monkeypatch):
+    from tools import issue160_source_review_packets as packets
+
+    original = packets._project
+    calls = []
+
+    def tracked(value):
+        calls.append(value["sha256"])
+        return original(value)
+
+    monkeypatch.setattr(packets, "_project", tracked)
+    value, _, previous, current, previous_packets, current_packets = refresh.capture_components(
+        *ready_refresh, authorized=True)
+    assert calls == [previous["sha256"], current["sha256"]]
+    assert value["payload"]["previous_source_review_packets_sha256"] == previous_packets["sha256"]
+    assert value["payload"]["proposed_source_review_packets_sha256"] == current_packets["sha256"]
+
+
+def test_custody_refuses_inconsistent_source_before_any_packet_projection(ready_refresh, monkeypatch):
+    from tools import issue160_source_review_packets as packets
+
+    value, delta, old, new, old_packets, new_packets = refresh.capture_components(
+        *ready_refresh, authorized=True)
+    p = value["payload"]
+    bad = reseal(new, lambda x: x.update(source_reference_count=x["source_reference_count"] + 1))
+    forbid_git(monkeypatch)
+    monkeypatch.setattr(packets, "_project", lambda *a: pytest.fail("invalid source reached packet projection"))
+    with pytest.raises(ValueError, match="source reference denominator"):
+        refresh._project({"identity": p["identity"], "blockers": p["provider_metadata_blockers"]},
+                         p["provider_plan_sha256"], p["provider_report_sha256"],
+                         p["provider_export_sha256"], p["previous_roster_sha256"],
+                         p["proposed_roster_sha256"], delta, old, bad, old_packets, new_packets)
+
+
+def test_custody_replays_each_canonical_packet_once(ready_refresh, monkeypatch):
+    from tools import issue160_source_review_packets as packets
+
+    value, delta, old, new, old_packets, new_packets = refresh.capture_components(
+        *ready_refresh, authorized=True)
+    p = value["payload"]
+    original = packets._project
+    calls = []
+
+    def tracked(value):
+        calls.append(value["sha256"])
+        return original(value)
+
+    forbid_git(monkeypatch)
+    monkeypatch.setattr(packets, "_project", tracked)
+    actual = refresh._project({"identity": p["identity"], "blockers": p["provider_metadata_blockers"]},
+                              p["provider_plan_sha256"], p["provider_report_sha256"],
+                              p["provider_export_sha256"], p["previous_roster_sha256"],
+                              p["proposed_roster_sha256"], delta, old, new, old_packets, new_packets)
+    assert actual == value
+    assert calls == [old["sha256"], new["sha256"]]
+
+
+def test_workspace_aggregate_serialization_budget_stops_before_later_components(ready_refresh, monkeypatch):
+    from tools import issue160_provider_refresh_directory as workspace
+
+    components = refresh.capture_components(*ready_refresh, authorized=True)
+    original = workspace.directory._json
+    seen = []
+
+    def tracked(value):
+        seen.append(value["sha256"])
+        return original(value)
+
+    monkeypatch.setattr(workspace.directory, "_json", tracked)
+    monkeypatch.setattr(workspace, "MAX_DIRECTORY_BYTES", 1)
+    monkeypatch.setattr(workspace, "_branch_csv", lambda *a: pytest.fail("over-budget source reached CSV rendering"))
+    with pytest.raises(ValueError, match="aggregate"):
+        workspace._files(components)
+    assert seen == [components[0]["sha256"]]
+
+
+def test_workspace_manifest_and_member_budget_checked_before_any_member_read(ready_refresh, tmp_path, monkeypatch):
+    from tools import issue160_provider_refresh_directory as workspace
+
+    target = tmp_path / "workspace"
+    manifest = workspace.publish(target, *ready_refresh, authorized=True)
+    total = sum(row["size_bytes"] for row in manifest["payload"]["members"])
+    manifest_bytes = (target / workspace.MANIFEST).stat().st_size
+    monkeypatch.setattr(workspace, "MAX_DIRECTORY_BYTES", total + manifest_bytes - 1)
+    original = workspace.bundle._read_regular
+    reads = []
+
+    def tracked(path, limit):
+        reads.append(path.name)
+        return original(path, limit)
+
+    monkeypatch.setattr(workspace.bundle, "_read_regular", tracked)
+    with pytest.raises(ValueError, match="aggregate"):
+        workspace.read(target, manifest["sha256"], authorized=True)
+    assert reads == [workspace.MANIFEST]
