@@ -179,3 +179,43 @@ different reporting formats, mapping-only changes, source delta
 mismatches, archive and pin tampering, private file boundaries and
 exact CLI reproduction. The focus run is not a substitute for the full
 main-target matrix or independent source/clinical/governance review.
+
+
+## 4. Whole candidate delta: changed test files outside selected anchors
+
+The supplemental transition compares the frozen selected test rosters.
+That is not a complete list of changed tests. The whole-delta adapter
+uses the original exact source handoff to enumerate every added, removed
+or changed `tests_unit/*.py` path, including paths not selected by either
+capability mapping. It then independently replays the cross-PR test
+assurance report and associates both original minimized receipts with
+the complete changed test roster.
+
+```bash
+python -m tools.issue160_cross_pr_changed_test_paths capture \
+  "${supplemental[@]}" --plan "$NEW_TEST_PLAN" \
+  --plan-sha256 "$TEST_PLAN_PIN" \
+  --test-assurance "$NEW_TEST_COMPARISON" \
+  --test-assurance-sha256 "$TEST_COMPARISON_PIN" \
+  --output "$NEW_CHANGED_TEST_REPORT"
+```
+
+Use `verify` with the same inputs and the independently pinned report
+and write to a fresh output. For each changed test file, the report
+retains the exact before/after Git entry, both source states, selected
+anchor relationships, separately scoped proposal references and
+per-environment receipt observations. Proposal references are not
+independent path counts. A missing file, symlink or wrong-type entry,
+unavailable receipt and present file with zero associated outcomes all
+remain distinguishable. Source and receipt states are reported
+separately even when the receipt is absent.
+
+For each Python version, the unique changed-path associated counts and
+remaining global outcome counts reconcile to that environment's global
+receipt denominator. Missing receipts remain unavailable; counts are
+not pooled across environments or subtracted across reporting formats.
+A changed test that reports passing outcomes does not establish
+implementation coverage, complete test selection or independently
+reproduced execution. The original full CI and all review gates remain
+open. Include `tests_unit/test_issue160_cross_pr_changed_test_paths.py`
+in the focused regression command above.
