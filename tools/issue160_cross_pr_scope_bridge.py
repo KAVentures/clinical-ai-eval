@@ -89,7 +89,7 @@ def _preflight(plan, plan_pin, q_inputs, retained_queue, provider_plan, provider
                  "exact queue inputs required")
     repo, qp, qpin, np, acceptance, handoff, old, new, left, right, tp, tr, cr, cp, cd = q_inputs
     same(qpin, p["queue_plan_sha256"], "queue plan pin differs")
-    queue.check_plan(qp, qpin)
+    queue._preflight(qp, qpin, tp, tr, cr, cp, cd)
     q = queue._header(retained_queue, queue.REPORT, p["queue_sha256"], queue.FLAGS)
     s = _source_header(source_report, p["source_worklist_sha256"])
     pr = queue._header(provider_report, provider.REPORT, p["provider_review_sha256"], provider.FLAGS)
@@ -276,7 +276,7 @@ def _proposal_subjects(pin, branches, paths, candidate):
 def _blocker_subjects(pin, p, q, blocker_tasks):
     result = []
     native = {}
-    for side, label_key in (("previous", "previous"), ("current", "current")):
+    for side in ("previous", "current"):
         rows = p[side]["observed_blockers"]
         keys = {(r["origin"], r["label"]) for r in rows}
         same(len(keys), len(rows), "duplicate provider review blocker")
@@ -388,7 +388,7 @@ def capture(plan, plan_pin, q_inputs, retained_queue, provider_plan, provider_re
     p, descriptions, rosters = _preflight(plan, plan_pin, q_inputs, retained_queue,
                                           provider_plan, provider_report, source_report)
     repo, qp, qpin, np, acceptance, handoff, old, new, *_ = q_inputs
-    checked_queue = queue.verify(retained_queue, p["queue_sha256"], *q_inputs, authorized=True)
+    # Reject incompatible provider triples before the more expensive queue replay.
     checked_provider = provider.verify(provider_report, p["provider_review_sha256"],
                                        repo, provider_plan, p["provider_plan_sha256"], np, acceptance,
                                        handoff, old, new, previous_provider, current_provider, authorized=True)
@@ -396,6 +396,7 @@ def capture(plan, plan_pin, q_inputs, retained_queue, provider_plan, provider_re
                                    handoff, handoff["sha256"], repo,
                                    rosters[0], descriptions[0]["dependency_roster_sha256"],
                                    rosters[1], descriptions[1]["dependency_roster_sha256"], authorized=True)
+    checked_queue = queue.verify(retained_queue, p["queue_sha256"], *q_inputs, authorized=True)
     return _project(plan_pin, checked_queue, checked_provider, checked_source)
 
 
