@@ -216,6 +216,182 @@ def _report(frozen, roster_pin, main_tree, candidate_tree, rows):
     return result
 
 
+ROSTER_FIELDS = ("number", "title", "draft", "base_ref", "base_commit", "head_commit")
+AUDIT_FIELDS = (
+    "issue", "repository", "roster_sha256", "candidate_pr", "main_commit",
+    "candidate_commit", "main_tree_sha256", "candidate_tree_sha256", "scope_note",
+    "branch_count", "source_reference_count", "branches", "shared_proposal_paths",
+    "file_directory_proposal_overlaps", "branches_with_all_proposed_paths_matching_candidate",
+    "branches_with_all_proposed_paths_matching_main", "branches_with_empty_proposal",
+    "live_pr_roster_verified", "candidate_code_executed", *FLAGS,
+)
+BRANCH_FIELDS = (
+    *ROSTER_FIELDS, "fork_commit", "fork_is_declared_base", "head_is_ancestor_of_main",
+    "head_is_ancestor_of_candidate", "changed_path_count", "main_counts", "candidate_counts",
+    "all_proposed_paths_match_main", "all_proposed_paths_match_candidate", "empty_proposal",
+    "paths", "semantic_review_still_required", "supersession_authorized",
+    "fork_tree_sha256", "head_tree_sha256",
+)
+PATH_FIELDS = ("path", "fork_entry", "proposed_entry", "main_entry", "candidate_entry",
+               "change_kind", "main_state", "candidate_state")
+
+
+def retained_roster(payload, object_format):
+    """Reconstruct the declared scope, not the actual provider PR roster."""
+    return normalize({
+        "schema": ROSTER, "repository": payload["repository"], "issue": payload["issue"],
+        "candidate_pr": payload["candidate_pr"], "object_format": object_format,
+        "main_commit": payload["main_commit"], "candidate_commit": payload["candidate_commit"],
+        "scope_note": payload["scope_note"],
+        "branches": [{key: row[key] for key in ROSTER_FIELDS} for row in payload["branches"]],
+    })
+
+
+class RetainedEntries:
+    """Check consistency of partial observations of immutable Git trees.
+
+    Only entries explicitly present in retained path rows are recorded.
+    Missing observations are never inferred to mean missing files.
+    The tree digests and ancestry claims still require native replay.
+    """
+    def __init__(self, object_format, *, maximum=4 * MAX_REFERENCES):
+        require(object_format in ("sha1", "sha256"), "unsupported Git object format")
+        self.object_format = object_format
+        self.maximum = maximum
+        self.digests = {}
+        self.entries = {}
+        self.count = 0
+
+    def tree(self, commit, digest):
+        commit = gate._oid(commit, self.object_format)
+        digest = gate._digest(digest)
+        if commit in self.digests:
+            same(self.digests[commit], digest, "same retained commit has different tree commitments")
+        else:
+            self.digests[commit] = digest
+
+    def entry(self, commit, path, value):
+        require(commit in self.digests, "retained entry has no tree commitment")
+        path = gate._path(path)
+        entry = gate._entry(value, self.object_format)
+        # Index by tree commitment as well as by commit: distinct commits
+        # can retain identical trees. Equality of commitments implies equal
+        # observed entries, not proof that either commitment is genuine.
+        tree = self.digests[commit]
+        known = self.entries.setdefault(tree, {})
+        if path in known:
+            same(known[path], entry, "same retained tree/path has contradictory entries")
+        else:
+            self.count += 1
+            require(self.count <= self.maximum, "retained source observation budget exceeded")
+            known[path] = entry
+
+    def finish(self):
+        for entries in self.entries.values():
+            present = {path for path, entry in entries.items() if entry is not None}
+            require(len(present) <= gate.MAX_PATHS, "retained tree present path budget exceeded")
+            require(not any(gate._paths(present)), "retained tree contains file/directory collision")
+
+
+def _retained_branch(row, payload, object_format, observed):
+    gate.fields(row, BRANCH_FIELDS)
+    fmt = object_format
+    fork = gate._oid(row["fork_commit"], fmt)
+    head = gate._oid(row["head_commit"], fmt)
+    base = gate._oid(row["base_commit"], fmt)
+    main, candidate = payload["main_commit"], payload["candidate_commit"]
+    observed.tree(fork, row["fork_tree_sha256"])
+    observed.tree(head, row["head_tree_sha256"])
+    same(row["fork_is_declared_base"], fork == base, "retained fork/base equality differs")
+    for key in ("head_is_ancestor_of_main", "head_is_ancestor_of_candidate"):
+        require(type(row[key]) is bool, "retained ancestry observation must be Boolean")
+    # Identity implications can be checked without invoking Git. Positive
+    # claims about different commit IDs are not independently verified.
+    require(head != main or row["head_is_ancestor_of_main"],
+            "identical main/head cannot lack ancestry")
+    require(head != candidate or row["head_is_ancestor_of_candidate"],
+            "identical candidate/head cannot lack ancestry")
+    require(not row["head_is_ancestor_of_main"] or row["head_is_ancestor_of_candidate"],
+            "retained main ancestor absent from descendant candidate")
+    require(row["semantic_review_still_required"] is True and row["supersession_authorized"] is False,
+            "retained branch claims review authority")
+    paths = row["paths"]
+    require(isinstance(paths, list) and len(paths) <= MAX_REFERENCES, "invalid retained path roster")
+    same(row["changed_path_count"], len(paths), "retained changed path denominator differs")
+    require(fork != head or not paths, "identical fork/head cannot have changed paths")
+    require(row["fork_tree_sha256"] != row["head_tree_sha256"] or not paths,
+            "identical retained fork/head tree cannot have changed paths")
+    names = []
+    for path in paths:
+        gate.fields(path, PATH_FIELDS)
+        name = gate._path(path["path"])
+        names.append(name)
+        for commit, key in ((fork, "fork_entry"), (head, "proposed_entry"),
+                            (main, "main_entry"), (candidate, "candidate_entry")):
+            observed.entry(commit, name, path[key])
+        before, proposal = path["fork_entry"], path["proposed_entry"]
+        require(before != proposal, "retained unchanged path is not a proposal")
+        kind = "added" if before is None else "removed" if proposal is None else "changed"
+        same(path["change_kind"], kind, "retained proposal change kind differs")
+        same(path["main_state"], _state(before, proposal, path["main_entry"]),
+             "retained main source state differs")
+        same(path["candidate_state"], _state(before, proposal, path["candidate_entry"]),
+             "retained candidate source state differs")
+    same(names, sorted(set(names)), "retained source path order or identity differs")
+    for side in ("main", "candidate"):
+        counts = _counts(paths, side + "_state")
+        same(row[side + "_counts"], counts, "retained source state denominator differs")
+        same(row["all_proposed_paths_match_" + side], bool(paths) and counts["matches_proposal"] == len(paths),
+             "retained whole proposal observation differs")
+    same(row["empty_proposal"], not paths, "retained empty proposal observation differs")
+
+
+def validate_retained(value, pin, object_format, *, observed=None):
+    """Reconcile a retained source audit without pretending to replay Git.
+
+    Returns the checked payload. If a shared partial-entry index is
+    supplied, the caller must finish it after all relevant receipts.
+    Neither the complete tree contents nor ancestry can be authenticated
+    from this compact receipt. Native verify remains mandatory.
+    """
+    p = gate.open_envelope(value, REPORT, pin)
+    gate.fields(p, AUDIT_FIELDS)
+    rows = p["branches"]
+    require(isinstance(rows, list) and 0 < len(rows) <= MAX_BRANCHES, "invalid retained branch roster")
+    roster = retained_roster(p, object_format)
+    same(p["roster_sha256"], pin_roster(roster), "retained source audit roster commitment differs")
+    same([row["number"] for row in rows], [row["number"] for row in roster["branches"]],
+         "retained source branch order differs")
+    same(p["branch_count"], len(rows), "retained source branch denominator differs")
+    require(p["live_pr_roster_verified"] is False and p["candidate_code_executed"] is False
+            and all(p[key] is False for key in FLAGS), "retained source audit claims authority")
+    local = observed is None
+    if local:
+        observed = RetainedEntries(object_format)
+    else:
+        same(observed.object_format, object_format, "retained source object format differs")
+    observed.tree(p["main_commit"], p["main_tree_sha256"])
+    observed.tree(p["candidate_commit"], p["candidate_tree_sha256"])
+    total = 0
+    for row in rows:
+        _retained_branch(row, p, object_format, observed)
+        total += len(row["paths"])
+        require(total <= MAX_REFERENCES, "retained source reference budget exceeded")
+    same(p["source_reference_count"], total, "retained source reference denominator differs")
+    for key, field in (
+        ("branches_with_all_proposed_paths_matching_candidate", "all_proposed_paths_match_candidate"),
+        ("branches_with_all_proposed_paths_matching_main", "all_proposed_paths_match_main"),
+        ("branches_with_empty_proposal", "empty_proposal"),
+    ):
+        same(p[key], sum(row[field] for row in rows), "retained source branch count differs")
+    shared, prefix = _overlap(rows)
+    same(p["shared_proposal_paths"], shared, "retained shared proposal roster differs")
+    same(p["file_directory_proposal_overlaps"], prefix, "retained prefix proposal roster differs")
+    if local:
+        observed.finish()
+    return p
+
+
 def verify(report, report_pin, repository, roster, roster_pin):
     gate.open_envelope(report, REPORT, report_pin)
     result = capture(repository, roster, roster_pin)
