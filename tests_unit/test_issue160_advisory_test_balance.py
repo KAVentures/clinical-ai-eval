@@ -432,3 +432,82 @@ def test_observation_rejects_replaced_advisory_plan_before_reading_profiles(base
     monkeypatch.setattr(observation, "_profile_roster", lambda *a: pytest.fail("forged plan reached observation"))
     with pytest.raises(ValueError, match="does not reproduce"):
         observation.capture(*baseline, forged, forged["sha256"], [], authorized=True)
+
+
+
+def test_actual_pytest_profiles_reconcile_with_advisory_partitions(tmp_path):
+    """Exercise the real recorder, planner and observer in one synthetic checkout."""
+    import os
+    from pathlib import Path
+    import subprocess
+    import sys
+
+    root = tmp_path / "source"
+    root.mkdir()
+    git(root, "init", "-b", "main")
+    git(root, "config", "user.name", "Synthetic")
+    git(root, "config", "user.email", "synthetic@example.invalid")
+    put(root, "pytest.ini", "[pytest]\n")
+    put(root, "tests_unit/conftest.py", """
+import pytest
+
+@pytest.fixture(scope="session")
+def shared():
+    return "synthetic"
+""")
+    put(root, A, """
+import pytest
+
+@pytest.mark.parametrize("number", [1, 2, 3])
+def test_one(shared, number):
+    assert shared and number > 0
+""")
+    put(root, B, """
+import pytest
+
+@pytest.mark.skip(reason="synthetic skip")
+def test_skip():
+    pass
+
+def test_two(shared):
+    assert shared
+""")
+    put(root, C, "def test_three(): assert True\n")
+    head = commit(root, "synthetic real pytest profile")
+    checkout = Path(timing.__file__).resolve().parents[1]
+    env = dict(os.environ, PYTHONPATH=str(checkout), PYTEST_DISABLE_PLUGIN_AUTOLOAD="1",
+               PYTHONDONTWRITEBYTECODE="1")
+    env.pop("PYTEST_ADDOPTS", None)
+    env.pop("PYTEST_PLUGINS", None)
+
+    def invoke(label, paths):
+        output = tmp_path / (label + ".json")
+        result = subprocess.run(
+            [sys.executable, "-m", "pytest", "-q", "--rootdir", str(root),
+             "-p", "no:cacheprovider", "-p", "tools.issue160_pytest_timing",
+             "--issue160-timing-profile", str(output), "--issue160-timing-source", head, *paths],
+            cwd=root, env=env, capture_output=True, text=True, timeout=90)
+        assert result.returncode == 0, result.stdout + result.stderr
+        value = gate.read_json(output)
+        timing.validate(value, value["sha256"])
+        return value
+
+    original = invoke("baseline", ["tests_unit"])
+    assert original["payload"]["collected_item_count"] == 6
+    assert original["payload"]["phase_report_counts"] == {"setup": 6, "call": 5, "teardown": 6}
+    args = (root, head, original, original["sha256"], 2)
+    plan = planned(args)
+    assert plan["payload"]["unobserved_default_discovery_candidates"] == []
+    actual = []
+    for group in plan["payload"]["partitions"]:
+        index = group["shard"]
+        value = invoke("partition-%d" % index, group["paths"])
+        actual.append((index, value, value["sha256"]))
+    result = assessed(args, plan, actual)["payload"]
+    assert result["all_observed_file_and_phase_denominators_match"]
+    assert result["observed_collected_item_count_sum"] == 6
+    assert result["matching_denominator_shards"] == [1, 2]
+    assert result["maximum_observed_shard_session_wall_us_if_denominators_match"] > 0
+    assert not result["same_test_outcomes_established"]
+    assert not result["speedup_established"]
+    assert git(root, "status", "--porcelain") == ""
