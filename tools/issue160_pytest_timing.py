@@ -9,6 +9,7 @@ The plugin does not change test selection, ordering or exit status.
 from __future__ import annotations
 
 from collections import Counter
+import copy
 import math
 from pathlib import Path
 import sys
@@ -73,10 +74,11 @@ def _integer(value, limit, label):
     return value
 
 
-def _duration_us(value):
-    gate.require(type(value) in (float, int) and math.isfinite(value) and
-                 0 <= value <= MAX_DURATION_US / 1_000_000, "invalid phase duration")
-    return _integer(round(value * 1_000_000), MAX_DURATION_US, "phase duration")
+def _duration_us(value, limit=None):
+    limit = MAX_DURATION_US if limit is None else limit
+    gate.require(type(value) in (float, int) and 0 <= value <= limit / 1_000_000
+                 and math.isfinite(value), "invalid phase duration")
+    return _integer(round(value * 1_000_000), limit, "phase duration")
 
 
 def _empty(path):
@@ -172,6 +174,13 @@ class TimingRecorder:
         self.version = "%d.%d" % sys.version_info[:2]
         self.clock = clock
         self.start = clock()
+        # The outer pytest session also executes the recorder's own unit
+        # tests. Snapshot limits so monkeypatches in those tests cannot
+        # change the outer session's report budget during its call hook.
+        self.max_files = MAX_FILES
+        self.max_items = MAX_ITEMS
+        self.max_reports = MAX_REPORTS
+        self.max_duration = MAX_DURATION_US
         self.rows = {}
         self.unknown = _empty(None)
         self.collection_finished = False
@@ -186,7 +195,7 @@ class TimingRecorder:
         if path is None:
             return self.unknown
         if path not in self.rows:
-            gate.require(len(self.rows) < MAX_FILES, "timing file budget exceeded")
+            gate.require(len(self.rows) < self.max_files, "timing file budget exceeded")
             self.rows[path] = _empty(path)
         return self.rows[path]
 
@@ -201,7 +210,7 @@ class TimingRecorder:
         try:
             gate.require(not self.collection_finished, "duplicate collection completion")
             for item in session.items:
-                gate.require(self.collected < MAX_ITEMS, "timing collection budget exceeded")
+                gate.require(self.collected < self.max_items, "timing collection budget exceeded")
                 self._row(_path(item))["collected_item_count"] += 1
                 self.collected += 1
             self.collection_finished = True
@@ -212,7 +221,7 @@ class TimingRecorder:
         if self.invalid:
             return
         try:
-            self.deselected = _integer(self.deselected + len(items), MAX_ITEMS, "deselected count")
+            self.deselected = _integer(self.deselected + len(items), self.max_items, "deselected count")
         except (ValueError, TypeError, AttributeError, OverflowError):
             self._invalidate("collection")
 
@@ -223,7 +232,7 @@ class TimingRecorder:
             outcome = getattr(report, "outcome", None)
             gate.require(outcome in events.OUTCOMES, "invalid collection report outcome")
             if outcome == "failed":
-                self.collection_errors = _integer(self.collection_errors + 1, MAX_ITEMS, "collection error count")
+                self.collection_errors = _integer(self.collection_errors + 1, self.max_items, "collection error count")
         except (ValueError, TypeError, AttributeError, OverflowError):
             self._invalidate("collection")
 
@@ -238,8 +247,8 @@ class TimingRecorder:
             phase = getattr(report, "when", None)
             gate.require(phase in PHASES and getattr(report, "outcome", None) in events.OUTCOMES,
                          "invalid phase report")
-            duration = _duration_us(getattr(report, "duration", None))
-            gate.require(self.reports < MAX_REPORTS and self.duration + duration <= MAX_DURATION_US,
+            duration = _duration_us(getattr(report, "duration", None), self.max_duration)
+            gate.require(self.reports < self.max_reports and self.duration + duration <= self.max_duration,
                          "timing phase budget exceeded")
             row = self._row(_path(report))
             row["phase_report_counts"][phase] += 1
@@ -255,7 +264,7 @@ class TimingRecorder:
         value = gate.seal(SCHEMA, _payload(
             self.source, self.version, self.collection_finished, self.deselected,
             self.collection_errors, int(exitstatus), elapsed,
-            [self.rows[path] for path in sorted(self.rows)], self.unknown))
+            [copy.deepcopy(self.rows[path]) for path in sorted(self.rows)], copy.deepcopy(self.unknown)))
         validate(value, value["sha256"])
         return value
 
