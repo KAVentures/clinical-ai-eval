@@ -99,8 +99,7 @@ def _scope(frozen, roster, source_audit):
             state = "exact_declared_boundary" if not fields else "declared_boundary_changed"
             for key in ("base_ref", "base_commit", "head_commit"):
                 # The canonical audit preserves exact declared values.
-                same(row[key], obs["declared_base_ref" if key == "base_ref" else
-                                   "declared_base_commit" if key == "base_commit" else key],
+                same(row[key], obs[key],
                      "native audit declared boundary differs")
         counts[state] += 1
         rows.append({
