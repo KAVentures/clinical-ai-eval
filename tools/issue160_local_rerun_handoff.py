@@ -17,6 +17,7 @@ from . import issue160_integration_gate as gate
 from . import issue160_local_rerun_inspection as inspect
 from . import issue160_local_focused_test_rerun as rerun
 from . import issue160_retained_pytest_report as junit
+from . import issue160_pytest_event_junit as events
 from . import issue160_native_changed_test_evidence as changed
 from . import issue160_native_source_reconciliation_view as view
 from . import issue160_private_combined_replay as bundle
@@ -133,6 +134,8 @@ def _project(h, hpin, local, local_pin, report, report_pin, selections):
             "task_id": ident,
             "inspection_path_sha256": path_pin,
             "comparison_state": observed["comparison_state"],
+            "original_ci_python_version": observed["original_ci_python_version"],
+            "original_ci_report_format": observed["original_ci_report_format"],
             "original_ci_path_state": observed["original_ci_path_state"],
             "local_path_state": observed["local_path_state"],
             "original_ci_job_required_success_observed": observed["original_ci_job_required_success_observed"],
@@ -221,9 +224,11 @@ def _retained_outcomes(p, row):
     gate.require(row["local_path_state"] == (None if local is None else changed._state(local)),
                  "supplement local outcome state differs")
     minor = p["matching_original_python_minor"]
+    same(row["original_ci_python_version"], minor, "association original Python minor differs")
+    fmt = row["original_ci_report_format"]
     state = row["comparison_state"]
     if minor is None:
-        gate.require(original is None and row["original_ci_path_state"] is None
+        gate.require(original is None and fmt is None and row["original_ci_path_state"] is None
                      and row["original_ci_job_required_success_observed"] is None,
                      "unmatched Python version claims original outcomes")
         expected = "no_matching_ci_python_minor"
@@ -233,17 +238,18 @@ def _retained_outcomes(p, row):
         source = row["original_ci_path_state"]
         gate.require(source in changed.PATH_STATES, "invalid original path observation")
         if original is None:
-            gate.require(source in ("receipt_not_available", "path_not_tracked_in_checkout"),
+            gate.require(source in ("receipt_not_available", "path_not_tracked_in_checkout") and
+                         (fmt is None if source == "receipt_not_available" else fmt in (tested.LEGACY_FORMAT, events.FORMAT)),
                          "unavailable original outcomes contradict path state")
             expected = "original_path_outcomes_unavailable"
         else:
+            gate.require(fmt in (tested.LEGACY_FORMAT, events.FORMAT), "invalid original report denominator")
             same(source, changed._state(original), "supplement original outcome state differs")
             if local is None:
                 expected = "local_path_outcomes_unavailable"
             else:
-                gate.require(state in ("different_report_denominators", "descriptive_outcome_counts_comparable"),
-                             "invalid retained outcome comparison")
-                expected = state
+                expected = ("descriptive_outcome_counts_comparable" if fmt == events.FORMAT else
+                            "different_report_denominators")
     same(state, expected, "supplement comparison state differs")
     if state == "descriptive_outcome_counts_comparable":
         gate.fields(delta, junit.STATUSES)
@@ -301,7 +307,8 @@ def _header(value, pin, h, hpin):
     index = {}
     for row in rows:
         gate.fields(row, ("association_id", "path", "task_id", "inspection_path_sha256",
-                          "comparison_state", "original_ci_path_state", "local_path_state",
+                          "comparison_state", "original_ci_python_version", "original_ci_report_format",
+                          "original_ci_path_state", "local_path_state",
                           "original_ci_job_required_success_observed", "original_ci_reported_outcome_counts",
                           "local_reported_outcome_counts", "local_minus_original_outcome_counts",
                           "same_testcases_established", "task_closed"))
@@ -389,22 +396,27 @@ def prepare_snapshot(proposal, proposal_pin, value, pin, response, response_pin,
 def parser():
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest="action", required=True)
-    for action in ("capture", "verify", "seal-response", "propose-import", "verify-import"):
+    for action in ("capture", "verify", "seal-response", "propose-import", "verify-import", "prepare-snapshot", "verify-snapshot"):
         command = sub.add_parser(action)
         for key in ("handoff", "handoff-sha256", "output"):
             command.add_argument("--" + key, required=True)
         if action != "capture":
             for key in ("supplement", "supplement-sha256"):
                 command.add_argument("--" + key, required=True)
-        if action in ("seal-response", "propose-import", "verify-import"):
+        if action in ("seal-response", "propose-import", "verify-import", "prepare-snapshot", "verify-snapshot"):
             for key in ("reviewer", "response-input"):
                 command.add_argument("--" + key, required=True)
-        if action in ("propose-import", "verify-import"):
+        if action in ("propose-import", "verify-import", "prepare-snapshot", "verify-snapshot"):
             for key in ("response", "response-sha256"):
                 command.add_argument("--" + key, required=True)
-        if action == "verify-import":
+        if action in ("verify-import", "prepare-snapshot", "verify-snapshot"):
             for key in ("proposal", "proposal-sha256"):
                 command.add_argument("--" + key, required=True)
+        if action in ("prepare-snapshot", "verify-snapshot"):
+            command.add_argument("--candidate-directory", required=True)
+        if action == "verify-snapshot":
+            command.add_argument("--snapshot", required=True)
+            command.add_argument("--snapshot-sha256", required=True)
         if action != "seal-response":
             for key in ("inspection", "inspection-sha256", "receipt", "receipt-sha256",
                         "rerun-plan", "rerun-plan-sha256", "changed-test-report", "changed-test-report-sha256",
@@ -432,6 +444,8 @@ def main(argv=None):
     a = parser().parse_args(argv)
     try:
         protected = () if a.action == "seal-response" else (a.repository, a.events, a.archives)
+        if a.action in ("prepare-snapshot", "verify-snapshot"):
+            protected = (*protected, a.candidate_directory)
         target = bundle._target(a.output, *protected)
         h = gate.read_json(a.handoff)
         if a.action == "seal-response":
@@ -451,8 +465,26 @@ def main(argv=None):
                 else:
                     response = (value, a.supplement_sha256, gate.read_json(a.response), a.response_sha256,
                                 a.reviewer, gate.read_json(a.response_input), *inputs)
-                    result = (propose_import(*response, **kwargs) if a.action == "propose-import" else
-                              verify_import(gate.read_json(a.proposal), a.proposal_sha256, *response, **kwargs))
+                    if a.action == "propose-import":
+                        result = propose_import(*response, **kwargs)
+                    elif a.action == "verify-import":
+                        result = verify_import(gate.read_json(a.proposal), a.proposal_sha256, *response, **kwargs)
+                    else:
+                        # Candidate-directory writes happen only after the supplement,
+                        # ordinary response and native import independently reproduce.
+                        if a.action == "prepare-snapshot":
+                            snapshot._new_directory(a.candidate_directory, a.repository, a.events, a.archives)
+                        computed = prepare_snapshot(gate.read_json(a.proposal), a.proposal_sha256,
+                                                    *response, **kwargs)
+                        result, events_ = computed
+                        if a.action == "prepare-snapshot":
+                            snapshot.write_candidate(a.candidate_directory, result, events_,
+                                                     a.repository, a.events, a.archives,
+                                                     authorized=a.confirm_private_custody)
+                        else:
+                            result = snapshot.verify_candidate(gate.read_json(a.snapshot), a.snapshot_sha256,
+                                                               a.candidate_directory, computed,
+                                                               authorized=a.confirm_private_custody)
         gate.write_json(target, result)
         print(result["sha256"])
         return 0
