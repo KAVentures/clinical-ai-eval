@@ -258,20 +258,16 @@ def test_bad_duration_invalidates_only_diagnostic(tmp_path, duration):
 
 @pytest.mark.parametrize("kind", ["file", "item", "reports", "total"])
 def test_resource_overflow_refuses_partial_profile(tmp_path, monkeypatch, kind):
+    name, limit = {"file": ("MAX_FILES", 1), "item": ("MAX_ITEMS", 1),
+                   "reports": ("MAX_REPORTS", 1), "total": ("MAX_DURATION_US", 10_000)}[kind]
+    monkeypatch.setattr(timing, name, limit)
     obj = timing.TimingRecorder(tmp_path / "timing.json")
     if kind == "file":
-        monkeypatch.setattr(timing, "MAX_FILES", 1)
         obj.pytest_collection_finish(SimpleNamespace(items=[fake_report("tests_unit/test_a.py"),
                                                              fake_report("tests_unit/test_b.py")]))
     elif kind == "item":
-        monkeypatch.setattr(timing, "MAX_ITEMS", 1)
         obj.pytest_collection_finish(SimpleNamespace(items=[fake_report("tests_unit/test_a.py")]*2))
-    elif kind == "reports":
-        monkeypatch.setattr(timing, "MAX_REPORTS", 1)
-        for _ in range(2):
-            obj.pytest_runtest_logreport(fake_report("tests_unit/test_a.py"))
     else:
-        monkeypatch.setattr(timing, "MAX_DURATION_US", 10_000)
         for _ in range(2):
             obj.pytest_runtest_logreport(fake_report("tests_unit/test_a.py"))
     assert obj.invalid
@@ -341,3 +337,15 @@ def test_distributed_config_refusal_without_registering(tmp_path, capsys):
 
     timing.pytest_configure(Config())
     assert capsys.readouterr().err == "issue160 timing unavailable: configuration\n"
+
+
+
+def test_session_limits_are_not_changed_by_inner_recorder_tests(tmp_path, monkeypatch):
+    outer = timing.TimingRecorder(tmp_path / "outer.json")
+    monkeypatch.setattr(timing, "MAX_REPORTS", 1)
+    inner = timing.TimingRecorder(tmp_path / "inner.json")
+    for _ in range(3):
+        outer.pytest_runtest_logreport(fake_report("tests_unit/test_a.py"))
+        inner.pytest_runtest_logreport(fake_report("tests_unit/test_a.py"))
+    assert outer.reports == 3 and outer.invalid is None
+    assert inner.invalid == "phase"
