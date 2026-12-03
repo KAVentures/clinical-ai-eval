@@ -146,6 +146,46 @@ python -m tools.issue160_local_rerun_batch capture \
   "${batch_args[@]}" --output "$NEW_BATCH_PROPOSAL"
 ```
 
+The preferred input mode consumes the published directory directly,
+rather than manually locating the plan and responses:
+
+```bash
+batch_args=(
+  "${native_args[@]}" "${common[@]}"
+  --archives "$PYTEST_ARCHIVE_DIR"
+  --batch-directory "$BATCH_DIR"
+  --batch-manifest-sha256 "$BATCH_MANIFEST_PIN"
+)
+python -m tools.issue160_local_rerun_batch capture \
+  "${batch_args[@]}" --output "$NEW_BATCH_PROPOSAL"
+```
+
+This input mode checks the independently retained manifest digest,
+exact directory roster, exact byte commitments, inner canonical
+envelopes, receipt and plan scope, selected inspection-path
+commitments and canonical response before native replay. It requires
+the entire directory to remain available, and protects it against
+receipt output or candidate snapshot writes. The manifest is not a
+substitute for the original report, journal, Git objects or CI
+archives. A successful directory check is not reviewer authentication
+or authorization.
+
+The separate --batch-plan, --batch-plan-sha256 and --responses mode
+remains supported. It produces the same canonical native proposal
+for identical inputs. Do not mix the two modes or supply partial
+pin arguments. For capture, verify, prepare-snapshot and
+verify-snapshot, use the same complete input mode and independent
+pins. A changed package must fail verification even if the original
+plan and some response files remain present.
+
+Both modes use a finite exact response-file roster and bounded
+actual byte reads. Extra, missing, symbolic-link or nonregular
+response members are rejected. The metadata-only checks are shared
+with the returned response preparation and private directory
+inspection. The underlying native report and local Git source
+commitments are still independently reproduced before proposing
+a journal suffix.
+
 The native batch requires the exact report, journal, ordered plan,
 all original responses and their evidence pins. It preflights every
 item before expensive replay, including the original canonical
@@ -201,7 +241,8 @@ python -m pytest -q \
   tests_unit/test_issue160_local_rerun_handoff_package.py \
   tests_unit/test_issue160_local_rerun_batch.py \
   tests_unit/test_issue160_local_rerun_return.py \
-  tests_unit/test_issue160_local_rerun_batch_directory.py
+  tests_unit/test_issue160_local_rerun_batch_directory.py \
+  tests_unit/test_issue160_local_rerun_acceptance.py
 ```
 
 Synthetic Git and CI evidence fixtures exercise exact transport,
