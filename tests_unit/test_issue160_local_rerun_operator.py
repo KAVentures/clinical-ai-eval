@@ -220,3 +220,97 @@ def test_published_directory_does_not_bypass_original_report_pin(operator, tmp_p
     target = tmp_path / "wrong-report.json"
     assert batch.main(["capture", *flags, *operator.published, "--output", str(target)]) == 2
     assert not target.exists()
+
+
+
+def rewrite_published(operator, mutation):
+    """Reseal all external commitments to exercise inner semantic checks.
+
+    An attacker with authority over a new outer pin is not prevented
+    from supplying a consistently forged document. These cases prove
+    structural inconsistencies are rejected, not signer authentication.
+    """
+    plan = copy.deepcopy(operator.plan)
+    items = copy.deepcopy(operator.items)
+    manifest = copy.deepcopy(operator.manifest)
+    mutation(plan["payload"], items[0])
+    plan = gate.seal(batch.PLAN, plan["payload"])
+    raw_plan = directory._json(plan)
+    raws = [directory._json(item) for item in items]
+    manifest = assembly._manifest(plan, raw_plan,
+                                  manifest["payload"]["ordered_prepared_response_sha256"],
+                                  items, raws)
+    (operator.root / assembly.PLAN).write_bytes(raw_plan)
+    for index, raw in enumerate(raws, 1):
+        (operator.root / assembly.RESPONSES / ("response-%03d.json" % index)).write_bytes(raw)
+    (operator.root / assembly.MANIFEST).write_bytes(directory._json(manifest))
+    return manifest["sha256"]
+
+
+@pytest.mark.parametrize("kind", ["changed_response", "changed_input", "substituted_receipt",
+                                  "substituted_inspection", "substituted_plan", "changed_handoff",
+                                  "changed_supplement", "cross_scope"])
+def test_resealed_outer_directory_cannot_hide_inconsistent_compact_item(operator, monkeypatch, kind):
+    def edit(plan, item):
+        row = plan["ordered_local_response_roster"][0]
+        if kind == "changed_response":
+            item["response"] = reseal(item["response"], lambda p: p["observations"][0].update(note="Altered"))
+            row["response_sha256"] = item["response"]["sha256"]
+        elif kind == "changed_input":
+            item["response_input"][0]["note"] = "Altered explicit input"
+            row["response_input_sha256"] = gate.digest(item["response_input"])
+        elif kind == "substituted_receipt":
+            item["receipt"] = reseal(item["receipt"], lambda p: p.update(python_version="3.11.12"))
+            row["local_rerun_sha256"] = item["receipt"]["sha256"]
+        elif kind == "substituted_inspection":
+            item["inspection"] = reseal(item["inspection"], lambda p: p.update(closed_task_count=1))
+            row["inspection_sha256"] = item["inspection"]["sha256"]
+        elif kind == "substituted_plan":
+            item["rerun_plan"] = reseal(item["rerun_plan"], lambda p: p.update(closed_requirement_count=1))
+            row["rerun_plan_sha256"] = item["rerun_plan"]["sha256"]
+        elif kind == "changed_handoff":
+            item["handoff"] = reseal(item["handoff"], lambda p: p.update(intended_reviewer_label="other"))
+            row["handoff_sha256"] = item["handoff"]["sha256"]
+        elif kind == "changed_supplement":
+            item["supplement"] = reseal(item["supplement"], lambda p: p.update(closed_task_count=1))
+            row["supplement_sha256"] = item["supplement"]["sha256"]
+        else:
+            plan["identity"]["run_id"] += 1
+
+    pin = rewrite_published(operator, edit)
+    monkeypatch.setattr(changed, "verify", lambda *a, **k: pytest.fail("custody invoked native replay"))
+    with pytest.raises(ValueError):
+        assembly.inspect_custody(operator.root, pin, authorized=True)
+
+
+def test_published_directory_consistent_custody_still_requires_native_report(operator, monkeypatch, tmp_path):
+    p = assembly.inspect_custody(operator.root, operator.manifest["sha256"], authorized=True)["payload"]
+    assert p["canonical_item_roster_commitments_checked"] is True
+    assert p["native_batch_replayed"] is False
+    calls = []
+
+    def fail_native(*args, **kwargs):
+        calls.append(True)
+        raise ValueError("synthetic original evidence replay failure")
+
+    monkeypatch.setattr(changed, "verify", fail_native)
+    out = tmp_path / "no-proposal.json"
+    assert invoke(operator, "capture", operator.published, out) == 2
+    assert calls == [True]
+    assert not out.exists()
+
+
+def test_published_mode_reads_each_prepared_item_only_once(prepared_batch, monkeypatch):
+    from tools import issue160_local_rerun_return as returned
+    inputs, items = prepared_batch
+    original = returned._project_pair
+    calls = []
+
+    def counted(value, pin, **kwargs):
+        calls.append(pin)
+        return original(value, pin, **kwargs)
+
+    monkeypatch.setattr(returned, "_project_pair", counted)
+    _, _, observed = assembly.build(*inputs, authorized=True)
+    assert observed == items
+    assert calls == inputs[-1]
