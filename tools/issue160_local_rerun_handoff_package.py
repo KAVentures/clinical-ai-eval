@@ -269,7 +269,7 @@ def open_package(raw, manifest_pin, package_pin, *, authorized=False):
             manifest_bytes = bundle._read_entry(archive, index.pop(MANIFEST), LIMITS[MANIFEST])
             manifest = bundle._json(manifest_bytes)
             p, declared = _manifest_rows(manifest, manifest_pin)
-            same(manifest_bytes, directory._json(manifest), "noncanonical handoff manifest bytes")
+            gate.require(manifest_bytes == directory._json(manifest), "noncanonical handoff manifest bytes")
             files = {}
             for name in sorted(index):
                 row = declared[name]
