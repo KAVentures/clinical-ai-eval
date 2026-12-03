@@ -142,7 +142,7 @@ def _json(raw):
     return value
 
 
-def _read_profiles(root, source, commitment, status):
+def _read_profiles(root, source, commitment, status, version):
     raw_t = bundle._read_regular(root / "timing.json", timing.MAX_PROFILE_BYTES + 1)
     raw_i = bundle._read_regular(root / "identities.json", gate.MAX_DOC_BYTES + 1)
     raw_e = bundle._read_regular(root / "events.xml", events.MAX_XML_BYTES)
@@ -153,6 +153,8 @@ def _read_profiles(root, source, commitment, status):
     same(p["source_commit_label"], source, "rehearsal timing source differs")
     same(q["source_commit_label"], source, "rehearsal identity source differs")
     same(q["key_commitment"], commitment, "rehearsal identity key differs")
+    same(p["python_version"], version, "rehearsal timing environment differs")
+    same(q["python_version"], version, "rehearsal identity environment differs")
     same(p["pytest_exit_status"], status, "rehearsal process/timing status differs")
     same(q["pytest_exit_status"], status, "rehearsal process/identity status differs")
     raw_pin = hashlib.sha256(raw_e).hexdigest()
@@ -169,6 +171,7 @@ def _member(root, name, maximum):
 
 
 def _budget(root, allowed):
+    gate.require(len(allowed) == len(set(allowed)), "duplicate rehearsal member name")
     total = 0
     rows = []
     for name in sorted(allowed):
@@ -202,7 +205,8 @@ def _run_one(repository, source, before, key, commitment, root, label, paths,
             return {"label": label, "state": state, "exit_status": None,
                     "profiles_reconciled": False}, None
         try:
-            t, i, receipt, raw_e = _read_profiles(stage, source, commitment, status)
+            t, i, receipt, raw_e = _read_profiles(stage, source, commitment, status,
+                                                   "%d.%d" % sys.version_info[:2])
         except (OSError, ValueError, TypeError, KeyError, RuntimeError):
             return {"label": label, "state": "profiles_unavailable", "exit_status": status,
                     "profiles_reconciled": False}, None
@@ -257,7 +261,14 @@ def _capture_in_workspace(repository, source, key, commitment, root, count, seco
         names.extend("baseline/" + name for name in PROFILE_NAMES)
     if baseline is not None and baseline_row["profiles_reconciled"]:
         t, i, _ = baseline
-        plan = balance.capture(repository, source, t, t["sha256"], count, authorized=True)
+        # Too many requested partitions is an explicit planning refusal,
+        # rather than an incomplete workspace with no manifest.
+        if count > len(t["payload"]["files"]):
+            plan = None
+        else:
+            plan = balance.capture(repository, source, t, t["sha256"], count, authorized=True)
+    if plan is not None:
+        t, i, _ = baseline
         gate.write_json(root / "plan.json", plan)
         names.append("plan.json")
         timed, identities = [], []
