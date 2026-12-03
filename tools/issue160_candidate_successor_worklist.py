@@ -10,13 +10,10 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-import csv
-import io
 import sys
 
 from . import issue160_candidate_review_worklist as worklist
 from . import issue160_candidate_successor_handoff as handoff
-from . import issue160_ci_evidence as ci
 from . import issue160_integration_gate as gate
 from . import issue160_private_combined_replay as bundle
 from . import issue160_private_review_directory as directory
@@ -203,14 +200,7 @@ def _csv(value):
     rows = (p["source_review_tasks"] + p["current_observation_tasks"] +
             (p["unanchored_requirement_tasks"] or []) + p["independent_review_tasks"])
     same(len(rows), p["task_count"], "successor CSV task denominator differs")
-    stream = io.StringIO(newline="")
-    writer = csv.writer(stream, lineterminator="\n")
-    writer.writerow(CSV_COLUMNS)
-    for row in rows:
-        writer.writerow([directory._csv_cell("" if row[key] is None else row[key]) for key in CSV_COLUMNS])
-    raw = stream.getvalue().encode("utf-8")
-    gate.require(len(raw) <= gate.MAX_DOC_BYTES, "successor worklist CSV exceeds budget")
-    return raw
+    return directory._csv(CSV_COLUMNS, [[row[key] for key in CSV_COLUMNS] for row in rows])
 
 
 def export_csv(value, pin, *inputs, authorized=False):
