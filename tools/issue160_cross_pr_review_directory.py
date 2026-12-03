@@ -13,7 +13,7 @@ from pathlib import Path
 import sys
 
 from . import issue160_cross_pr_review_worklist as worklist
-from . import issue160_cross_pr_source_handoff as handoff
+from . import issue160_dependency_branch_audit as audit
 from . import issue160_integration_gate as gate
 from . import issue160_private_combined_replay as bundle
 from . import issue160_private_review_directory as directory
@@ -222,7 +222,7 @@ def _manifest(value, pin):
         fmt = "sha1" if isinstance(row["candidate_commit"], str) and len(row["candidate_commit"]) == 40 else "sha256"
         gate._oid(row["candidate_commit"], fmt)
         gate._oid(row["main_commit"], fmt)
-        handoff.audit._number(row["pr"])
+        audit._number(row["pr"])
     gate.require(p["previous"]["pr"] != p["current"]["pr"], "distinct PR scope required")
     gate.fields(p["csv_row_counts"], HEADERS)
     gate.require(all(type(v) is int and 0 <= v <= worklist.MAX_ROWS for v in p["csv_row_counts"].values()),
@@ -265,6 +265,16 @@ def _read(root, pin):
         files[name] = member
     retained = bundle._json(files[WORKLIST])
     rp = gate.open_envelope(retained, worklist.SCHEMA, p["worklist_sha256"])
+    gate.require(isinstance(rp, dict) and all(key in rp for key in
+                 ("handoff_sha256", "previous", "current", "private_custody_required",
+                  "independent_review_required", "closed_dependency_count",
+                  "closed_requirement_count", *worklist.FLAGS)), "invalid retained worklist header")
+    gate.require(rp["private_custody_required"] is True and rp["independent_review_required"] is True
+                 and type(rp["closed_dependency_count"]) is int and rp["closed_dependency_count"] == 0
+                 and type(rp["closed_requirement_count"]) is int and rp["closed_requirement_count"] == 0
+                 and all(rp[key] is False for key in worklist.FLAGS),
+                 "worklist claims unestablished authority")
+    gate.require(files[WORKLIST] == _json(retained), "worklist bytes are not canonical")
     same(rp["handoff_sha256"], p["handoff_sha256"], "worklist handoff differs")
     same(rp["previous"], p["previous"], "previous worklist scope differs")
     same(rp["current"], p["current"], "current worklist scope differs")
