@@ -143,8 +143,41 @@ def _read(root, pin):
     same(sorted(actual), sorted(expected_names), "incomplete successor kit member roster")
     raw = bundle._read_regular(root / MANIFEST, MAX_MANIFEST_BYTES)
     manifest = bundle._json(raw)
-    same(raw.hex(), directory._json(manifest).hex(), "noncanonical successor kit manifest")
+    gate.require(raw == directory._json(manifest), "noncanonical successor kit manifest")
     p = gate.open_envelope(manifest, SCHEMA, pin)
+    gate.fields(p, ("previous_runner_preparation_sha256", "successor_runner_preparation_sha256",
+                    "previous_identity", "successor_identity", "previous_assessment_sha256",
+                    "successor_assessment_sha256", "successor_assessment_state",
+                    "source_review_task_count", "current_blocker_count", "task_count", "members",
+                    "private_custody_required", "independent_review_required",
+                    "closed_requirement_count", *FLAGS, "limitations"))
+    for field in ("previous_runner_preparation_sha256", "successor_runner_preparation_sha256"):
+        gate._digest(p[field])
+    for field in ("previous_assessment_sha256", "successor_assessment_sha256"):
+        if p[field] is not None:
+            gate._digest(p[field])
+    for field in ("previous_identity", "successor_identity"):
+        ci._identity_fields(p[field])
+    gate.require(p["private_custody_required"] is True and p["independent_review_required"] is True
+                 and all(p[key] is False for key in FLAGS), "successor kit claims unestablished authority")
+    same(p["closed_requirement_count"], 0, "successor kit cannot close requirements")
+    same(p["limitations"], list(LIMITATIONS), "successor kit limitations differ")
+    gate.require(p["successor_assessment_state"] in ("not_supplied", "observed_incomplete", "observed_complete"),
+                 "invalid successor kit assessment state")
+    for field in ("source_review_task_count", "task_count"):
+        gate.require(type(p[field]) is int and 0 <= p[field] <= worklist.MAX_TASKS,
+                     "invalid successor kit task count")
+    missing = p["successor_assessment_state"] == "not_supplied"
+    gate.require((p["successor_assessment_sha256"] is None) == missing,
+                 "successor kit assessment pin availability differs")
+    if missing:
+        gate.require(p["current_blocker_count"] is None, "missing successor claims blocker denominator")
+    else:
+        count = p["current_blocker_count"]
+        gate.require(type(count) is int and 0 <= count <= p["task_count"],
+                     "invalid current blocker count")
+        same(count == 0, p["successor_assessment_state"] == "observed_complete",
+             "successor kit completeness differs")
     rows = p["members"]
     gate.require(isinstance(rows, list) and len(rows) == len(MEMBERS), "successor kit member roster differs")
     total = len(raw)
@@ -172,6 +205,11 @@ def _read(root, pin):
 def verify(target, pin, repository, *inputs, authorized=False):
     gate.require(authorized is True, "explicit private successor kit authorization required")
     actual, files = _read(target, pin)
+    gate.require(len(inputs) >= 6, "exact successor runner inputs required")
+    same(actual["payload"]["previous_runner_preparation_sha256"], inputs[1],
+         "independent previous preparation pin differs")
+    same(actual["payload"]["successor_runner_preparation_sha256"], inputs[4],
+         "independent successor preparation pin differs")
     expected, expected_files = build(repository, *inputs, authorized=True)
     same(actual, expected, "successor kit manifest does not reproduce")
     gate.require(files == expected_files, "successor kit exact member bytes do not reproduce")
