@@ -124,26 +124,69 @@ def _size(item):
     return size
 
 
-def _item(row, item, report, report_pin, journal_pin):
+def _evidence_links(p, local, local_pin, receipt, receipt_pin, plan, plan_pin):
+    l = gate.open_envelope(local, inspect.SCHEMA, local_pin)
+    r = gate.open_envelope(receipt, rerun.SCHEMA, receipt_pin)
+    q = gate.open_envelope(plan, selection.PLAN, plan_pin)
+    for obj in (l, r, q):
+        same(obj["identity"], p["identity"], "local batch item candidate identity differs")
+        same(obj["candidate_tree_sha256"], p["candidate_tree_sha256"], "local batch item candidate tree differs")
+        same(obj["changed_test_report_sha256"], p["changed_test_report_sha256"],
+             "local batch item changed-test report differs")
+    same(l["local_rerun_sha256"], receipt_pin, "local batch item inspection receipt differs")
+    same(l["rerun_plan_sha256"], plan_pin, "local batch item inspection plan differs")
+    same(r["rerun_plan_sha256"], plan_pin, "local batch item receipt plan differs")
+    for obj, flags in ((l, inspect.FLAGS), (r, rerun.FLAGS), (q, selection.FLAGS)):
+        gate.require(all(obj[key] is False for key in flags)
+                     and obj["private_custody_required"] is True
+                     and obj["independent_review_required"] is True
+                     and type(obj["closed_task_count"]) is int and obj["closed_task_count"] == 0
+                     and type(obj["closed_requirement_count"]) is int and obj["closed_requirement_count"] == 0,
+                     "local batch item evidence claims unestablished authority")
+    return l, r, q
+
+
+def _retained_item(row, item, *, journal_pin, report_pin, identity, tree_pin=None):
+    """Check all retained envelope and scoped-response commitments.
+
+    This is metadata-only. It does not read the pinned Git objects, verify
+    the original native report, or establish that a test was executed.
+    Both native batch preflight and directory inspection use this path.
+    """
     gate.fields(item, ITEM_FIELDS)
     h, response, value = (item[key] for key in ("handoff", "response", "supplement"))
     hp, rp, sp = (row[key] for key in ("handoff_sha256", "response_sha256", "supplement_sha256"))
     p, reviewer, _ = supplement._header(value, sp, h, hp)
     same(p["journal_sha256"], journal_pin, "local batch item journal differs")
     same(p["changed_test_report_sha256"], report_pin, "local batch item report differs")
+    same(p["identity"], identity, "local batch item candidate identity differs")
+    if tree_pin is not None:
+        same(p["candidate_tree_sha256"], tree_pin, "local batch item candidate tree differs")
     for key in ("inspection_sha256", "local_rerun_sha256", "rerun_plan_sha256"):
         same(p[key], row[key], "local batch evidence commitment differs")
     same(gate.digest(item["response_input"]), row["response_input_sha256"],
          "local batch explicit response input differs")
     local, receipt, plan = (item[key] for key in ("inspection", "receipt", "rerun_plan"))
     lp, rr, pp = (row[key] for key in ("inspection_sha256", "local_rerun_sha256", "rerun_plan_sha256"))
-    gate.open_envelope(local, inspect.SCHEMA, lp)
-    gate.open_envelope(receipt, rerun.SCHEMA, rr)
-    gate.open_envelope(plan, selection.PLAN, pp)
+    _evidence_links(p, local, lp, receipt, rr, plan, pp)
+    q, observed = supplement._path_rows(local, lp)
+    for key in ("local_python_version", "matching_original_python_minor",
+                "execution_state_reported", "process_exit_code_reported"):
+        same(p[key], q[key], "local batch supplement inspection scope differs")
     gate.open_envelope(response, handoff.RESPONSE, rp)
-    chosen = [{"path": entry["path"], "task_id": entry["task_id"]} for entry in p["associations"]]
-    projected = supplement._project(h, hp, local, lp, report, report_pin, chosen)
-    same(projected, value, "local batch supplement does not reproduce")
+    for association in p["associations"]:
+        path = association["path"]
+        gate.require(path in observed, "local batch supplement path is absent from inspection")
+        source = observed[path]
+        gate.require(association["task_id"] in source["review_context_task_ids"],
+                     "local batch supplement task is absent from inspection context")
+        same(association["inspection_path_sha256"], gate.digest(source),
+             "local batch supplement does not reproduce inspection path")
+        for key in ("comparison_state", "original_ci_python_version", "original_ci_report_format",
+                    "original_ci_path_state", "local_path_state", "original_ci_job_required_success_observed",
+                    "original_ci_reported_outcome_counts", "local_reported_outcome_counts",
+                    "local_minus_original_outcome_counts"):
+            same(association[key], source[key], "local batch supplement does not reproduce inspection outcomes")
     expected = supplement.seal_response(value, sp, h, hp, reviewer, item["response_input"], authorized=True)
     same(expected, response, "local batch response does not reproduce")
     return {
@@ -153,6 +196,18 @@ def _item(row, item, report, report_pin, journal_pin):
         "paths": sorted({entry["path"] for entry in p["associations"]}),
         "tasks": sorted({entry["task_id"] for entry in p["associations"]}),
     }
+
+
+def _item(row, item, report, report_pin, journal_pin):
+    p = report["payload"]
+    result = _retained_item(row, item, journal_pin=journal_pin, report_pin=report_pin,
+                            identity=p["identity"], tree_pin=p["candidate_tree_sha256"])
+    value = item["supplement"]
+    chosen = [{"path": entry["path"], "task_id": entry["task_id"]} for entry in value["payload"]["associations"]]
+    projected = supplement._project(item["handoff"], row["handoff_sha256"], item["inspection"],
+                                    row["inspection_sha256"], report, report_pin, chosen)
+    same(projected, value, "local batch supplement does not reproduce")
+    return result
 
 
 def _preflight(plan, plan_pin, journal, journal_pin, report, report_pin, items, archives,

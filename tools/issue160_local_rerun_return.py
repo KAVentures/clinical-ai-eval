@@ -140,25 +140,7 @@ def verify(returned, pin, raw, manifest_pin, package_pin, *, authorized=False):
 
 
 def _evidence_links(p, local, local_pin, receipt, receipt_pin, plan, plan_pin):
-    l = gate.open_envelope(local, inspect.SCHEMA, local_pin)
-    r = gate.open_envelope(receipt, rerun.SCHEMA, receipt_pin)
-    q = gate.open_envelope(plan, selection.PLAN, plan_pin)
-    for obj in (l, r, q):
-        same(obj["identity"], p["identity"], "returned item candidate identity differs")
-        same(obj["candidate_tree_sha256"], p["candidate_tree_sha256"], "returned item candidate tree differs")
-        same(obj["changed_test_report_sha256"], p["changed_test_report_sha256"],
-             "returned item changed-test report differs")
-    same(l["local_rerun_sha256"], receipt_pin, "returned item inspection receipt differs")
-    same(l["rerun_plan_sha256"], plan_pin, "returned item inspection plan differs")
-    same(r["rerun_plan_sha256"], plan_pin, "returned item receipt plan differs")
-    for obj, flags in ((l, inspect.FLAGS), (r, rerun.FLAGS), (q, selection.FLAGS)):
-        gate.require(all(obj[key] is False for key in flags)
-                     and obj["private_custody_required"] is True
-                     and obj["independent_review_required"] is True
-                     and type(obj["closed_task_count"]) is int and obj["closed_task_count"] == 0
-                     and type(obj["closed_requirement_count"]) is int and obj["closed_requirement_count"] == 0,
-                     "returned item evidence claims unestablished authority")
-    return l, r, q
+    return batch._evidence_links(p, local, local_pin, receipt, receipt_pin, plan, plan_pin)
 
 
 def prepare_item(returned, pin, raw, manifest_pin, package_pin, local, local_pin,

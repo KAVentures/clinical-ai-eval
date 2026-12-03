@@ -205,10 +205,13 @@ def read(root, pin, *, authorized=False):
             same(item[key]["sha256"], declared[field], "batch input item pin roster differs")
         same(gate.digest(item["response_input"]), declared["response_input_sha256"],
              "batch input explicit response digest differs")
+        batch._retained_item(declared, item, journal_pin=p["journal_sha256"],
+                             report_pin=p["changed_test_report_sha256"], identity=p["identity"],
+                             tree_pin=q["candidate_tree_sha256"])
         items.append(item)
         raws.append(directory._json(item))
-    # Rebuild the exact manifest from retained members. This checks only
-    # their commitments; native batch preflight and replay remain required.
+    # Rebuild the exact manifest after retained envelope and response
+    # consistency checks. Native batch preflight and replay remain required.
     rebuilt = _manifest(plan, directory._json(plan), p["ordered_prepared_response_sha256"], items, raws)
     same(rebuilt, manifest, "batch input directory manifest does not reproduce")
     return manifest, plan, items
