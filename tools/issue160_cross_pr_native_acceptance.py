@@ -8,7 +8,6 @@ The source-only handoff remains usable without any CI package.
 from __future__ import annotations
 
 import argparse
-from pathlib import Path
 import sys
 
 from . import issue160_candidate_continuity as continuity
@@ -27,7 +26,7 @@ DESCRIPTOR_FIELDS = (
     "identity", "package_sha256", "manifest_sha256", "combined_plan_sha256",
     "combined_observation_sha256", "dependency_roster_sha256", "source_candidate_commit",
 )
-FLAGS = tuple(sorted(set(bundle.FLAGS) | set(handoff.FLAGS) | set(continuity.FLAGS) - {
+FLAGS = tuple(sorted((set(bundle.FLAGS) | set(handoff.FLAGS) | set(continuity.FLAGS)) - {
     "previous_assessment_independently_replayed", "current_assessment_independently_replayed",
 } | {
     "historical_ci_transferred", "historical_release_receipt_transferred",
