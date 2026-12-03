@@ -438,7 +438,7 @@ class RetainedReader:
         return raw
 
 
-def inspect(directory, pin, ci_plan, ci_pin, roster, roster_pin, *, authorized=False):
+def _inspect_files(directory, pin, ci_plan, ci_pin, roster, roster_pin, *, authorized=False):
     gate.require(authorized is True, "explicit private collection inspection authorization required")
     value, files = _read(directory, pin)
     p = value["payload"]
@@ -450,7 +450,11 @@ def inspect(directory, pin, ci_plan, ci_pin, roster, roster_pin, *, authorized=F
     same(reader.position, len(reader.records), "unconsumed retained request")
     same(value, result, "retained provider collection does not reproduce")
     gate.require(files == rebuilt, "retained provider collection members do not reproduce")
-    return result
+    return result, rebuilt
+
+
+def inspect(directory, pin, ci_plan, ci_pin, roster, roster_pin, *, authorized=False):
+    return _inspect_files(directory, pin, ci_plan, ci_pin, roster, roster_pin, authorized=authorized)[0]
 
 
 def main(argv=None):
