@@ -1,0 +1,211 @@
+# Batch local focused-test review responses
+
+This workflow extends the existing
+[local rerun handoff](ISSUE160_LOCAL_RERUN_HANDOFF.md).
+It does not introduce another note schema, execute tests, authenticate
+reviewers or automatically accept a journal suffix.
+
+All selected responses must belong to one independently retained
+native changed-test report and its exact original review journal.
+The ordinary private review batch remains the canonical proposal
+and snapshot format. The local adapter additionally reproduces
+each explicitly selected local inspection and response binding.
+It reproduces the common native changed-test report once, and
+reuses an exact repeated local inspection only when its complete
+retained receipt and plan roster match.
+
+## 1. Recipient: return an exact response document
+
+Use the original scoped handoff transport package and its two
+independently obtained pins. Review only the authorized selected
+associations. Write explicit response rows using the same schema
+as the local handoff tool: task_id, association_ids, action, note,
+additional_evidence_references and responds_to_event_sha256.
+
+Do not put patient data, secrets or private source text into notes.
+Neither the original package nor the return document is encrypted.
+
+```bash
+transport_args=(
+  --transport "$ORIGINAL_TRANSPORT"
+  --transport-manifest-sha256 "$ORIGINAL_TRANSPORT_MANIFEST_PIN"
+  --transport-sha256 "$ORIGINAL_TRANSPORT_BYTE_PIN"
+  --confirm-private-custody
+)
+python -m tools.issue160_local_rerun_return seal \
+  "${transport_args[@]}" --reviewer "$REVIEWER_LABEL" \
+  --response-input "$EXPLICIT_RESPONSE_ROWS" --output "$NEW_RETURN_JSON"
+```
+
+The document retains the explicit response rows, the ordinary
+canonical handoff response, the exact original transport commitments
+and their digest relationships. It contains private reviewer text.
+Send it only through independently approved private transport and
+communicate its printed envelope digest separately through an
+approved channel. A pseudonymous reviewer label and a digest do
+not establish identity, competence or independence.
+
+## 2. Sender: verify return and prepare the batch item
+
+Retain the original package and both original pins. Verify each
+returned document against its independent digest:
+
+```bash
+return_args=(
+  "${transport_args[@]}"
+  --returned "$RETURN_JSON" --returned-sha256 "$RETURN_PIN"
+)
+python -m tools.issue160_local_rerun_return verify \
+  "${return_args[@]}" --output "$NEW_VERIFIED_RETURN"
+```
+
+Prepare one item with the original retained local inspection,
+local receipt and explicit rerun plan, each with its independent
+pin. These must exactly match the original scoped supplement.
+
+```bash
+item_args=(
+  "${return_args[@]}"
+  --inspection "$LOCAL_INSPECTION" --inspection-sha256 "$LOCAL_INSPECTION_PIN"
+  --receipt "$LOCAL_RECEIPT" --receipt-sha256 "$LOCAL_RECEIPT_PIN"
+  --rerun-plan "$RERUN_PLAN" --rerun-plan-sha256 "$RERUN_PLAN_PIN"
+)
+python -m tools.issue160_local_rerun_return prepare-item \
+  "${item_args[@]}" --output "$NEW_PREPARED_RESPONSE"
+```
+
+The preparation contains the exact canonical batch item and its
+pin roster entry. It does not replay native Git or CI evidence.
+Retain its envelope digest independently. Use verify-item with
+the same input arguments, --prepared and --prepared-sha256
+to reproduce the preparation. If needed, project-item with format
+item or roster-entry extracts the corresponding canonical JSON.
+Do not mistake these preparation steps for approval.
+
+## 3. Sender: assemble an explicit ordered batch
+
+Collect the prepared documents in a private directory with exact
+numbered filenames: prepared-001.json, prepared-002.json and so on.
+Retain a JSON array of their independently obtained envelope pins
+in the desired order. A maximum of 32 distinct responses is accepted.
+Ordering is an explicit operator choice, not authenticated chronology.
+Duplicate handoff, response or supplement commitments are refused.
+All prepared responses must refer to the same original native
+changed-test report and exact journal. Distinct responses can share
+one local inspection and existing review task; these are not
+independent test executions.
+
+```bash
+common=(
+  --journal "$ORIGINAL_JOURNAL" --journal-sha256 "$JOURNAL_PIN"
+  --changed-test-report "$CHANGED_TEST_REPORT" --changed-test-report-sha256 "$CHANGED_TEST_REPORT_PIN"
+)
+python -m tools.issue160_local_rerun_batch_directory publish \
+  "${common[@]}" --prepared "$PREPARED_DIR" --prepared-pins "$ORDERED_PINS_JSON" \
+  --directory "$NEW_BATCH_DIR" --confirm-private-custody
+```
+
+The new directory contains:
+
+```text
+manifest.json
+batch-plan.json
+responses/
+  response-001.json
+  response-002.json
+```
+
+The manifest is published last, after exclusive private writes.
+The command prints the manifest digest followed by the batch
+plan digest. Retain both independently. The directory is private
+and unencrypted. It contains reviewer note text and local receipt
+metadata, not just public navigation. The directory must be new
+and separate from the retained prepared inputs.
+
+Use inspect-custody to check the exact retained directory members
+and their byte commitments. Use verify with the same preparation
+inputs and independent manifest pin to reproduce the directory.
+Neither command authorizes an import or reproduces native evidence.
+
+## 4. Replay the complete native batch
+
+Reuse the original native provider, source, package and journal
+argument array from the local rerun handoff workflow. Exclude
+single-handoff-specific flags. Include the same optional
+resolution document and independent digest if used by the
+original changed-test report.
+
+```bash
+batch_args=(
+  "${native_args[@]}" "${common[@]}"
+  --archives "$PYTEST_ARCHIVE_DIR"
+  --batch-plan "$BATCH_DIR/batch-plan.json" --batch-plan-sha256 "$BATCH_PLAN_PIN"
+  --responses "$BATCH_DIR/responses"
+)
+python -m tools.issue160_local_rerun_batch capture \
+  "${batch_args[@]}" --output "$NEW_BATCH_PROPOSAL"
+```
+
+The native batch requires the exact report, journal, ordered plan,
+all original responses and their evidence pins. It preflights every
+item before expensive replay, including the original canonical
+handoff, local inspection, receipt, rerun plan, supplement, and
+explicit response binding. It validates the whole ordered roster
+before invoking the existing canonical batch. Original CI evidence
+and separate local observations remain distinct. A shared path
+or inspection is not counted as another test execution.
+
+If the original journal has advanced, do not rebase or reuse the
+response against it. Prepare a fresh report and scoped handoff for
+the new context. Disagreement and independent follow-up requests
+remain visible; no voting, task closure or approval is inferred.
+
+The result includes the ordinary canonical batch proposal, with
+its explicit proposed event suffix, and the scoped evidence
+commitments for every response. The ordinary note format is
+unchanged. Retain the local batch proposal and digest. Verify
+with the same inputs and --proposal and --proposal-sha256.
+
+## 5. Prepare a separate candidate journal snapshot
+
+```bash
+snapshot_args=(
+  "${batch_args[@]}"
+  --proposal "$BATCH_PROPOSAL" --proposal-sha256 "$BATCH_PROPOSAL_PIN"
+  --candidate-directory "$NEW_CANDIDATE_DIR"
+)
+python -m tools.issue160_local_rerun_batch prepare-snapshot \
+  "${snapshot_args[@]}" --output "$NEW_SNAPSHOT_RECEIPT"
+```
+
+The candidate directory must be new, outside the original
+repository, original journal, archives and response input directory.
+The receipt must be outside the candidate directory. The tool
+reproduces the full local evidence batch and reuses the ordinary
+canonical batch snapshot verifier and writer. The original journal
+remains unchanged. The candidate contains all retained original
+events and the exact proposed suffix. Use verify-snapshot with
+the same arguments plus --snapshot and --snapshot-sha256 to
+reproduce and inspect the candidate directory.
+
+Do not bypass the scoped local evidence replay by treating the
+embedded ordinary batch proposal alone as native test-evidence
+verification. The candidate remains unaccepted. Promotion requires
+an explicit, separately governed operator decision.
+
+## Focused regression tests
+
+```bash
+python -m pytest -q \
+  tests_unit/test_issue160_local_rerun_handoff.py \
+  tests_unit/test_issue160_local_rerun_handoff_package.py \
+  tests_unit/test_issue160_local_rerun_batch.py \
+  tests_unit/test_issue160_local_rerun_return.py \
+  tests_unit/test_issue160_local_rerun_batch_directory.py
+```
+
+Synthetic Git and CI evidence fixtures exercise exact transport,
+independently retained pins, stale-journal rejection, shared
+evidence replay, bounded ordered input publication and canonical
+candidate snapshots. These are software checks, not clinical
+validation, independent reviewer authentication or approval.
