@@ -1,7 +1,6 @@
 """Private acceptance dossier custody is not proof of native replay."""
 import copy
-import subprocess
-import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -11,6 +10,8 @@ from tools import issue160_cross_pr_provider_review as review
 from tools import issue160_integration_gate as gate
 from tools import issue160_private_combined_replay as bundle
 from tests_unit.test_issue160_cross_pr_provider_review import ready, capture
+from tests_unit.test_issue160_combined_candidate_evidence import prepared
+from tests_unit.test_issue160_citation_traceability import graph
 
 
 def fixture_data(ready):
@@ -181,16 +182,16 @@ def test_resealed_native_replay_is_not_an_independent_reproduction(retained):
         dossier.verify(forged, forged["sha256"], *inputs(retained), authorized=True)
 
 
-def test_cli_manifest_inspect_replay_verify_roundtrip(retained, tmp_path):
+def test_cli_manifest_inspect_replay_verify_roundtrip(retained, tmp_path, capsys):
     root, directory, manifest, pin, plan_pin, report_pin, _ = retained
     frozen, custody, report, replay = (
         tmp_path / name for name in ("manifest.json", "custody.json", "replay.json", "verified.json"))
     common = ["--repository", str(root), "--directory", str(directory),
               "--provider-plan-sha256", plan_pin, "--provider-report-sha256", report_pin]
     def run(action, target, *extra):
-        return subprocess.run([sys.executable, "-m", "tools.issue160_cross_pr_acceptance_dossier",
-                               action, *common, "--output", str(target), *extra],
-                              capture_output=True, text=True, check=False)
+        code = dossier.main([action, *common, "--output", str(target), *extra])
+        output = capsys.readouterr()
+        return SimpleNamespace(returncode=code, stdout=output.out, stderr=output.err)
     assert run("capture", frozen).returncode == 2
     assert not frozen.exists()
     assert run("capture", directory / "unsafe.json", "--confirm-private-custody").returncode == 2
