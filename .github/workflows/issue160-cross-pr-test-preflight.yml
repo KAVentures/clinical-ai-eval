@@ -34,12 +34,14 @@ jobs:
           python -m compileall -q \
             tools/issue160_ci_pytest_transition.py \
             tools/issue160_cross_pr_test_assurance.py \
-            tools/issue160_cross_pr_capability_delta.py
+            tools/issue160_cross_pr_capability_delta.py \
+            tools/issue160_cross_pr_changed_test_paths.py
       - name: Reproduce canonical and cross-candidate transitions
         run: |
           python -m pytest -q \
             tests_unit/test_issue160_ci_pytest_transition.py \
             tests_unit/test_issue160_pytest_event_integration.py \
             tests_unit/test_issue160_cross_pr_test_assurance.py \
-            tests_unit/test_issue160_cross_pr_capability_delta.py
+            tests_unit/test_issue160_cross_pr_capability_delta.py \
+            tests_unit/test_issue160_cross_pr_changed_test_paths.py
       # Never upload private package contents, evidence archives or source reports.
