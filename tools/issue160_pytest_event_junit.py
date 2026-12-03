@@ -221,13 +221,13 @@ def kind_counts(events):
     return result
 
 
-def inspect_report(raw):
+def _canonical_events(raw):
     """Distinguish canonical outcome-event XML from legacy JUnit.
 
     The caller must have validated the bounded JUnit report with the
     existing strict parser. Reproduce the synthetic event encoding to
     prevent arbitrary XML metadata from being labeled as event evidence.
-    Only a format marker and minimized counts leave this function.
+    Internal helper returns only canonical synthetic event triples.
     """
     from . import issue160_retained_pytest_report as junit
 
@@ -254,6 +254,13 @@ def inspect_report(raw):
             events.append((kind, status, attrs.get("file")))
             element.clear()
         gate.require(render(events) == raw, "noncanonical pytest event XML")
-        return kind_counts(events)
+        return events
     except (ET.ParseError, StopIteration, UnicodeError, RecursionError) as exc:
         raise gate.GateError("invalid pytest event XML") from exc
+
+
+
+def inspect_report(raw):
+    """Preserve the existing public format/count observation contract."""
+    observed = _canonical_events(raw)
+    return None if observed is None else kind_counts(observed)
