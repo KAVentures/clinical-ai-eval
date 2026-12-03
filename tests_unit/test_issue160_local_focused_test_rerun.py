@@ -262,7 +262,7 @@ def test_out_of_selection_observations_are_retained_in_denominator(local, monkey
     p = run(inputs(local))["payload"]["event_observation"]["summary"]
     assert p["reported_case_count"] == 2
     assert p["selected_test_paths"][0]["reported_case_count"] == 1
-    assert p["association_counts"]["other_test_path"] == 1
+    assert p["association_outcome_counts"]["other_test_path"]["passed"] == 1
 
 
 def test_environment_does_not_forward_model_keys_or_pytest_overrides(tmp_path, monkeypatch):
