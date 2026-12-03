@@ -1,0 +1,136 @@
+"""Native assembly reuses the established source, CI and test verifiers."""
+import copy
+
+import pytest
+
+from tools import issue160_ci_pytest_matrix as tested
+from tools import issue160_integration_gate as gate
+from tools import issue160_native_collection_assembly as assembly
+from tools import issue160_private_combined_replay as bundle
+from tools import issue160_private_provider_collection as collection
+from tools import issue160_cross_pr_test_assurance as assurance
+from tests_unit.test_issue160_combined_candidate_evidence import prepared
+from tests_unit.test_issue160_citation_traceability import graph
+from tests_unit.test_issue160_private_provider_collection import FakeReader
+
+
+def inputs(prepared, tmp_path, *, download=True, mutate=None):
+    reader = FakeReader(prepared)
+    if mutate is not None:
+        mutate(reader)
+    root = tmp_path / "collection"
+    manifest = collection.prepare(root, *reader.inputs(), reader=reader, download=download,
+                                  authorized=True, network_authorized=True)
+    return (prepared[0], root, manifest["sha256"], *reader.inputs(),
+            prepared[7], prepared[8], prepared[5], prepared[6], prepared[9])
+
+
+@pytest.fixture
+def ready(prepared, tmp_path):
+    return inputs(prepared, tmp_path)
+
+
+def test_native_assembly_replays_original_collection_and_native_package(ready, tmp_path):
+    root = tmp_path / "assembled"
+    value = assembly.prepare(root, *ready, authorized=True)
+    p = value["payload"]
+    assert p["original_collection_replayed"]
+    assert p["native_combined_observation_replayed"]
+    assert p["native_matrix_and_supplemental_replayed"]
+    assert p["native_observation_complete"]
+    assert p["native_observation_blockers"] == []
+    assert p["provider_scope_blockers"] == []
+    assert p["supplied_native_archives"] == sorted(bundle.ARCHIVES)
+    assert p["supplied_test_versions"] == []
+    assert not p["all_declared_environment_receipts_reconciled"]
+    assert all("pytest_receipt_unavailable:" + version in p["supplemental_observation_blockers"]
+               for version in tested.VERSIONS)
+    raw = (root / "native-package.zip").read_bytes()
+    assert bundle._sha(raw) == p["package_sha256"]
+    native = bundle.replay(ready[0], raw, p["package_manifest_sha256"],
+                           authorized=True, expected_package_sha256=p["package_sha256"])
+    assert native["payload"]["retained_observation_reproduced"]
+    observed, matrix, archives = assurance._read_side(root / "supplemental")
+    assert matrix["sha256"] == p["matrix_sha256"]
+    assert observed["sha256"] == p["supplemental_observation_sha256"]
+    assert archives == {}
+    assert assembly.verify(root, value["sha256"], *ready, authorized=True) == value
+    assert all(not p[key] for key in assembly.FLAGS)
+    assert p["closed_requirement_count"] == 0
+
+
+def test_metadata_only_collection_preserves_missing_archives(prepared, tmp_path):
+    args = inputs(prepared, tmp_path, download=False)
+    value, files = assembly.build(*args, authorized=True)
+    p = value["payload"]
+    assert not p["native_observation_complete"]
+    assert p["supplied_native_archives"] == []
+    assert set(p["native_observation_blockers"]) == {
+        "ci:installed_receipt_archive_not_supplied", "ci:citation_receipt_archive_not_supplied",
+        "release:payload_comparison_archive_not_supplied"}
+    assert p["native_combined_observation_replayed"]
+    assert not p["historical_ci_transferred"]
+    assert "native-package.zip" in files
+
+
+def test_unstable_ci_collection_cannot_be_used_as_normalized_native_inputs(prepared, tmp_path, monkeypatch):
+    def mutate(reader):
+        reader.ci_export["before"]["run"].update(status="in_progress", conclusion=None)
+    args = inputs(prepared, tmp_path, mutate=mutate)
+    monkeypatch.setattr(assembly.combined, "assess", lambda *a: pytest.fail("unstable input reached native replay"))
+    with pytest.raises(gate.GateError, match="no consistent native projection"):
+        assembly.build(*args, authorized=True)
+
+
+@pytest.mark.parametrize("position", [2, 4, 6, 8, 10])
+def test_bad_input_pin_refused_before_assembly(ready, position):
+    args = list(ready)
+    args[position] = "f"*64
+    with pytest.raises(gate.GateError):
+        assembly.build(*args, authorized=True)
+
+
+def test_citation_release_plan_must_bind_exact_core_ci_plan(ready):
+    args = list(ready)
+    plan = copy.deepcopy(args[7])
+    plan["ci_plan"]["workflow_id"] += 1
+    args[7], args[8] = plan, assembly.citation.pin_plan(plan)
+    with pytest.raises(gate.GateError, match="citation and collection CI plan differs"):
+        assembly.build(*args, authorized=True)
+
+
+@pytest.mark.parametrize("kind", ["changed_bytes", "extra", "missing", "symlink", "wrong_manifest", "authority"])
+def test_corrupt_assembly_refused(ready, tmp_path, kind):
+    root = tmp_path / "assembled"
+    value = assembly.prepare(root, *ready, authorized=True)
+    pin = value["sha256"]
+    path = root / "supplemental" / "matrix.json"
+    if kind == "changed_bytes":
+        path.write_bytes(path.read_bytes() + b" ")
+    elif kind == "extra":
+        (root / "unexpected.json").write_text("{}")
+    elif kind == "missing":
+        path.unlink()
+    elif kind == "symlink":
+        outside = tmp_path / "outside.json"
+        outside.write_bytes(path.read_bytes())
+        path.unlink()
+        path.symlink_to(outside)
+    elif kind == "wrong_manifest":
+        pin = "f"*64
+    else:
+        p = dict(value["payload"], merge_authorized=True)
+        changed = gate.seal(assembly.SCHEMA, p)
+        (root / assembly.MANIFEST).write_bytes(assembly._json(changed))
+        pin = changed["sha256"]
+    with pytest.raises((gate.GateError, OSError)):
+        assembly.verify(root, pin, *ready, authorized=True)
+
+
+def test_private_output_requires_explicit_custody_and_separate_location(ready, tmp_path):
+    with pytest.raises(gate.GateError):
+        assembly.prepare(tmp_path / "unauthorized", *ready, authorized=1)
+    with pytest.raises(gate.GateError):
+        assembly.prepare(ready[1] / "unsafe", *ready, authorized=True)
+    with pytest.raises(gate.GateError):
+        assembly.prepare(ready[0] / "unsafe", *ready, authorized=True)
