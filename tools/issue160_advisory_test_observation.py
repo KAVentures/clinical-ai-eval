@@ -16,6 +16,8 @@ from . import issue160_private_combined_replay as bundle
 from . import issue160_pytest_timing as timing
 
 SCHEMA = "issue160-advisory-test-balance-observation/1"
+MAX_SUPPLIED_PROFILE_BYTES = 64 * 1024 * 1024
+MAX_SUPPLIED_FILE_REFERENCES = 2 * timing.MAX_FILES
 FLAGS = tuple(sorted(set(balance.FLAGS) | {
     "actual_parallel_wall_time_measured",
     "speedup_established",
@@ -48,6 +50,7 @@ def _profile_roster(plan, supplied):
     gate.require(isinstance(supplied, (list, tuple)) and len(supplied) <= plan["partition_count"],
                  "invalid shard profile roster")
     result = {}
+    total_bytes = total_files = 0
     for item in supplied:
         gate.require(isinstance(item, (list, tuple)) and len(item) == 3,
                      "invalid shard profile entry")
@@ -55,6 +58,11 @@ def _profile_roster(plan, supplied):
         gate.require(type(index) is int and 1 <= index <= plan["partition_count"] and index not in result,
                      "invalid or duplicate shard index")
         p = timing.validate(value, pin)
+        total_bytes += len(gate.canonical(value))
+        total_files += len(p["files"])
+        gate.require(total_bytes <= MAX_SUPPLIED_PROFILE_BYTES and
+                     total_files <= MAX_SUPPLIED_FILE_REFERENCES,
+                     "aggregate supplied timing profile budget exceeded")
         same(p["source_commit_label"], plan["source_commit"], "shard profile source differs")
         same(p["python_version"], plan["python_version"], "shard profile environment differs")
         result[index] = (pin, p)
@@ -213,12 +221,24 @@ def parser():
     return p
 
 
+def _read_supplied(rows):
+    gate.require(len(rows) <= balance.MAX_SHARDS, "too many supplied shard profiles")
+    total = 0
+    supplied = []
+    for index, path, pin in rows:
+        remaining = MAX_SUPPLIED_PROFILE_BYTES - total
+        gate.require(remaining > 0, "aggregate supplied timing profile budget exceeded")
+        raw = bundle._read_regular(path, min(timing.MAX_PROFILE_BYTES + 1, remaining))
+        total += len(raw)
+        supplied.append((int(index), bundle._json(raw), pin))
+    return supplied
+
+
 def main(argv=None):
     a = parser().parse_args(argv)
     try:
         target = bundle._target(a.output, a.repository)
-        gate.require(len(a.shard_profile) <= balance.MAX_SHARDS, "too many supplied shard profiles")
-        supplied = [(int(index), gate.read_json(path), pin) for index, path, pin in a.shard_profile]
+        supplied = _read_supplied(a.shard_profile)
         inputs = (a.repository, a.source_commit, gate.read_json(a.timing_profile),
                   a.timing_profile_sha256, a.shards, gate.read_json(a.plan), a.plan_sha256, supplied)
         auth = a.confirm_private_custody
