@@ -282,12 +282,12 @@ def parser():
     commands = p.add_subparsers(dest="action", required=True)
     for action in ("freeze", "source", "verify-source", "observe", "verify-observation"):
         command = commands.add_parser(action)
-        for key in ("previous-ci-plan", "previous-ci-plan-sha256", "successor-ci-plan",
+        for key in ("repository", "previous-ci-plan", "previous-ci-plan-sha256", "successor-ci-plan",
                     "successor-ci-plan-sha256", "output"):
             command.add_argument("--" + key, required=True)
         command.add_argument("--confirm-private-custody", required=True, action="store_true")
         if action != "freeze":
-            for key in ("repository", "handoff-plan", "handoff-plan-sha256"):
+            for key in ("handoff-plan", "handoff-plan-sha256"):
                 command.add_argument("--" + key, required=True)
         if action in ("verify-source", "observe", "verify-observation"):
             for key in ("source", "source-sha256"):
@@ -313,11 +313,10 @@ def main(argv=None):
         plans = (gate.read_json(a.previous_ci_plan), a.previous_ci_plan_sha256,
                  gate.read_json(a.successor_ci_plan), a.successor_ci_plan_sha256)
         auth = a.confirm_private_custody
+        target = bundle._target(a.output, a.repository)
         if a.action == "freeze":
             value = freeze(*plans, authorized=auth)
-            target = a.output
         else:
-            target = bundle._target(a.output, a.repository)
             inputs = (a.repository, gate.read_json(a.handoff_plan), a.handoff_plan_sha256, *plans)
             if a.action == "source":
                 value = capture_source(*inputs, authorized=auth)
