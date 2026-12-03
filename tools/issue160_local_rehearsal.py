@@ -183,7 +183,7 @@ def _budget(root, allowed):
 
 
 def _run_one(repository, source, before, key, commitment, root, label, paths,
-             env, remaining, *, runner=None):
+             env, remaining, *, runner=None, max_retained_bytes=None):
     runner = _run if runner is None else runner
     same(checkout.verify(repository, source), before, "rehearsal source boundary differs")
     same(private.key_commitment(private.read_private_key(key)), commitment,
@@ -211,6 +211,9 @@ def _run_one(repository, source, before, key, commitment, root, label, paths,
         except (OSError, ValueError, TypeError, KeyError, RuntimeError):
             return {"label": label, "state": "profiles_unavailable", "exit_status": status,
                     "profiles_reconciled": False}, None
+        if max_retained_bytes is not None:
+            total = len(raw_e) + sum(len(gate.canonical(value)) + 1 for value in (t, i, receipt))
+            gate.require(total <= max_retained_bytes, "rehearsal retained run exceeds allocated byte budget")
         out = root / label
         out.mkdir(mode=0o700)
         gate.write_json(out / "timing.json", t)
