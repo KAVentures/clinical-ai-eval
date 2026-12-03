@@ -306,12 +306,14 @@ def parser():
         if action == "freeze":
             cmd.add_argument("--response-roster", required=True)
         else:
-            for key in ("batch-plan", "batch-plan-sha256", "responses", "archives",
+            for key in ("archives",
                         "review", "review-sha256", "plan", "plan-sha256", "events", "event-pins",
                         "repository", "package", "manifest-sha256", "package-sha256",
                         "provider-plan", "provider-plan-sha256", "provider-observation",
                         "provider-observation-sha256", "provider-export", "provider-export-sha256"):
                 cmd.add_argument("--" + key, required=True)
+            for key in ("batch-plan", "batch-plan-sha256", "responses", "batch-directory", "batch-manifest-sha256"):
+                cmd.add_argument("--" + key)
             cmd.add_argument("--resolutions")
             cmd.add_argument("--resolutions-sha256")
         if action in ("verify", "prepare-snapshot", "verify-snapshot"):
@@ -326,10 +328,44 @@ def parser():
     return p
 
 
+def _input_mode(a):
+    """Require exactly one complete, explicitly pinned batch input mode."""
+    loose = (a.batch_plan, a.batch_plan_sha256, a.responses)
+    packaged = (a.batch_directory, a.batch_manifest_sha256)
+    if any(value is not None for value in packaged):
+        gate.require(all(value is not None for value in packaged)
+                     and all(value is None for value in loose),
+                     "complete batch directory and manifest pin required without loose inputs")
+        gate._digest(a.batch_manifest_sha256)
+        return "directory", (a.batch_directory,)
+    gate.require(all(value is not None for value in loose),
+                 "complete loose batch plan, pin and responses required")
+    gate._digest(a.batch_plan_sha256)
+    return "loose", (a.responses,)
+
+
+def _load_batch(a, mode, common):
+    if mode == "directory":
+        # Import here to avoid a module-level cycle: the publisher uses
+        # this module's canonical plan and item schemas.
+        from . import issue160_local_rerun_batch_directory as assembly
+        manifest, plan, items = assembly.read(a.batch_directory, a.batch_manifest_sha256,
+                                              authorized=a.confirm_private_custody)
+        pin = manifest["payload"]["batch_plan_sha256"]
+        p = _plan(plan, pin, *common)
+        same(len(items), len(p["ordered_local_response_roster"]), "directory batch roster differs")
+        return plan, pin, items
+    plan = gate.read_json(a.batch_plan)
+    p = _plan(plan, a.batch_plan_sha256, *common)
+    items = _read_items(a.responses, len(p["ordered_local_response_roster"]))
+    return plan, a.batch_plan_sha256, items
+
+
 def main(argv=None):
     a = parser().parse_args(argv)
     try:
-        protected = () if a.action == "freeze" else (a.repository, a.events, a.archives, a.responses)
+        mode, roots = (None, ()) if a.action == "freeze" else _input_mode(a)
+        protected = () if a.action == "freeze" else (a.repository, a.events, a.archives, *roots)
         target = bundle._target(a.output, *protected)
         if a.action in ("prepare-snapshot", "verify-snapshot"):
             candidate = Path(a.candidate_directory).resolve()
@@ -345,10 +381,8 @@ def main(argv=None):
         if a.action == "freeze":
             result = freeze(*common, gate.read_json(a.response_roster), authorized=a.confirm_private_custody)
         else:
-            plan = gate.read_json(a.batch_plan)
-            p = _plan(plan, a.batch_plan_sha256, *common)
-            items = _read_items(a.responses, len(p["ordered_local_response_roster"]))
-            inputs = (plan, a.batch_plan_sha256, *common, items, tested._read_archives(a.archives),
+            plan, plan_pin, items = _load_batch(a, mode, common)
+            inputs = (plan, plan_pin, *common, items, tested._read_archives(a.archives),
                       view.cli_inputs(a))
             kwargs = dict(resolutions=gate.read_json(a.resolutions) if a.resolutions else None,
                           resolutions_pin=a.resolutions_sha256, authorized=a.confirm_private_custody)
