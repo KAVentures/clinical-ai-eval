@@ -307,3 +307,124 @@ def test_preflight_and_native_capture_use_same_validated_roster(ready_batch):
     assert proposal["original_native_report_reproduced"]
     assert not pre["retained_local_inspections_reproduced"]
     assert proposal["retained_local_inspections_reproduced"]
+
+
+
+def test_reviewed_preflight_guard_preserves_canonical_native_proposal(ready_batch, monkeypatch):
+    pre = capture(ready_batch)
+    original = batch.capture(*ready_batch, authorized=True)
+    checked = []
+    native = batch._preflight
+
+    def counted(*args, **kwargs):
+        checked.append(1)
+        return native(*args, **kwargs)
+
+    monkeypatch.setattr(batch, "_preflight", counted)
+    guarded = batch.capture(*ready_batch, expected_preflight=pre, expected_preflight_pin=pre["sha256"],
+                            authorized=True)
+    assert guarded == original
+    assert checked == [1]
+
+
+@pytest.mark.parametrize("kind", ["missing_pin", "missing_document", "wrong_pin", "wrong_schema", "authority",
+                                  "closed_count", "changed_archive", "changed_order", "changed_accounting"])
+def test_reviewed_preflight_guard_refuses_changed_inputs_before_native_replay(ready_batch, monkeypatch, kind):
+    pre = capture(ready_batch)
+    args = list(ready_batch)
+    expected, pin = pre, pre["sha256"]
+    if kind == "missing_pin":
+        pin = None
+    elif kind == "missing_document":
+        expected = None
+    elif kind == "wrong_pin":
+        pin = "f"*64
+    elif kind == "wrong_schema":
+        expected = gate.seal("other/1", pre["payload"])
+        pin = expected["sha256"]
+    elif kind == "authority":
+        expected = reseal(pre, lambda p: p.update(original_native_report_reproduced=True))
+        pin = expected["sha256"]
+    elif kind == "closed_count":
+        expected = reseal(pre, lambda p: p.update(closed_task_count=1))
+        pin = expected["sha256"]
+    elif kind == "changed_archive":
+        args[7] = dict(args[7], **{"3.12": b"changed archive"})
+    elif kind == "changed_order":
+        args[6] = list(reversed(args[6]))
+        args[0] = batch.freeze(*args[2:6], roster(args[6]), authorized=True)
+        args[1] = args[0]["sha256"]
+    else:
+        expected = reseal(pre, lambda p: p.update(observation_count=999))
+        pin = expected["sha256"]
+    forbid_replay(monkeypatch)
+    with pytest.raises(ValueError):
+        batch.capture(*args, expected_preflight=expected, expected_preflight_pin=pin, authorized=True)
+
+
+def test_native_capture_guard_does_not_skip_native_verification(ready_batch, monkeypatch):
+    pre = capture(ready_batch)
+    def failed(*args, **kwargs):
+        raise ValueError("synthetic original native report failed")
+    monkeypatch.setattr(changed, "verify", failed)
+    with pytest.raises(ValueError, match="native report failed"):
+        batch.capture(*ready_batch, expected_preflight=pre, expected_preflight_pin=pre["sha256"], authorized=True)
+
+
+def test_guarded_cli_proposal_and_snapshot_match_unguarded_contract(published, tmp_path):
+    flags = metadata_flags(published)
+    preflight_path = tmp_path / "preflight.json"
+    assert batch.main(["preflight", *flags, *published.directory_flags, "--output", str(preflight_path)]) == 0
+    pre = gate.read_json(preflight_path)
+    guarded = ["--expected-preflight", str(preflight_path), "--expected-preflight-sha256", pre["sha256"]]
+    native = [*published.flags, *published.directory_flags, *guarded]
+    proposal = tmp_path / "proposal.json"
+    assert batch.main(["capture", *native, "--output", str(proposal)]) == 0
+    value = gate.read_json(proposal)
+    assert value == batch.capture(published.plan, published.plan["sha256"], *published.common,
+                                  published.items, *published.native, authorized=True)
+    checked = tmp_path / "checked.json"
+    args = [*native, "--proposal", str(proposal), "--proposal-sha256", value["sha256"]]
+    assert batch.main(["verify", *args, "--output", str(checked)]) == 0
+    assert gate.read_json(checked) == value
+    receipt = tmp_path / "receipt.json"
+    candidate = tmp_path / "candidate"
+    args += ["--candidate-directory", str(candidate)]
+    assert batch.main(["prepare-snapshot", *args, "--output", str(receipt)]) == 0
+    snap = gate.read_json(receipt)
+    verified = tmp_path / "verified.json"
+    assert batch.main(["verify-snapshot", *args, "--snapshot", str(receipt),
+                       "--snapshot-sha256", snap["sha256"], "--output", str(verified)]) == 0
+    assert gate.read_json(verified) == snap
+    assert not list(published.events.iterdir())
+
+
+def test_guarded_cli_wrong_pin_refused_before_loading_native_inputs(published, tmp_path, monkeypatch):
+    flags = metadata_flags(published)
+    preflight_path = tmp_path / "preflight.json"
+    assert batch.main(["preflight", *flags, *published.directory_flags, "--output", str(preflight_path)]) == 0
+    monkeypatch.setattr(view, "cli_inputs", lambda *a: pytest.fail("wrong preflight loaded native inputs"))
+    output = tmp_path / "refused.json"
+    assert batch.main(["capture", *published.flags, *published.directory_flags,
+                       "--expected-preflight", str(preflight_path), "--expected-preflight-sha256", "f"*64,
+                       "--output", str(output)]) == 2
+    assert not output.exists()
+
+
+def test_unmodified_module_can_preflight_synthetic_metadata(published, tmp_path):
+    import subprocess
+    import sys
+
+    root = Path(batch.__file__).resolve().parents[1]
+    out = tmp_path / "module-preflight.json"
+    command = [sys.executable, "-m", "tools.issue160_local_rerun_batch", "preflight",
+               *metadata_flags(published), *published.directory_flags, "--output", str(out)]
+    result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=120)
+    assert result.returncode == 0
+    value = gate.read_json(out)
+    assert result.stdout.strip() == value["sha256"]
+    assert not result.stderr.strip()
+    assert value["payload"]["native_replay_required"]
+    assert not value["payload"]["original_native_report_reproduced"]
+    assert not value["payload"]["canonical_batch_proposal_created"]
+    assert value["payload"]["response_count"] == 2
