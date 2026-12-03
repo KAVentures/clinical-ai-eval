@@ -14,6 +14,7 @@ import argparse
 from collections import Counter
 import sys
 
+from . import issue160_ci_evidence as ci
 from . import issue160_dependency_branch_audit as audit
 from . import issue160_dependency_roster_transition as transition
 from . import issue160_integration_gate as gate
@@ -77,8 +78,8 @@ def _index(rows, key):
     return result
 
 
-def _audit_scope(value, roster_pin, roots):
-    p = gate.open_envelope(value, audit.REPORT, value["sha256"])
+def _audit_scope(value, roster_pin, roots, observed):
+    p = audit.validate_retained(value, value["sha256"], observed.object_format, observed=observed)
     same(p["roster_sha256"], roster_pin, "source refresh audit roster differs")
     for key in ("main_commit", "candidate_commit", "main_tree_sha256", "candidate_tree_sha256"):
         same(p[key], roots[key], "source refresh audit roots differ")
@@ -101,8 +102,8 @@ def _packet_scope(value, source, roster_pin):
     return p
 
 
-def _source_index(source, packet, roster_pin, roots):
-    a = _audit_scope(source, roster_pin, roots)
+def _source_index(source, packet, roster_pin, roots, observed):
+    a = _audit_scope(source, roster_pin, roots, observed)
     p = _packet_scope(packet, source, roster_pin)
     branches = _index(a["branches"], "number")
     branch_packets = _index(p["branch_review_packets"], "dependency_pr")
@@ -259,10 +260,10 @@ def _path_links(row, previous, current, remaining):
     }
 
 
-def _review_rows(value, previous_source, previous_packets, current_source, current_packets):
+def _review_rows(value, previous_source, previous_packets, current_source, current_packets, observed):
     p = value["payload"]
-    before = _source_index(previous_source, previous_packets, p["previous_roster_sha256"], p["previous"])
-    after = _source_index(current_source, current_packets, p["current_roster_sha256"], p["current"])
+    before = _source_index(previous_source, previous_packets, p["previous_roster_sha256"], p["previous"], observed)
+    after = _source_index(current_source, current_packets, p["current_roster_sha256"], p["current"], observed)
     same([row["number"] for row in p["branches"]], sorted(set(before) | set(after)),
          "source refresh transition branch roster differs")
     rows, total = [], 0
@@ -271,6 +272,7 @@ def _review_rows(value, previous_source, previous_packets, current_source, curre
         old, new = before.get(number), after.get(number)
         _branch_scope(row, "previous", old)
         _branch_scope(row, "current", new)
+        _reconcile_paths(row, old, new, p, observed)
         links = _path_links(row, old, new, audit.MAX_REFERENCES - total)
         total += links["relevant_path_reference_count"]
         gate.require(total <= audit.MAX_REFERENCES, "source refresh task reference limit exceeded")
@@ -293,7 +295,68 @@ def _review_rows(value, previous_source, previous_packets, current_source, curre
             "independent_review_required": True,
             "dependency_closed": False,
         })
+    observed.finish()
     return rows
+
+
+def _reconcile_paths(row, previous, current, p, observed):
+    """Check all expanded and omitted proposal paths against the full audits.
+
+    Audits contain all fork-relative proposals, but neither audit proves the
+    completeness of a direct tip delta outside those proposals. Native Git
+    replay is still needed for that. Every omitted known proposal path must
+    have unchanged proposal, main and candidate observations.
+    """
+    before = {} if previous is None else previous["paths"]
+    after = {} if current is None else current["paths"]
+    expanded = _index(row["changed_paths"], "path")
+    known = set(before) | set(after)
+    omitted = sorted(known - set(expanded))
+    same(len(omitted), row["unchanged_observation_path_count"],
+         "retained transition omitted proposal path denominator differs")
+    for path in omitted:
+        gate.require(path in before and path in after, "changed proposal missing from transition")
+        a, b = before[path], after[path]
+        for key in ("fork_entry", "proposed_entry", "main_entry", "candidate_entry"):
+            same(a[key], b[key], "changed retained source observation missing from transition")
+    for path, item in expanded.items():
+        _path_scope(item, previous, "previous")
+        _path_scope(item, current, "current")
+        if path not in known:
+            gate.require(item["tip_delta"] is not None, "transition path outside both proposals lacks tip delta")
+    # Retain exact residual counts, not merely a total. A changed compact
+    # row must not displace a different omitted known path of the same state.
+    residual = Counter(before[path]["candidate_state"] for path in omitted)
+    for side in ("previous", "current"):
+        for candidate_side in ("previous", "current"):
+            key = side + "_proposal_on_" + candidate_side + "_candidate"
+            expanded_counts = Counter(item[key] for item in expanded.values() if item[key] is not None)
+            expected = {state: expanded_counts[state] + residual[state] for state in audit.STATES}
+            same(row[key + "_counts"], expected, "retained transition omitted source states differ")
+    # Audit paths not expanded still contribute to the shared immutable-tree
+    # consistency checks above, including overlaps with another dependency.
+    same(row["relevant_path_count"], len(known | set(expanded)),
+         "retained transition proposal/tip union denominator differs")
+
+
+def _identity_scope(metadata, p):
+    identity = ci._identity_fields(metadata["identity"])
+    same(identity["repository"].casefold(), p["repository"].casefold(),
+         "refresh provider identity repository differs")
+    same(identity["pr_number"], p["candidate_pr"], "refresh provider candidate PR differs")
+    same(p["object_format"], "sha1", "provider refresh requires SHA-1 object format")
+    for side in ("previous", "current"):
+        same(p[side]["main_commit"], identity["base_sha"], "refresh provider base differs")
+        gate.require(p[side]["candidate_commit"] in (identity["head_sha"], identity["checkout_sha"]),
+                     "refresh source candidate differs from provider head and checkout")
+    same(p["previous"]["candidate_commit"], p["current"]["candidate_commit"],
+         "refresh unexpectedly changes candidate checkout")
+    blockers = metadata["blockers"]
+    gate.require(isinstance(blockers, list) and len(blockers) <= 100_000,
+                 "invalid retained provider blocker roster")
+    for label in blockers:
+        audit._text(label, 2000)
+    return identity
 
 
 def capture_components(repository, previous, previous_pin, plan, plan_pin, provider_value, provider_pin,
@@ -315,19 +378,21 @@ def capture_components(repository, previous, previous_pin, plan, plan_pin, provi
 def _project(metadata, plan_pin, provider_pin, export_pin, previous_pin, proposed_pin,
              delta, old_source, new_source, old_packets, new_packets):
     """Project already checked components; callers distinguish custody from native replay."""
-    p = transition.validate_compact(delta, delta["sha256"])
+    observed = audit.RetainedEntries(delta["payload"]["object_format"], maximum=8 * audit.MAX_REFERENCES)
+    p = transition.validate_compact(delta, delta["sha256"], observed=observed)
+    identity = _identity_scope(metadata, p)
     same(p["previous_roster_sha256"], previous_pin, "source refresh previous roster differs")
     same(p["current_roster_sha256"], proposed_pin, "source refresh proposed roster differs")
     gate.require(all(p[key] is False for key in transition.FLAGS)
                  and p["independent_review_required"] is True,
                  "source refresh transition claims authority")
-    rows = _review_rows(delta, old_source, old_packets, new_source, new_packets)
+    rows = _review_rows(delta, old_source, old_packets, new_source, new_packets, observed)
     paths = [link for row in rows for link in row["path_review_links"]]
     result = gate.seal(SCHEMA, {
         "provider_plan_sha256": plan_pin,
         "provider_report_sha256": provider_pin,
         "provider_export_sha256": export_pin,
-        "identity": metadata["identity"],
+        "identity": identity,
         "previous_roster_sha256": previous_pin,
         "proposed_roster_sha256": proposed_pin,
         "dependency_roster_transition_sha256": delta["sha256"],
