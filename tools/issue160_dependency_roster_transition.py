@@ -515,6 +515,7 @@ def _scope_header(p, observed):
         gate.fields(roots, ROOT_FIELDS)
         for key in ("main", "candidate"):
             observed.tree(roots[key + "_commit"], roots[key + "_tree_sha256"], roots[key + "_tree_path_count"])
+        observed.ancestry.assertion(roots["main_commit"], roots["candidate_commit"], True)
         snapshots = []
         for row in p["branches"]:
             snapshot = row[side]
@@ -534,6 +535,9 @@ def _scope_header(p, observed):
                          "retained snapshot identical candidate/head lacks ancestry")
             gate.require(not snapshot["head_is_ancestor_of_main"] or snapshot["head_is_ancestor_of_candidate"],
                          "retained snapshot main ancestry inconsistent")
+            observed.ancestry.merge_base(snapshot["base_commit"], snapshot["head_commit"], snapshot["fork_commit"])
+            observed.ancestry.assertion(snapshot["head_commit"], roots["main_commit"], snapshot["head_is_ancestor_of_main"])
+            observed.ancestry.assertion(snapshot["head_commit"], roots["candidate_commit"], snapshot["head_is_ancestor_of_candidate"])
             snapshots.append({key: snapshot[key] for key in audit.ROSTER_FIELDS})
         reconstructed = audit.normalize({
             "schema": audit.ROSTER, "issue": p["issue"], "repository": p["repository"],
@@ -544,7 +548,7 @@ def _scope_header(p, observed):
         same(audit.pin_roster(reconstructed), p[side + "_roster_sha256"],
              "retained transition roster commitment differs")
     for key in ("main", "candidate"):
-        _relation_header(p["previous"][key + "_commit"], p["current"][key + "_commit"], p[key + "_relation"])
+        observed.ancestry.relation(p["previous"][key + "_commit"], p["current"][key + "_commit"], p[key + "_relation"])
 
 
 def _observe_path_entries(row, p, observed):
@@ -557,10 +561,11 @@ def _observe_path_entries(row, p, observed):
                     if before[key] != after[key]]
         same(row["changed_roster_fields"], metadata, "retained changed roster fields differ")
         for key in ("base", "fork", "head"):
-            _relation_header(before[key + "_commit"], after[key + "_commit"], row[key + "_relation"])
+            observed.ancestry.relation(before[key + "_commit"], after[key + "_commit"], row[key + "_relation"])
     else:
         for key in ("changed_roster_fields", "base_relation", "fork_relation", "head_relation"):
             gate.require(row[key] is None, "unavailable branch comparison has relation")
+    tip_paths = []
     for item in row["changed_paths"]:
         path = item["path"]
         for side in ("previous", "current"):
@@ -575,6 +580,7 @@ def _observe_path_entries(row, p, observed):
                 observed.entry(branch["head_commit"], path, proposal["proposed_entry"])
         tip = item["tip_delta"]
         if tip is not None:
+            tip_paths.append(path)
             gate.require(before is not None and after is not None, "absent dependency claims tip change")
             observed.entry(before["head_commit"], path, tip["previous_tip_entry"])
             observed.entry(after["head_commit"], path, tip["current_tip_entry"])
@@ -590,6 +596,8 @@ def _observe_path_entries(row, p, observed):
                     observed.entry(branch["head_commit"], path, entry)
                     if proposal is None:
                         observed.entry(branch["fork_commit"], path, entry)
+    if before is not None and after is not None:
+        observed.delta(before["head_commit"], after["head_commit"], tip_paths)
 
 
 def validate_compact(value, pin, *, observed=None):
