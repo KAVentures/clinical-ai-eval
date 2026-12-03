@@ -204,6 +204,7 @@ def test_setup_skip_preserves_lower_call_denominator_without_assuming_missing_te
     root, head, original, _, count = baseline
     rows = copy.deepcopy(original["payload"]["files"])
     rows[0]["phase_report_counts"]["call"] -= 1
+    rows[0]["phase_duration_us"]["call"] = 0
     value = profile(head, rows)
     p = planned((root, head, value, value["sha256"], count))["payload"]
     assert p["observed_collected_item_count"] == 5
