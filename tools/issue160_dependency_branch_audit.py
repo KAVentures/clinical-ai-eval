@@ -250,6 +250,7 @@ def retained_roster(payload, object_format):
 MAX_RETAINED_COMMITS = 8 * MAX_BRANCHES + 8
 MAX_DELTA_REFERENCES = 4 * MAX_REFERENCES
 MAX_DELTA_COMPARISONS = 16 * MAX_REFERENCES
+MAX_DELTA_CHAIN_STEPS = 64 * MAX_REFERENCES
 
 
 class RetainedAncestry:
@@ -433,6 +434,80 @@ class RetainedEntries:
                 if path in large and entry != large[path]:
                     require(path in paths, "known changed tree entry omitted from retained delta")
 
+    def _finish_delta_chains(self):
+        """Check equality implications of the claimed complete delta rosters.
+
+        A path not in a complete delta is claimed equal at both endpoint
+        trees. If that path is unchanged along a chain, contradictory
+        explicit observations at its endpoints cannot both be true.
+        No absent or present value is synthesized for unobserved paths.
+        Each connected component is checked separately, and the total
+        work is bounded. An exhausted budget is an unavailable check,
+        not evidence of consistency.
+        """
+        adjacency = defaultdict(dict)
+        for (a, b), paths in self.deltas.items():
+            if a != b:
+                adjacency[a][b] = paths
+                adjacency[b][a] = paths
+        unseen = set(adjacency)
+        steps = 0
+
+        def charge(count):
+            nonlocal steps
+            steps += count
+            require(steps <= MAX_DELTA_CHAIN_STEPS, "retained delta chain comparison budget exceeded")
+
+        while unseen:
+            first = min(unseen)
+            queue = [first]
+            component = {first}
+            unseen.remove(first)
+            while queue:
+                current = queue.pop()
+                for neighbor in adjacency[current]:
+                    charge(1)
+                    if neighbor not in component:
+                        component.add(neighbor)
+                        unseen.remove(neighbor)
+                        queue.append(neighbor)
+            # Direct comparisons already covered two-tree components.
+            if len(component) <= 2:
+                continue
+            by_path = defaultdict(dict)
+            for tree in sorted(component):
+                for path, entry in self.entries.get(tree, {}).items():
+                    charge(1)
+                    by_path[path][tree] = entry
+            for path, explicit in sorted(by_path.items()):
+                if len(explicit) <= 1:
+                    continue
+                values = {gate.canonical(value) for value in explicit.values()}
+                if len(values) <= 1:
+                    # Equality components cannot contradict a common
+                    # explicit value even when the path is changed.
+                    continue
+                pending = set(explicit)
+                visited = set()
+                while pending:
+                    start = min(pending)
+                    queue = [start]
+                    visited.add(start)
+                    expected = explicit[start]
+                    pending.remove(start)
+                    while queue:
+                        current = queue.pop()
+                        for neighbor, changes in adjacency[current].items():
+                            charge(1)
+                            if path in changes or neighbor in visited:
+                                continue
+                            visited.add(neighbor)
+                            queue.append(neighbor)
+                            if neighbor in explicit:
+                                same(explicit[neighbor], expected,
+                                     "retained unchanged delta chain contradicts explicit tree entries")
+                                pending.discard(neighbor)
+
     def finish(self):
         self.ancestry.finish()
         for digest, entries in self.entries.items():
@@ -441,6 +516,7 @@ class RetainedEntries:
                     "retained tree present path budget exceeded")
             require(not any(gate._paths(present)), "retained tree contains file/directory collision")
         self._finish_deltas()
+        self._finish_delta_chains()
 
 
 def _retained_branch(row, payload, object_format, observed):
