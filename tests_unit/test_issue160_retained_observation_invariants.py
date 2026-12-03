@@ -339,3 +339,100 @@ def test_same_commit_pair_must_have_one_unique_merge_base_even_when_reversed():
         evidence.merge_base(D, C, B)
     assert len(evidence.merge_bases) == 1
     evidence.finish()
+
+
+
+def chain():
+    observed = tree_pair()
+    observed.tree(C, "c"*64)
+    observed.tree(D, "d"*64)
+    observed.entry(A, "ab", blob("1"))
+    observed.entry(B, "ab", blob("2"))
+    observed.entry(B, "bc", blob("3"))
+    observed.entry(C, "bc", blob("4"))
+    observed.entry(C, "cd", blob("5"))
+    observed.entry(D, "cd", blob("6"))
+    observed.delta(A, B, ["ab"])
+    observed.delta(B, C, ["bc"])
+    observed.delta(C, D, ["cd"])
+    return observed
+
+
+@pytest.mark.parametrize("left,right", [(blob("7"), blob("8")), (None, blob("8")), (blob("7"), None)])
+def test_unchanged_delta_chain_detects_conflicting_nonadjacent_observations(left, right):
+    observed = chain()
+    observed.entry(A, "hidden", left)
+    observed.entry(D, "hidden", right)
+    with pytest.raises(ValueError, match="unchanged delta chain"):
+        observed.finish()
+
+
+def test_unchanged_delta_chain_does_not_materialize_unknown_intermediate_entries():
+    observed = chain()
+    observed.entry(A, "hidden", None)
+    observed.entry(D, "hidden", None)
+    before = observed.count
+    observed.finish()
+    assert observed.count == before
+    assert "hidden" not in observed.entries["b"*64]
+    assert "hidden" not in observed.entries["c"*64]
+
+
+def test_declared_path_change_breaks_equality_chain():
+    observed = tree_pair()
+    observed.tree(C, "c"*64)
+    observed.entry(A, "x", blob("1"))
+    observed.entry(B, "x", blob("2"))
+    observed.entry(B, "other", blob("3"))
+    observed.entry(C, "other", blob("4"))
+    observed.entry(C, "x", blob("2"))
+    observed.delta(A, B, ["x"])
+    observed.delta(B, C, ["other"])
+    observed.finish()
+
+
+def test_disconnected_delta_components_do_not_constrain_path_equality():
+    observed = tree_pair()
+    observed.tree(C, "c"*64)
+    observed.tree(D, "d"*64)
+    pair_entry(observed, "ab", blob("1"), blob("2"))
+    observed.entry(C, "cd", blob("3"))
+    observed.entry(D, "cd", blob("4"))
+    observed.entry(A, "same-name", blob("5"))
+    observed.entry(D, "same-name", blob("6"))
+    observed.delta(A, B, ["ab"])
+    observed.delta(C, D, ["cd"])
+    observed.finish()
+
+
+def test_delta_chain_resource_limit_fails_closed(monkeypatch):
+    observed = chain()
+    monkeypatch.setattr(audit, "MAX_DELTA_CHAIN_STEPS", 1)
+    with pytest.raises(ValueError, match="chain comparison budget"):
+        observed.finish()
+
+
+@pytest.mark.parametrize("kind", ["branch_extra", "branch_missing", "path_extra", "path_missing", "tip_extra", "tip_missing"])
+def test_retained_compact_records_require_exact_schema(refreshed, monkeypatch, kind):
+    root, old, new = refreshed
+    value = transition.capture(root, old, audit.pin_roster(old), new, audit.pin_roster(new))
+    def edit(p):
+        branch = p["branches"][0]
+        path = branch["changed_paths"][0]
+        tip = next(row["tip_delta"] for row in branch["changed_paths"] if row["tip_delta"] is not None)
+        if kind == "branch_extra":
+            branch["extra"] = True
+        elif kind == "branch_missing":
+            del branch["supersession_authorized"]
+        elif kind == "path_extra":
+            path["extra"] = True
+        elif kind == "path_missing":
+            del path["semantic_review_still_required"]
+        elif kind == "tip_extra":
+            tip["extra"] = True
+        else:
+            del tip["change_kind"]
+    forged = reseal(value, edit)
+    forbid_git(monkeypatch)
+    with pytest.raises(ValueError):
+        transition.validate_compact(forged, forged["sha256"])
