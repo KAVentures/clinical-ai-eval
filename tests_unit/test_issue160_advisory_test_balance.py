@@ -378,3 +378,57 @@ def test_advisory_and_observation_cli_exact_replay(baseline, tmp_path, capsys):
     assert observation.main(["capture", *args, "--output", str(root / "forbidden.json")]) == 2
     assert observation.main(["capture", *args, "--output", str(observed)]) == 2
     assert git(root, "status", "--porcelain") == ""
+
+
+
+@pytest.mark.parametrize("kind", ["bytes", "files"])
+def test_aggregate_shard_profile_budget_is_checked_before_projection(baseline, monkeypatch, kind):
+    plan = planned(baseline)
+    values = supplied(baseline, plan)
+    if kind == "bytes":
+        limit = sum(len(gate.canonical(value)) for _, value, _ in values) - 1
+        monkeypatch.setattr(observation, "MAX_SUPPLIED_PROFILE_BYTES", limit)
+    else:
+        monkeypatch.setattr(observation, "MAX_SUPPLIED_FILE_REFERENCES", 3)
+    monkeypatch.setattr(observation, "_row", lambda *a: pytest.fail("over-budget profile reached projection"))
+    with pytest.raises(ValueError, match="aggregate supplied"):
+        assessed(baseline, plan, values)
+
+
+def test_cli_shard_profile_reads_respect_aggregate_byte_budget(baseline, tmp_path, monkeypatch):
+    plan = planned(baseline)
+    values = supplied(baseline, plan)
+    rows = []
+    sizes = []
+    for index, value, pin in values:
+        path = tmp_path / ("shard-%d.json" % index)
+        gate.write_json(path, value)
+        rows.append((str(index), str(path), pin))
+        sizes.append(path.stat().st_size)
+    assert observation._read_supplied(rows) == values
+    monkeypatch.setattr(observation, "MAX_SUPPLIED_PROFILE_BYTES", sum(sizes) - 1)
+    with pytest.raises(ValueError):
+        observation._read_supplied(rows)
+
+
+def test_tracked_symlink_is_not_an_advisory_regular_test_file(baseline, tmp_path):
+    root, _, _, _, count = baseline
+    path = "tests_unit/test_link.py"
+    try:
+        (root / path).symlink_to("test_a.py")
+    except (OSError, NotImplementedError):
+        pytest.skip("symlink support required")
+    head = commit(root, "symlink")
+    value = profile(head, [file_row(A, 10), file_row(path, 20)])
+    with pytest.raises(ValueError, match="tracked regular"):
+        planned((root, head, value, value["sha256"], count))
+
+
+def test_observation_rejects_replaced_advisory_plan_before_reading_profiles(baseline, monkeypatch):
+    plan = planned(baseline)
+    p = copy.deepcopy(plan["payload"])
+    p["partitions"][0]["paths"].append(B)
+    forged = gate.seal(balance.SCHEMA, p)
+    monkeypatch.setattr(observation, "_profile_roster", lambda *a: pytest.fail("forged plan reached observation"))
+    with pytest.raises(ValueError, match="does not reproduce"):
+        observation.capture(*baseline, forged, forged["sha256"], [], authorized=True)
