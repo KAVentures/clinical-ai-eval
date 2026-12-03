@@ -204,7 +204,7 @@ def verify(report, pin, *inputs, authorized=False):
     gate.require(authorized is True, "explicit private changed-test authorization required")
     gate.open_envelope(report, SCHEMA, pin)
     result = capture(*inputs, authorized=True)
-    same(report, result, "cross-PR changed test paths do not reproduce")
+    same(report, result, "cross-PR changed test path report does not reproduce")
     return result
 
 
