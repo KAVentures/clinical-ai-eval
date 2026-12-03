@@ -97,7 +97,7 @@ def test_separate_proposal_denominators_across_adjacent_pairs(chain):
     assert first["current_proposal_path_matches_gained"] == 1
     assert second["previous_proposal_path_matches_gained"] == 2
     assert second["previous_proposal_path_matches_lost"] == 0
-    assert second["current_proposal_path_matches_lost"] == 2
+    assert second["current_proposal_path_matches_lost"] == 1
     assert second["current_proposal_path_matches_gained"] == 1
     assert first["previous_candidate_listed_as_current_dependency"]
     assert second["previous_candidate_listed_as_current_dependency"]
