@@ -261,8 +261,27 @@ def test_prepared_document_validation_runs_once_per_item(prepared_batch, monkeyp
 def test_actual_python_module_entrypoint_accepts_verified_directory(published, tmp_path):
     root = Path(batch.__file__).resolve().parents[1]
     direct = tmp_path / "subprocess-direct.json"
+    # The graph fixture replaces the curated citation extension with one
+    # synthetic row in the parent interpreter. The unmodified production
+    # CLI must reject that fixture; it is not a real release evidence graph.
     command = [sys.executable, "-m", "tools.issue160_local_rerun_batch", "capture",
                *published.flags, *published.directory_flags, "--output", str(direct)]
+    production = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=180)
+    assert production.returncode == 2
+    assert not direct.exists()
+    assert not production.stdout
+    # Exercise the actual module entrypoint with only the same test-only
+    # citation registry installed in a fresh child process. All Git,
+    # package, native replay and CLI operations execute normally.
+    child = (
+        "import runpy, sys; "
+        "from pytest import MonkeyPatch; "
+        "from tests_unit.test_issue160_citation_traceability import install_synthetic_citation_registry; "
+        "patch = MonkeyPatch(); install_synthetic_citation_registry(patch); "
+        "sys.argv = ['tools.issue160_local_rerun_batch', *sys.argv[1:]]; "
+        "runpy.run_module('tools.issue160_local_rerun_batch', run_name='__main__')"
+    )
+    command = [sys.executable, "-c", child, *command[3:]]
     result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=180)
     assert result.returncode == 0, "documented module command failed"
     value = gate.read_json(direct)

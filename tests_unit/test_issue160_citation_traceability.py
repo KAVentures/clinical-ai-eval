@@ -182,16 +182,25 @@ def test_extension_normalizes_input_order_without_changing_pins(baseline, extens
     assert combined.extend(original, cp, altered, mp, shuffled, sp) == extension
 
 
-@pytest.fixture
-def graph(tmp_path, monkeypatch):
-    # The canonical source engines operate on actual Git objects, not
-    # fixture claims about path presence or ancestry.
-    original, cp, mapping, mp, spec, sp = documents()
+def install_synthetic_citation_registry(monkeypatch):
+    """Use the same explicit fixture registry in parent and subprocess tests.
+
+    This is test-only configuration. Production tooling must keep its
+    own curated capability registry and must reject this fixture's pins.
+    """
     row = combined._row("synthetic-citation", "A", "Synthetic", "Synthetic only",
                         "Independent review required", ("runtime_acceptance",),
                         ("citation_fixture",), ("citation_fixture",), ())
     monkeypatch.setattr(combined, "ADDITIONS", (row,))
     monkeypatch.setattr(combined, "LINKS", {"r001": ("synthetic-citation",)})
+
+
+@pytest.fixture
+def graph(tmp_path, monkeypatch):
+    # The canonical source engines operate on actual Git objects, not
+    # fixture claims about path presence or ancestry.
+    original, cp, mapping, mp, spec, sp = documents()
+    install_synthetic_citation_registry(monkeypatch)
     baseline = (original, cp, mapping, mp, spec, sp)
     extension = combined.extend(*baseline)
     root = tmp_path / "repo"
