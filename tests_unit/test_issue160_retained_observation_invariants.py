@@ -137,7 +137,8 @@ def test_merge_base_must_equal_ancestral_input(reverse):
 def test_merge_base_cannot_ignore_known_better_common_ancestor():
     evidence = ancestry()
     evidence.merge_base(C, D, A)
-    evidence.merge_base(C, D, B)
+    evidence.assertion(B, C, True)
+    evidence.assertion(B, D, True)
     evidence.assertion(A, B, True)
     with pytest.raises(ValueError, match="better common ancestor"):
         evidence.finish()
@@ -327,3 +328,14 @@ def test_refresh_shared_context_reproduces_without_git_after_native_capture(read
     assert refresh._project(metadata, p["provider_plan_sha256"], p["provider_report_sha256"],
                             p["provider_export_sha256"], p["previous_roster_sha256"],
                             p["proposed_roster_sha256"], delta, *rest) == value
+
+
+
+def test_same_commit_pair_must_have_one_unique_merge_base_even_when_reversed():
+    evidence = ancestry()
+    evidence.merge_base(C, D, A)
+    evidence.merge_base(D, C, A)
+    with pytest.raises(ValueError, match="contradictory unique merge bases"):
+        evidence.merge_base(D, C, B)
+    assert len(evidence.merge_bases) == 1
+    evidence.finish()
