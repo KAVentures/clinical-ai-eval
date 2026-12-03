@@ -264,6 +264,17 @@ def capture(repository, previous, previous_pin, previous_inputs,
     a = raw_replay._header(previous, previous_pin)
     b = raw_replay._header(current, current_pin)
     old, new = _identity(a, b)
+    return _project(repository, previous, previous_pin, previous_inputs, current, current_pin,
+                    current_inputs, a, b, old, new)
+
+
+def _project(repository, previous, previous_pin, previous_inputs, current, current_pin,
+             current_inputs, a, b, old, new, *, cross_pr=False):
+    """Internal shared projection. Public callers must validate scope first.
+
+    A cross-PR caller uses a separate outer schema and independently pinned
+    native acceptance. Never use this helper as a public verifier.
+    """
     gate.require(previous_pin != current_pin, "two distinct test matrix observations required")
     root = Path(repository).resolve(strict=True)
     for p, inputs in ((a, previous_inputs), (b, current_inputs)):
@@ -294,7 +305,9 @@ def capture(repository, previous, previous_pin, previous_inputs,
         states = Counter(row["environment_changes"][index]["observation_state"] for row in rows)
         environment_counts.append({"python_version": version,
                                    "path_observation_state_counts": {state: states[state] for state in states_roster}})
-    result = gate.seal(EVENT_SCHEMA if event_format else SCHEMA, {
+    schema = ("issue160-cross-pr-pytest-projection/2" if event_format else
+              "issue160-cross-pr-pytest-projection/1") if cross_pr else (EVENT_SCHEMA if event_format else SCHEMA)
+    result = gate.seal(schema, {
         "previous_observation_sha256": previous_pin,
         "current_observation_sha256": current_pin,
         "previous_matrix_sha256": old_pin,
