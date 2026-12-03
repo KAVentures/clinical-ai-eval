@@ -367,17 +367,18 @@ def capture_components(repository, previous, previous_pin, plan, plan_pin, provi
                                             proposed, proposed_pin)
     delta, old_source, new_source = transition.capture_components(repository, previous, previous_pin,
                                                                    refreshed, proposed_pin)
-    # Both source audits just read exact native Git objects. Reuse the
-    # canonical projection without immediately repeating those same reads.
+    # Validate the shared source context before projecting either packet.
+    # Native capture generates the packets exactly once; custody must
+    # separately reproduce the two supplied packets before projecting.
+    context = _source_context(metadata, previous_pin, proposed_pin, delta, old_source, new_source)
     old_packets, new_packets = packets._project(old_source), packets._project(new_source)
-    result = _project(metadata, plan_pin, provider_pin, export_pin, previous_pin, proposed_pin,
-                      delta, old_source, new_source, old_packets, new_packets)
+    result = _project_checked(metadata, plan_pin, provider_pin, export_pin, previous_pin, proposed_pin,
+                              delta, old_source, new_source, old_packets, new_packets, context)
     return result, delta, old_source, new_source, old_packets, new_packets
 
 
-def _project(metadata, plan_pin, provider_pin, export_pin, previous_pin, proposed_pin,
-             delta, old_source, new_source, old_packets, new_packets):
-    """Project already checked components; callers distinguish custody from native replay."""
+def _source_context(metadata, previous_pin, proposed_pin, delta, old_source, new_source):
+    """Complete bounded source checks before creating any packet navigation."""
     observed = audit.RetainedEntries(delta["payload"]["object_format"], maximum=8 * audit.MAX_REFERENCES)
     p = transition.validate_compact(delta, delta["sha256"], observed=observed)
     identity = _identity_scope(metadata, p)
@@ -389,12 +390,23 @@ def _project(metadata, plan_pin, provider_pin, export_pin, previous_pin, propose
     previous_audit = _audit_scope(old_source, previous_pin, p["previous"], observed)
     current_audit = _audit_scope(new_source, proposed_pin, p["current"], observed)
     observed.finish()
-    # Do not expand packet navigation before all retained source evidence
-    # passes the bounded consistency checks above. Reproduce the canonical
-    # packets here for both native and custody paths rather than requiring
-    # each directory consumer to remember this separate prerequisite.
+    return identity, previous_audit, current_audit, observed
+
+
+def _project(metadata, plan_pin, provider_pin, export_pin, previous_pin, proposed_pin,
+             delta, old_source, new_source, old_packets, new_packets):
+    """Reproduce retained components without treating custody as native replay."""
+    context = _source_context(metadata, previous_pin, proposed_pin, delta, old_source, new_source)
     same(packets._project(old_source), old_packets, "previous retained packet projection differs")
     same(packets._project(new_source), new_packets, "proposed retained packet projection differs")
+    return _project_checked(metadata, plan_pin, provider_pin, export_pin, previous_pin, proposed_pin,
+                            delta, old_source, new_source, old_packets, new_packets, context)
+
+
+def _project_checked(metadata, plan_pin, provider_pin, export_pin, previous_pin, proposed_pin,
+                     delta, old_source, new_source, old_packets, new_packets, context):
+    """Internal projection over validated sources and canonical packet projections."""
+    identity, previous_audit, current_audit, observed = context
     rows = _review_rows(delta, old_source, old_packets, new_source, new_packets,
                         previous_audit, current_audit, observed)
     paths = [link for row in rows for link in row["path_review_links"]]
