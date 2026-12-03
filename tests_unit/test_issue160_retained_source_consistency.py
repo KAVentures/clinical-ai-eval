@@ -236,3 +236,74 @@ def test_refresh_partial_source_validation_rejects_mismatched_provider_identity(
         refresh._project(metadata, p["provider_plan_sha256"], p["provider_report_sha256"],
                          p["provider_export_sha256"], p["previous_roster_sha256"],
                          p["proposed_roster_sha256"], delta, *rest)
+
+
+
+def test_cross_receipt_reconciliation_refuses_hidden_changed_source_path(refreshed, monkeypatch):
+    root, old, new = refreshed
+    delta, prior, current = transition.capture_components(root, old, audit.pin_roster(old),
+                                                           new, audit.pin_roster(new))
+    p = delta["payload"]
+    branch = p["branches"][0]
+    # Remove a changed candidate observation and pretend it was one of
+    # the compact report's unchanged paths. The original audits retain it.
+    forged = copy.deepcopy(branch)
+    forged["changed_paths"] = [item for item in forged["changed_paths"] if item["path"] != "base.py"]
+    forged["expanded_changed_path_count"] -= 1
+    forged["unchanged_observation_path_count"] += 1
+    def indexed(value):
+        row = value["payload"]["branches"][0]
+        return {"paths": {path["path"]: path for path in row["paths"]}}
+    forbid_git(monkeypatch)
+    with pytest.raises(ValueError, match="changed retained source observation missing"):
+        refresh._reconcile_paths(forged, indexed(prior), indexed(current), p, None)
+
+
+def test_same_tree_digest_cannot_report_conflicting_observations_between_audits(refreshed, monkeypatch):
+    root, old, new = refreshed
+    # Hold the reviewed candidate fixed; branch heads differ between the
+    # two audits. Repeated observations of its tree must still agree.
+    old = copy.deepcopy(old)
+    old["candidate_commit"] = new["candidate_commit"]
+    first = audit.capture(root, old, audit.pin_roster(old))
+    second = audit.capture(root, new, audit.pin_roster(new))
+    def edit(p):
+        row = p["branches"][0]
+        item = next(item for item in row["paths"] if item["path"] == "base.py")
+        item["candidate_entry"] = copy.deepcopy(item["proposed_entry"])
+        item["candidate_state"] = audit._state(item["fork_entry"], item["proposed_entry"], item["candidate_entry"])
+        row["candidate_counts"] = audit._counts(row["paths"], "candidate_state")
+        row["all_proposed_paths_match_candidate"] = row["candidate_counts"]["matches_proposal"] == row["changed_path_count"]
+        p["branches_with_all_proposed_paths_matching_candidate"] = sum(
+            row["all_proposed_paths_match_candidate"] for row in p["branches"])
+    forged = reseal(second, edit)
+    forbid_git(monkeypatch)
+    observed = audit.RetainedEntries("sha1")
+    audit.validate_retained(first, first["sha256"], "sha1", observed=observed)
+    with pytest.raises(ValueError, match="contradictory entries"):
+        audit.validate_retained(forged, forged["sha256"], "sha1", observed=observed)
+
+
+def test_partial_entry_index_never_infers_unobserved_path_absence():
+    index = audit.RetainedEntries("sha1")
+    index.tree("1"*40, "a"*64, 10)
+    entry = {"mode": "100644", "type": "blob", "oid": "3"*40}
+    index.entry("1"*40, "one", entry)
+    index.finish()
+    # The receipt is sparse. New consistent observations are allowed even
+    # after checking the previously supplied paths.
+    index.entry("1"*40, "previously-unobserved", entry)
+    index.finish()
+    assert index.count == 2
+
+
+def test_refresh_validates_retained_audit_before_using_task_links(ready_refresh, monkeypatch):
+    value, delta, old, new, old_packets, new_packets = refresh.capture_components(*ready_refresh, authorized=True)
+    p = value["payload"]
+    metadata = {"identity": p["identity"], "blockers": p["provider_metadata_blockers"]}
+    bad = reseal(old, lambda x: x.update(source_reference_count=x["source_reference_count"] + 1))
+    forbid_git(monkeypatch)
+    with pytest.raises(ValueError, match="source reference denominator"):
+        refresh._project(metadata, p["provider_plan_sha256"], p["provider_report_sha256"],
+                         p["provider_export_sha256"], p["previous_roster_sha256"],
+                         p["proposed_roster_sha256"], delta, bad, new, old_packets, new_packets)
