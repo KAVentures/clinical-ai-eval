@@ -260,15 +260,23 @@ class RetainedEntries:
         self.maximum = maximum
         self.digests = {}
         self.entries = {}
+        self.path_counts = {}
         self.count = 0
 
-    def tree(self, commit, digest):
+    def tree(self, commit, digest, path_count=None):
         commit = gate._oid(commit, self.object_format)
         digest = gate._digest(digest)
         if commit in self.digests:
             same(self.digests[commit], digest, "same retained commit has different tree commitments")
         else:
             self.digests[commit] = digest
+        if path_count is not None:
+            require(type(path_count) is int and 0 <= path_count <= gate.MAX_PATHS,
+                    "invalid retained tree path count")
+            if digest in self.path_counts:
+                same(self.path_counts[digest], path_count, "same retained tree has different path counts")
+            else:
+                self.path_counts[digest] = path_count
 
     def entry(self, commit, path, value):
         require(commit in self.digests, "retained entry has no tree commitment")
@@ -287,9 +295,10 @@ class RetainedEntries:
             known[path] = entry
 
     def finish(self):
-        for entries in self.entries.values():
+        for digest, entries in self.entries.items():
             present = {path for path, entry in entries.items() if entry is not None}
-            require(len(present) <= gate.MAX_PATHS, "retained tree present path budget exceeded")
+            require(len(present) <= self.path_counts.get(digest, gate.MAX_PATHS),
+                    "retained tree present path budget exceeded")
             require(not any(gate._paths(present)), "retained tree contains file/directory collision")
 
 
