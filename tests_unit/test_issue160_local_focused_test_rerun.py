@@ -21,8 +21,8 @@ from tools import issue160_native_changed_test_evidence as changed
 from tools import issue160_pytest_event_junit as events
 from tests_unit.test_issue160_changed_test_rerun_plan import select
 from tests_unit.test_issue160_native_changed_test_evidence import CHANGED, ready, capture
-from tests_unit.test_issue160_citation_traceability import git, write, commit
-from tests_unit.test_issue160_combined_candidate_evidence import reseal
+from tests_unit.test_issue160_citation_traceability import graph, git, write, commit
+from tests_unit.test_issue160_combined_candidate_evidence import prepared, reseal
 
 OTHER = "tests_unit/test_other.py"
 
