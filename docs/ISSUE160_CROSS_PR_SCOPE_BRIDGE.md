@@ -177,3 +177,91 @@ candidate identities, and refusal of altered plans or reports.
 These are software verification tests, not provider attestation or
 clinical validation. All full integration and independent review
 requirements continue to apply.
+
+
+## Explicit focused review packets
+
+A reviewer can choose a bounded set of exact obligations from the
+original queue and scope bridge. The selection tool never selects
+items automatically and does not infer a review priority. Every
+selection includes a nonempty operator-supplied reason, retained as
+an unverified statement.
+
+Create a private JSON array such as the following, replacing the
+illustrative IDs with exact IDs from the independently pinned queue
+and scope bridge reports:
+
+```json
+[
+  {
+    "kind": "queue_task",
+    "id": "REPLACE_WITH_EXACT_QUEUE_TASK_ID",
+    "reason": "Inspect changed source path and its test evidence"
+  },
+  {
+    "kind": "scope_subject",
+    "id": "REPLACE_WITH_EXACT_BRIDGE_SUBJECT_ID",
+    "reason": "Inspect the corresponding scoped proposal"
+  }
+]
+```
+
+Only those exact explicit selections are included. Up to 128
+obligations can be selected. A selection does not automatically include
+linked tasks or proposal subjects. The packet records the exact
+one-hop links between selected obligations and the boundary links
+to unselected IDs, without copying the unselected obligation's full
+private context. The total, selected and omitted counts are reported
+separately for every group and each namespace. A budget violation
+is refused instead of silently truncating the navigation boundary.
+
+Freeze and retain the selection plan:
+
+```bash
+review_selection=(
+  --queue "$QUEUE_REPORT"
+  --scope-bridge "$BRIDGE_REPORT"
+  --confirm-private-custody
+)
+python -m tools.issue160_cross_pr_review_selection freeze \
+  "${review_selection[@]}" --queue-sha256 "$QUEUE_PIN" \
+  --scope-bridge-sha256 "$BRIDGE_REPORT_PIN" \
+  --selection "$PRIVATE_SELECTION_JSON" --output "$NEW_SELECTION_PLAN"
+```
+
+Capture the packet and independently retain the resulting digest:
+
+```bash
+python -m tools.issue160_cross_pr_review_selection capture \
+  "${review_selection[@]}" --plan "$NEW_SELECTION_PLAN" \
+  --plan-sha256 "$SELECTION_PLAN_PIN" --output "$NEW_REVIEW_PACKET"
+```
+
+Verify the packet with action `verify`, the same plan and report
+inputs, `--report "$NEW_REVIEW_PACKET"`,
+`--report-sha256 "$REVIEW_PACKET_PIN"` and a fresh output destination.
+This operation verifies the retained queue and scope bridge documents
+against their independent pins, their scope commitments, subject IDs,
+group denominators and exact derived navigation links. It does **not**
+reproduce the original native provider, source or test evidence.
+
+For full native replay, use the additional operation:
+
+```bash
+python -m tools.issue160_cross_pr_review_selection replay-native \
+  "${review_selection[@]}" --plan "$NEW_SELECTION_PLAN" \
+  --plan-sha256 "$SELECTION_PLAN_PIN" \
+  --report "$NEW_REVIEW_PACKET" --report-sha256 "$REVIEW_PACKET_PIN" \
+  --bridge-plan "$NEW_BRIDGE_PLAN" --bridge-plan-sha256 "$BRIDGE_PLAN_PIN" \
+  --bridge-inputs "$PRIVATE_INPUT_DESCRIPTOR" --output "$NEW_NATIVE_REPLAY"
+```
+
+The latter independently replays the original native bridge, queue,
+provider and source evidence. It does not record a reviewer assignment
+or decision, and no selected or omitted obligation is treated as
+resolved. Replaying a packet on a different candidate requires new
+independent scope and evidence commitments; review approval cannot
+be transferred based on a matching filename or PR number.
+
+Keep packets, operator reasons and all retained reports in approved
+private storage. The selection is not a data release authorization.
