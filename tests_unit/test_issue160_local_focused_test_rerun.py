@@ -194,7 +194,7 @@ def test_skip_worktree_cannot_hide_selected_byte_changes(local, monkeypatch):
     git(local[0], "update-index", "--skip-worktree", CHANGED)
     write(local[0], CHANGED, "changed while index suppresses status\n")
     monkeypatch.setattr(rerun, "_execute", lambda *a: pytest.fail("hidden modification executed"))
-    with pytest.raises(ValueError, match="bytes differ"):
+    with pytest.raises(ValueError, match="index flags"):
         run(args)
 
 
@@ -319,3 +319,85 @@ def test_cli_exclusive_output_and_non_success_exit(local, monkeypatch, tmp_path,
     assert rerun.main([*flags, "--output", str(out)]) == 2
     assert rerun.main([*flags, "--output", str(root / "forbidden.json")]) == 2
     assert len(calls) == 1
+
+
+
+@pytest.mark.parametrize("flag", ["--assume-unchanged", "--skip-worktree"])
+@pytest.mark.parametrize("path", [CHANGED, OTHER])
+def test_hidden_worktree_flags_refused_even_on_unselected_source(local, monkeypatch, flag, path):
+    args = inputs(local)
+    git(local[0], "update-index", flag, path)
+    write(local[0], path, "hidden modification\n")
+    monkeypatch.setattr(rerun, "_execute", lambda *a: pytest.fail("hidden checkout executed"))
+    with pytest.raises(ValueError, match="index flags"):
+        run(args)
+
+
+def test_regular_blob_check_rejects_byte_changes_independent_of_index(local):
+    root, _, tree = local
+    write(root, CHANGED, "modified\n")
+    with pytest.raises(ValueError, match="bytes differ"):
+        rerun._regular(root, CHANGED, tree[CHANGED])
+
+
+def test_checkout_aggregate_source_budget_is_enforced_before_execution(local, monkeypatch):
+    args = inputs(local, paths=(CHANGED, OTHER))
+    sizes = [(local[0] / name).stat().st_size for name in (CHANGED, OTHER)]
+    monkeypatch.setattr(rerun, "MAX_TOTAL_TEST_SOURCE_BYTES", max(sizes))
+    monkeypatch.setattr(rerun, "_execute", lambda *a: pytest.fail("oversized checkout executed"))
+    with pytest.raises(ValueError, match="aggregate selected test source budget"):
+        run(args)
+
+
+@pytest.mark.parametrize("state,status", [("completed", True), ("completed", None),
+                                           ("timed_out", 0), ("unknown", 0)])
+def test_invalid_process_observation_is_not_published(local, monkeypatch, state, status):
+    simulated(monkeypatch, None, state=state, status=status)
+    with pytest.raises(ValueError, match="invalid local process observation"):
+        run(inputs(local))
+
+
+def test_checkout_root_must_be_exact_not_a_nested_directory(local, monkeypatch):
+    args = list(inputs(local))
+    args[0] = local[0] / "tests_unit"
+    monkeypatch.setattr(rerun, "_execute", lambda *a: pytest.fail("nested checkout executed"))
+    with pytest.raises(ValueError, match="exact checkout root"):
+        run(args)
+
+
+def test_pinned_git_commitment_rejects_changed_plan_tree(local, monkeypatch):
+    args = list(inputs(local))
+    report = reseal(args[3], lambda p: p.update(candidate_tree_sha256="f"*64))
+    plan = select(report)
+    args[1:] = [plan, plan["sha256"], report, report["sha256"]]
+    monkeypatch.setattr(rerun, "_execute", lambda *a: pytest.fail("incorrect tree executed"))
+    with pytest.raises(ValueError, match="complete tree differs"):
+        run(args)
+
+
+def test_checkout_postflight_rejects_index_flags_added_by_test(local, monkeypatch):
+    args = inputs(local)
+
+    def execute(command, root, env, timeout):
+        git(root, "update-index", "--skip-worktree", OTHER)
+        return "completed", 0
+
+    monkeypatch.setattr(rerun, "_execute", execute)
+    with pytest.raises(ValueError, match="index flags"):
+        run(args)
+
+
+def test_selected_source_regular_file_limit(local, monkeypatch):
+    root, _, tree = local
+    monkeypatch.setattr(rerun, "MAX_TEST_SOURCE_BYTES", 1)
+    with pytest.raises(ValueError, match="bounded ordinary test source"):
+        rerun._regular(root, CHANGED, tree[CHANGED])
+
+
+def test_rerun_report_has_no_private_environment_paths(local, monkeypatch):
+    simulated(monkeypatch, [("call", "passed", CHANGED)])
+    p = run(inputs(local))["payload"]
+    assert str(local[0]) not in str(p)
+    assert "issue160-rerun-" not in str(p)
+    assert "PYTHONPATH" not in str(p)
+    assert "Independent follow-up requested" not in str(p)
