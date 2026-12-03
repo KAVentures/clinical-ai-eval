@@ -257,6 +257,7 @@ def _capture_in_workspace(repository, source, key, commitment, root, count, seco
     rows = [baseline_row]
     names = []
     plan = timing_result = identity_result = None
+    planning_state = "baseline_profiles_unavailable" if baseline is None else "baseline_not_reconciled"
     if baseline is not None:
         names.extend("baseline/" + name for name in PROFILE_NAMES)
     if baseline is not None and baseline_row["profiles_reconciled"]:
@@ -264,9 +265,10 @@ def _capture_in_workspace(repository, source, key, commitment, root, count, seco
         # Too many requested partitions is an explicit planning refusal,
         # rather than an incomplete workspace with no manifest.
         if count > len(t["payload"]["files"]):
-            plan = None
+            planning_state = "partition_count_exceeds_observed_files"
         else:
             plan = balance.capture(repository, source, t, t["sha256"], count, authorized=True)
+            planning_state = "planned"
     if plan is not None:
         t, i, _ = baseline
         gate.write_json(root / "plan.json", plan)
@@ -305,7 +307,7 @@ def _capture_in_workspace(repository, source, key, commitment, root, count, seco
         "checkout": before, "python_version": "%d.%d" % sys.version_info[:2],
         "key_commitment": commitment, "requested_partition_count": count,
         "requested_process_timeout_seconds": seconds,
-        "plugin_autoload_disabled": True, "runs": rows,
+        "plugin_autoload_disabled": True, "runs": rows, "planning_state": planning_state,
         "plan_sha256": None if plan is None else plan["sha256"],
         "timing_observation_sha256": None if timing_result is None else timing_result["sha256"],
         "identity_comparison_sha256": None if identity_result is None else identity_result["sha256"],
@@ -315,6 +317,8 @@ def _capture_in_workspace(repository, source, key, commitment, root, count, seco
         "limitations": list(LIMITATIONS),
     })
     gate.require(len(gate.canonical(result)) <= gate.MAX_DOC_BYTES, "rehearsal manifest exceeds budget")
+    gate.require(sum(row["size_bytes"] for row in result["payload"]["members"]) +
+                 len(gate.canonical(result)) + 1 <= MAX_BYTES, "rehearsal manifest exceeds aggregate budget")
     gate.write_json(root / MANIFEST, result)
     return result
 
