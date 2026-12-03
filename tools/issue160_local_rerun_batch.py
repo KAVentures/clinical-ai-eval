@@ -19,6 +19,7 @@ from . import issue160_integration_gate as gate
 from . import issue160_local_rerun_handoff as supplement
 from . import issue160_local_rerun_inspection as inspect
 from . import issue160_native_changed_test_evidence as changed
+from . import issue160_multi_dependency_content as content
 from . import issue160_native_source_reconciliation_view as view
 from . import issue160_private_combined_replay as bundle
 from . import issue160_private_review_batch as batch
@@ -27,6 +28,7 @@ from . import issue160_private_review_snapshot as snapshot
 
 PLAN = "issue160-local-rerun-review-batch-plan/1"
 REPORT = "issue160-local-rerun-review-batch/1"
+PREFLIGHT = "issue160-local-rerun-review-batch-preflight/1"
 MAX_INPUT_BYTES = 64 * 1024 * 1024
 MAX_ITEM_BYTES = 16 * 1024 * 1024
 MAX_TOTAL_ASSOCIATIONS = 1024
@@ -210,12 +212,37 @@ def _item(row, item, report, report_pin, journal_pin):
     return result
 
 
+PREFLIGHT_FLAGS = tuple(sorted(set(FLAGS) | {
+    "original_native_report_reproduced", "retained_local_inspections_reproduced",
+    "journal_replayed", "canonical_batch_proposal_created",
+    "native_archive_contents_verified", "resolution_source_entries_verified",
+    "local_test_execution_reproduced",
+}))
+PREFLIGHT_LIMITATIONS = (
+    "This metadata preflight uses the exact same input and response binding checks as native batch capture.",
+    "Archive byte digests identify supplied bytes only; archive contents and original CI execution are not verified here.",
+    "A resolution document and its independent pin must match the retained changed-test report; the source entries are not replayed.",
+    "Selected associations and associations cited in explicit response rows are counted separately.",
+    "Repeated path references or repeated inspection pins do not establish independently executed tests.",
+    "No native Git objects, original journal chain or CI evidence are replayed and no journal suffix is proposed.",
+    "All review obligations remain open; the full native batch replay is still mandatory.",
+)
+
+
+def _resolution_scope(report, resolutions, resolutions_pin):
+    gate.require((resolutions is None) == (resolutions_pin is None),
+                 "resolution and independent pin required together")
+    expected = report["payload"]["resolutions_sha256"]
+    same(resolutions_pin, expected, "resolution pin differs from changed-test report")
+    if resolutions is not None:
+        gate.open_envelope(resolutions, content.RESOLUTIONS, resolutions_pin)
+
+
 def _preflight(plan, plan_pin, journal, journal_pin, report, report_pin, items, archives,
                resolutions, resolutions_pin):
     p = _plan(plan, plan_pin, journal, journal_pin, report, report_pin)
     changed._archives_preflight(archives)
-    gate.require((resolutions is None) == (resolutions_pin is None),
-                 "resolution and independent pin required together")
+    _resolution_scope(report, resolutions, resolutions_pin)
     rows = p["ordered_local_response_roster"]
     gate.require(isinstance(items, list) and len(items) == len(rows),
                  "exact local batch response item roster required")
@@ -231,9 +258,177 @@ def _preflight(plan, plan_pin, journal, journal_pin, report, report_pin, items, 
         associations += len(entry["association_ids"])
         gate.require(associations <= MAX_TOTAL_ASSOCIATIONS, "local batch association budget exceeded")
         validated.append(entry)
+    _inspection_groups(validated)
     pairs = [(entry["handoff"], entry["response"]) for entry in validated]
     batch._preflight(p["ordinary_batch_plan"], p["ordinary_batch_plan_sha256"], journal, journal_pin, pairs)
     return p, validated, pairs
+
+
+def _inspection_groups(validated):
+    """Deduplicate by exact inspection digest with complete input equality."""
+    groups = {}
+    for entry in validated:
+        local, lp, receipt, rr, plan, pp = entry["local_inputs"]
+        if lp in groups:
+            same(groups[lp], (local, lp, receipt, rr, plan, pp),
+                 "reused local inspection inputs differ")
+        else:
+            groups[lp] = (local, lp, receipt, rr, plan, pp)
+    return groups
+
+
+def _preflight_response(row, item, entry, ordinal):
+    """Minimize a checked response without note bodies or reviewer labels."""
+    p = item["supplement"]["payload"]
+    selected = {association["association_id"]: association for association in p["associations"]}
+    cited = set()
+    observations = []
+    for index, observed in enumerate(item["response_input"], 1):
+        ids = sorted(observed["association_ids"])
+        gate.require(set(ids) <= set(selected), "response cites unselected local association")
+        cited.update(ids)
+        observations.append({
+            "observation_ordinal": index,
+            "task_id": observed["task_id"],
+            "action": observed["action"],
+            "association_ids": ids,
+            "association_reference_count": len(ids),
+            "responds_to_event_sha256": observed["responds_to_event_sha256"],
+            "additional_evidence_reference_count": len(observed["additional_evidence_references"]),
+            "task_closed": False,
+        })
+    unused = sorted(set(selected) - cited)
+    return {
+        "response_ordinal": ordinal,
+        **row,
+        "selected_association_ids": entry["association_ids"],
+        "cited_association_ids": sorted(cited),
+        "uncited_association_ids": unused,
+        "selected_paths": entry["paths"],
+        "cited_paths": sorted({selected[ident]["path"] for ident in cited}),
+        "selected_task_ids": entry["tasks"],
+        "cited_task_ids": sorted({selected[ident]["task_id"] for ident in cited}),
+        "selected_association_count": len(selected),
+        "distinct_cited_association_count": len(cited),
+        "uncited_association_count": len(unused),
+        "observation_count": len(observations),
+        "observation_association_reference_count": sum(
+            observation["association_reference_count"] for observation in observations),
+        "observations": observations,
+        "item_canonical_size_bytes": _size(item),
+    }
+
+
+def _preflight_archives(report, archives):
+    """Record supplied archive byte commitments without parsing ZIP members."""
+    environments = report["payload"]["environments"]
+    gate.require(isinstance(environments, list) and
+                 [row["python_version"] for row in environments] == list(tested.VERSIONS),
+                 "retained changed-test environment roster differs")
+    rows = []
+    for env in environments:
+        version = env["python_version"]
+        raw = archives.get(version)
+        receipt_pin = env["receipt_sha256"]
+        if receipt_pin is not None:
+            gate._digest(receipt_pin)
+        rows.append({
+            "python_version": version,
+            "archive_supplied": raw is not None,
+            "archive_size_bytes": None if raw is None else len(raw),
+            "archive_sha256": None if raw is None else bundle._sha(raw),
+            "retained_receipt_sha256": receipt_pin,
+            "retained_receipt_state": env["receipt_state"],
+            "archive_contents_verified": False,
+            "test_execution_reproduced": False,
+        })
+    return rows
+
+
+def preflight(plan, plan_pin, journal, journal_pin, report, report_pin, items, archives, *,
+              resolutions=None, resolutions_pin=None, authorized=False):
+    """Check compact inputs and exact bindings, without Git or native replay."""
+    gate.require(authorized is True, "explicit private local batch preflight authorization required")
+    p, validated, _ = _preflight(plan, plan_pin, journal, journal_pin, report, report_pin,
+                                 items, archives, resolutions, resolutions_pin)
+    j = handoff._note_header(journal, journal_pin)
+    rows = [_preflight_response(row, item, entry, ordinal)
+            for ordinal, (row, item, entry) in enumerate(
+                zip(p["ordered_local_response_roster"], items, validated), 1)]
+    groups = _inspection_groups(validated)
+    inspections = []
+    for lp, (local, _, receipt, rr, rerun_plan, pp) in groups.items():
+        linked = [row for row in rows if row["inspection_sha256"] == lp]
+        inspections.append({
+            "inspection_sha256": lp,
+            "local_rerun_sha256": rr,
+            "rerun_plan_sha256": pp,
+            "response_ordinals": [row["response_ordinal"] for row in linked],
+            "response_reference_count": len(linked),
+            "distinct_selected_association_count": len({
+                ident for row in linked for ident in row["selected_association_ids"]}),
+            "distinct_cited_association_count": len({
+                ident for row in linked for ident in row["cited_association_ids"]}),
+            "local_python_version": local["payload"]["local_python_version"],
+            "execution_state_reported": local["payload"]["execution_state_reported"],
+            "process_exit_code_reported": local["payload"]["process_exit_code_reported"],
+            "native_source_commitments_replayed": False,
+            "test_execution_reproduced": False,
+        })
+    archive_rows = _preflight_archives(report, archives)
+    selected = {ident for row in rows for ident in row["selected_association_ids"]}
+    cited = {ident for row in rows for ident in row["cited_association_ids"]}
+    observations = sum(row["observation_count"] for row in rows)
+    result = gate.seal(PREFLIGHT, {
+        "local_batch_plan_sha256": plan_pin,
+        "ordinary_batch_plan_sha256": p["ordinary_batch_plan_sha256"],
+        "journal_sha256": journal_pin,
+        "changed_test_report_sha256": report_pin,
+        "native_provider_review_sha256": p["native_provider_review_sha256"],
+        "identity": p["identity"],
+        "candidate_tree_sha256": p["candidate_tree_sha256"],
+        "resolution_sha256": resolutions_pin,
+        "prior_event_count": j["event_count"],
+        "prior_head_sha256": j["last_event_sha256"],
+        "response_count": len(rows),
+        "ordered_response_rows": rows,
+        "distinct_local_inspection_count": len(inspections),
+        "inspection_rows": inspections,
+        "selected_association_reference_count": sum(row["selected_association_count"] for row in rows),
+        "distinct_selected_association_count": len(selected),
+        "distinct_cited_association_count": len(cited),
+        "distinct_uncited_association_count": len(selected - cited),
+        "observation_association_reference_count": sum(
+            row["observation_association_reference_count"] for row in rows),
+        "distinct_selected_path_count": len({path for row in rows for path in row["selected_paths"]}),
+        "distinct_cited_path_count": len({path for row in rows for path in row["cited_paths"]}),
+        "distinct_selected_task_count": len({task for row in rows for task in row["selected_task_ids"]}),
+        "distinct_cited_task_count": len({task for row in rows for task in row["cited_task_ids"]}),
+        "observation_count": observations,
+        "prospective_event_count_if_native_replay_succeeds": j["event_count"] + observations,
+        "total_item_canonical_size_bytes": sum(row["item_canonical_size_bytes"] for row in rows),
+        "archive_rows": archive_rows,
+        "supplied_archive_count": sum(row["archive_supplied"] for row in archive_rows),
+        "total_supplied_archive_bytes": sum(row["archive_size_bytes"] or 0 for row in archive_rows),
+        "retained_input_bindings_checked": True,
+        "native_replay_required": True,
+        "private_custody_required": True,
+        "independent_review_required": True,
+        "closed_requirement_count": 0,
+        "closed_task_count": 0,
+        **{key: False for key in PREFLIGHT_FLAGS},
+        "limitations": list(PREFLIGHT_LIMITATIONS),
+    })
+    gate.require(len(gate.canonical(result)) <= gate.MAX_DOC_BYTES, "local batch preflight exceeds byte budget")
+    return result
+
+
+def verify_preflight(value, pin, *inputs, authorized=False, **kwargs):
+    gate.require(authorized is True, "explicit private local batch preflight authorization required")
+    gate.open_envelope(value, PREFLIGHT, pin)
+    result = preflight(*inputs, authorized=True, **kwargs)
+    same(value, result, "local batch preflight does not reproduce")
+    return result
 
 
 def capture(plan, plan_pin, journal, journal_pin, report, report_pin, items, archives, note_inputs, *,
@@ -246,18 +441,10 @@ def capture(plan, plan_pin, journal, journal_pin, report, report_pin, items, arc
     # inputs. Reproduce it once, never once for every returned response.
     changed.verify(report, report_pin, archives, *note_inputs, resolutions=resolutions,
                    resolutions_pin=resolutions_pin, authorized=True)
-    replayed = {}
-    for entry in validated:
-        local, lp, receipt, rr, rerun_plan, pp = entry["local_inputs"]
-        if lp in replayed:
-            # Even a repeated semantic pin is checked against the exact
-            # retained object roster before reusing a successful replay.
-            same(replayed[lp], (local, lp, receipt, rr, rerun_plan, pp),
-                 "reused local inspection inputs differ")
-        else:
-            inspect.verify(local, lp, repository, receipt, rr, rerun_plan, pp, report, report_pin,
-                           authorized=True)
-            replayed[lp] = (local, lp, receipt, rr, rerun_plan, pp)
+    replayed = _inspection_groups(validated)
+    for local, lp, receipt, rr, rerun_plan, pp in replayed.values():
+        inspect.verify(local, lp, repository, receipt, rr, rerun_plan, pp, report, report_pin,
+                       authorized=True)
     ordinary = batch.capture(p["ordinary_batch_plan"], p["ordinary_batch_plan_sha256"],
                              journal, journal_pin, pairs, note_inputs, authorized=True)
     q = ordinary["payload"]
@@ -369,23 +556,28 @@ def _read_items(root, count):
 def parser():
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest="action", required=True)
-    for action in ("freeze", "capture", "verify", "prepare-snapshot", "verify-snapshot"):
+    for action in ("freeze", "preflight", "verify-preflight", "capture", "verify", "prepare-snapshot", "verify-snapshot"):
         cmd = sub.add_parser(action)
         for key in ("journal", "journal-sha256", "changed-test-report", "changed-test-report-sha256", "output"):
             cmd.add_argument("--" + key, required=True)
         if action == "freeze":
             cmd.add_argument("--response-roster", required=True)
         else:
-            for key in ("archives",
-                        "review", "review-sha256", "plan", "plan-sha256", "events", "event-pins",
+            cmd.add_argument("--archives", required=True)
+        if action not in ("freeze", "preflight", "verify-preflight"):
+            for key in ("review", "review-sha256", "plan", "plan-sha256", "events", "event-pins",
                         "repository", "package", "manifest-sha256", "package-sha256",
                         "provider-plan", "provider-plan-sha256", "provider-observation",
                         "provider-observation-sha256", "provider-export", "provider-export-sha256"):
                 cmd.add_argument("--" + key, required=True)
+        if action != "freeze":
             for key in ("batch-plan", "batch-plan-sha256", "responses", "batch-directory", "batch-manifest-sha256"):
                 cmd.add_argument("--" + key)
             cmd.add_argument("--resolutions")
             cmd.add_argument("--resolutions-sha256")
+        if action == "verify-preflight":
+            cmd.add_argument("--preflight", required=True)
+            cmd.add_argument("--preflight-sha256", required=True)
         if action in ("verify", "prepare-snapshot", "verify-snapshot"):
             cmd.add_argument("--proposal", required=True)
             cmd.add_argument("--proposal-sha256", required=True)
@@ -435,7 +627,9 @@ def main(argv=None):
     a = parser().parse_args(argv)
     try:
         mode, roots = (None, ()) if a.action == "freeze" else _input_mode(a)
-        protected = () if a.action == "freeze" else (a.repository, a.events, a.archives, *roots)
+        metadata_only = a.action in ("preflight", "verify-preflight")
+        protected = (() if a.action == "freeze" else (a.archives, *roots) if metadata_only else
+                     (a.repository, a.events, a.archives, *roots))
         target = bundle._target(a.output, *protected)
         if a.action in ("prepare-snapshot", "verify-snapshot"):
             candidate = Path(a.candidate_directory).resolve()
@@ -452,11 +646,16 @@ def main(argv=None):
             result = freeze(*common, gate.read_json(a.response_roster), authorized=a.confirm_private_custody)
         else:
             plan, plan_pin, items = _load_batch(a, mode, common)
-            inputs = (plan, plan_pin, *common, items, tested._read_archives(a.archives),
-                      view.cli_inputs(a))
+            inputs = (plan, plan_pin, *common, items, tested._read_archives(a.archives))
+            if not metadata_only:
+                inputs = (*inputs, view.cli_inputs(a))
             kwargs = dict(resolutions=gate.read_json(a.resolutions) if a.resolutions else None,
                           resolutions_pin=a.resolutions_sha256, authorized=a.confirm_private_custody)
-            if a.action == "capture":
+            if a.action == "preflight":
+                result = preflight(*inputs, **kwargs)
+            elif a.action == "verify-preflight":
+                result = verify_preflight(gate.read_json(a.preflight), a.preflight_sha256, *inputs, **kwargs)
+            elif a.action == "capture":
                 result = capture(*inputs, **kwargs)
             else:
                 proposal = (gate.read_json(a.proposal), a.proposal_sha256)
