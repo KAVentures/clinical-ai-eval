@@ -322,3 +322,19 @@ def test_cli_replays_provider_refresh_without_writing_to_source(ready_refresh, t
     assert refresh.main(["capture", *args, "--output", str(out)]) == 2
     assert refresh.main(["capture", *args, "--output", str(root / "forbidden.json")]) == 2
     assert git(root, "status", "--porcelain") == ""
+
+
+
+def test_refresh_reuses_shared_native_audit_components(ready_refresh, monkeypatch):
+    expected = capture(ready_refresh)
+    original = transition.capture_components
+    seen = []
+
+    def counted(*args, **kwargs):
+        seen.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(transition, "capture_components", counted)
+    monkeypatch.setattr(audit, "capture", lambda *a, **k: pytest.fail("duplicate canonical Git audit read"))
+    assert capture(ready_refresh) == expected
+    assert seen == [1]
