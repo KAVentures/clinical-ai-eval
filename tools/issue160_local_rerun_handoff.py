@@ -181,7 +181,7 @@ def capture(h, hpin, local, local_pin, receipt, receipt_pin, rerun_plan, rerun_p
     """Reproduce native evidence and the existing handoff before creating a supplement."""
     gate.require(authorized is True, "explicit private local handoff authorization required")
     result = _project(h, hpin, local, local_pin, report, report_pin, selections)
-    p = result["payload"]
+    p, _, _ = _header(result, result["sha256"], h, hpin)
     same(p["journal_sha256"], journal_pin, "local supplement journal advanced or differs")
     same(p["local_rerun_sha256"], receipt_pin, "local supplement receipt pin differs")
     same(p["rerun_plan_sha256"], rerun_plan_pin, "local supplement rerun plan differs")
