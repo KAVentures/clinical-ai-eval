@@ -330,25 +330,40 @@ def prepare_snapshot(value, pin, *inputs, authorized=False, **kwargs):
                                note_inputs, authorized=True)
 
 
-def _read_items(root, count):
+def _exact_members(root, names, *, label, regular=True):
+    """Bound directory traversal by a declared finite member roster."""
     directory = Path(root)
     gate.require(directory.is_dir() and not directory.is_symlink(),
-                 "private local batch response directory required")
+                 "private " + label + " directory required")
+    expected = set(names)
+    gate.require(len(expected) == len(names), "duplicate declared " + label + " member")
+    found = {}
+    for entry in directory.iterdir():
+        gate.require(entry.name in expected and entry.name not in found
+                     and not entry.is_symlink() and (not regular or entry.is_file()),
+                     "unexpected " + label + " member")
+        found[entry.name] = entry
+    same(sorted(found), sorted(expected), label + " directory incomplete")
+    return found
+
+
+def _read_items(root, count):
     gate.require(type(count) is int and 1 <= count <= batch.MAX_RESPONSES,
                  "invalid local batch directory item count")
     names = ["response-%03d.json" % index for index in range(1, count + 1)]
-    found = {}
+    found = _exact_members(root, names, label="local batch response")
     total = 0
-    for entry in directory.iterdir():
-        gate.require(entry.name in names and entry.name not in found and not entry.is_symlink()
-                     and entry.is_file(), "unexpected local batch response member")
-        size = entry.stat().st_size
-        gate.require(0 < size <= MAX_ITEM_BYTES, "local batch response member exceeds byte budget")
-        total += size
+    values = []
+    for name in names:
+        # Count actual read bytes, not just a pre-read stat that can become
+        # stale. Each read is separately bounded and refuses nonregular files.
+        remaining = MAX_INPUT_BYTES - total
+        gate.require(remaining > 0, "local batch input budget exceeded")
+        raw = bundle._read_regular(found[name], min(MAX_ITEM_BYTES, remaining))
+        total += len(raw)
         gate.require(total <= MAX_INPUT_BYTES, "local batch input budget exceeded")
-        found[entry.name] = entry
-    same(sorted(found), names, "local batch response directory incomplete")
-    return [bundle._json(bundle._read_regular(found[name], MAX_ITEM_BYTES)) for name in names]
+        values.append(bundle._json(raw))
+    return values
 
 
 def parser():
