@@ -206,6 +206,115 @@ commitments for every response. The ordinary note format is
 unchanged. Retain the local batch proposal and digest. Verify
 with the same inputs and --proposal and --proposal-sha256.
 
+### Optional metadata preflight before native replay
+
+The same CLI can check the retained batch inputs without a Git
+checkout, native replay package, original journal event directory
+or provider credentials. This is a useful offline input review
+before starting the more expensive native replay:
+
+```bash
+metadata_args=(
+  "${common[@]}"
+  --archives "$PYTEST_ARCHIVE_DIR"
+  --batch-directory "$BATCH_DIR"
+  --batch-manifest-sha256 "$BATCH_MANIFEST_PIN"
+  --confirm-private-custody
+)
+python -m tools.issue160_local_rerun_batch preflight \
+  "${metadata_args[@]}" --output "$NEW_PREFLIGHT_JSON"
+```
+
+If the original changed-test report used a resolution document,
+supply that same document and its independent pin here and for
+the native batch. If it did not, omit both arguments. Resolution
+envelope integrity and exact report scope are checked; the
+resolution's underlying source entries are not replayed.
+
+The preflight reuses the native batch's input validator. It
+checks the entire ordered response roster and exact journal,
+report, handoff, receipt, plan, inspection and response bindings.
+The metadata-only operation records the supplied archive byte
+digests and sizes, not archive contents. A missing archive is
+represented as unavailable, not an empty or successful test
+report. Invalid archive bytes of the correct bounded size can
+still appear in a successful metadata preflight. Native replay
+must determine whether the original evidence reproduces.
+
+The record has separate denominators for selected associations,
+associations explicitly cited by responses, and selected
+associations never cited in the batch. One local inspection may
+be referenced by multiple responses; do not count these as
+independent test executions. The prospective event count is
+conditional on successful native replay and is not an accepted
+journal suffix. No note bodies or reviewer labels are copied
+to the preflight. All review tasks remain open.
+
+Retain the printed preflight envelope digest independently.
+To reproduce the exact metadata and archive-byte commitments,
+run verify-preflight with the same metadata arguments:
+
+```bash
+python -m tools.issue160_local_rerun_batch verify-preflight \
+  "${metadata_args[@]}" --preflight "$PREFLIGHT_JSON" \
+  --preflight-sha256 "$PREFLIGHT_PIN" --output "$NEW_CHECKED_PREFLIGHT"
+```
+
+The separate loose plan/response mode is also supported for
+both metadata operations, and produces identical canonical
+preflight bytes for the same retained inputs. Do not mix modes.
+
+### Inspect the preflight without reading private note text
+
+Use the verified preflight and original metadata arguments
+to produce deterministic offline navigation:
+
+```bash
+python -m tools.issue160_local_rerun_preflight_export render \
+  "${metadata_args[@]}" --preflight "$PREFLIGHT_JSON" \
+  --preflight-sha256 "$PREFLIGHT_PIN" --format html --output "$NEW_PRIVATE_HTML"
+```
+
+Other formats are normalized CSV:
+
+| Format | Row unit |
+| --- | --- |
+| responses | One row per explicitly ordered response |
+| observations | One row per explicit observation |
+| inspections | One row per distinct local inspection |
+| archives | One row per declared Python environment |
+
+The formatter reproduces the preflight before rendering. HTML
+is static, escaped and offline. CSV formula-like values are
+guarded; import as text without evaluating formulas. All
+outputs still contain private project metadata, and are not
+encrypted. Retain the printed exact export byte digest. Use
+verify with the same arguments, --export and --export-sha256
+and a new private output path to reproduce the exact bytes.
+
+### Bind reviewed preflight to the native batch
+
+Once an operator has inspected the preflight, optionally require
+the same input metadata and exact archive byte commitments at
+native capture:
+
+```bash
+batch_args+=(
+  --expected-preflight "$PREFLIGHT_JSON"
+  --expected-preflight-sha256 "$PREFLIGHT_PIN"
+)
+python -m tools.issue160_local_rerun_batch capture \
+  "${batch_args[@]}" --output "$NEW_BATCH_PROPOSAL"
+```
+
+The guard uses the already validated roster, rejects a changed
+preflight or changed underlying inputs before native replay and
+does not alter the canonical batch proposal format. A matching
+preflight does not bypass native verification. Both flags must be
+provided together. Retain them for subsequent verify and snapshot
+operations when using this guard. This is an input-integrity
+constraint, not approval of any evidence or journal transition.
+
 ## 5. Prepare a separate candidate journal snapshot
 
 ```bash
@@ -242,7 +351,9 @@ python -m pytest -q \
   tests_unit/test_issue160_local_rerun_batch.py \
   tests_unit/test_issue160_local_rerun_return.py \
   tests_unit/test_issue160_local_rerun_batch_directory.py \
-  tests_unit/test_issue160_local_rerun_acceptance.py
+  tests_unit/test_issue160_local_rerun_acceptance.py \
+  tests_unit/test_issue160_local_rerun_preflight.py \
+  tests_unit/test_issue160_local_rerun_preflight_export.py
 ```
 
 Synthetic Git and CI evidence fixtures exercise exact transport,
