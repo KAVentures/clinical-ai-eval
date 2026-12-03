@@ -43,6 +43,13 @@ def same(a, b, message):
     gate.require(gate.canonical(a) == gate.canonical(b), message)
 
 
+def _python_minor(version):
+    gate.require(isinstance(version, str) and re.fullmatch(r"[1-9][0-9]{0,2}[.][0-9]{1,3}[.][0-9]{1,4}", version),
+                 "invalid retained interpreter version")
+    minor = ".".join(version.split(".")[:2])
+    return minor if minor in tested.VERSIONS else None
+
+
 def _header(receipt, pin, plan, plan_pin, report, report_pin):
     p = gate.open_envelope(receipt, rerun.SCHEMA, pin)
     gate.fields(p, ("identity", "candidate_tree_sha256", "changed_test_report_sha256",
@@ -73,9 +80,7 @@ def _header(receipt, pin, plan, plan_pin, report, report_pin):
                  and type(p["closed_requirement_count"]) is int and p["closed_requirement_count"] == 0,
                  "local receipt claims unestablished authority or custody")
     same(p["limitations"], list(rerun.LIMITATIONS), "local receipt limitations differ")
-    version = p["python_version"]
-    gate.require(isinstance(version, str) and re.fullmatch(r"[1-9][0-9]{0,2}\.[0-9]{1,3}\.[0-9]{1,4}", version),
-                 "invalid retained interpreter version")
+    _python_minor(p["python_version"])
     rerun._timeout(p["timeout_seconds"])
     state, status, observation = p["execution_state"], p["process_exit_code"], p["event_observation"]
     gate.require(state in rerun.STATES, "invalid local execution state")
@@ -140,8 +145,7 @@ def _source(repository, p):
 
 
 def _comparison(p, report):
-    minor = ".".join(p["python_version"].split(".")[:2])
-    version = minor if minor in tested.VERSIONS else None
+    version = _python_minor(p["python_version"])
     original = {row["path"]: row for row in report["payload"]["changed_test_paths"]}
     observation = p["event_observation"]
     local = {} if observation is None else {row["path"]: row for row in observation["summary"]["selected_test_paths"]}

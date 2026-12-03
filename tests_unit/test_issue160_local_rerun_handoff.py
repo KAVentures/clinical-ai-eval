@@ -492,3 +492,19 @@ def test_snapshot_prepare_refuses_modified_response_before_any_snapshot_creation
     monkeypatch.setattr(snapshot, "from_handoff", lambda *a, **k: pytest.fail("unverified response reached snapshot"))
     with pytest.raises(ValueError, match="response does not reproduce"):
         supplement.prepare_snapshot(proposal, proposal["sha256"], *args, authorized=True)
+
+
+
+@pytest.mark.parametrize("version,minor", [
+    ("3.9.0", "3.9"), ("3.11.12", "3.11"), ("3.12.4", "3.12"),
+    ("3.13.1", None), ("10.0.1", None),
+])
+def test_shared_python_version_parser_accepts_literal_dots(version, minor):
+    assert inspect._python_minor(version) == minor
+
+
+@pytest.mark.parametrize("version", ["3x12x4", r"3\.12\.4", "3.12", "3.12.4rc1",
+                                      "3.12.4\n", "03.12.4", "", None, 31204])
+def test_shared_python_version_parser_refuses_noncanonical_versions(version):
+    with pytest.raises(ValueError, match="interpreter version"):
+        inspect._python_minor(version)

@@ -9,7 +9,6 @@ new supplement and reviewer response. No test is executed by this module.
 from __future__ import annotations
 
 import argparse
-import re
 import sys
 
 from . import issue160_ci_pytest_matrix as tested
@@ -287,11 +286,7 @@ def _header(value, pin, h, hpin):
                  and type(p["closed_task_count"]) is int and p["closed_task_count"] == 0
                  and all(p[key] is False for key in FLAGS), "supplement claims unestablished authority")
     same(p["limitations"], list(LIMITATIONS), "supplement limitations differ")
-    version = p["local_python_version"]
-    gate.require(isinstance(version, str) and re.fullmatch(r"[1-9][0-9]{0,2}\\.[0-9]{1,3}\\.[0-9]{1,4}", version),
-                 "invalid retained local Python version")
-    minor = ".".join(version.split(".")[:2])
-    same(p["matching_original_python_minor"], minor if minor in tested.VERSIONS else None,
+    same(p["matching_original_python_minor"], inspect._python_minor(p["local_python_version"]),
          "retained Python minor comparison differs")
     state, status = p["execution_state_reported"], p["process_exit_code_reported"]
     gate.require(state in rerun.STATES and ((state == "completed" and type(status) is int)
