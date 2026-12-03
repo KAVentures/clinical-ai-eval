@@ -248,3 +248,35 @@ def test_cli_inspection_and_exact_verification(local, monkeypatch, tmp_path, cap
     assert gate.read_json(verified) == value
     assert inspect.main(["inspect", *flags, "--output", str(out)]) == 2
     assert inspect.main(["inspect", *flags, "--output", str(repo / "forbidden.json")]) == 2
+
+
+
+def test_inspection_aggregate_source_limit_precedes_git_reads(local, monkeypatch):
+    args = inputs(local, paths=(CHANGED, "tests_unit/test_other.py"))
+    simulated(monkeypatch, [("call", "passed", CHANGED)])
+    receipt = run(args)
+    retained_args = (args[0], receipt, receipt["sha256"], *args[1:])
+    sizes = [row["size_bytes"] for row in receipt["payload"]["selected_source_commitments"]]
+    monkeypatch.setattr(rerun, "MAX_TOTAL_TEST_SOURCE_BYTES", max(sizes))
+    monkeypatch.setattr(inspect, "_source", lambda *a: pytest.fail("oversized source reached Git"))
+    with pytest.raises(ValueError, match="aggregate selected test source budget"):
+        check(retained_args)
+
+
+def test_original_ci_report_pin_cannot_be_substituted_after_rerun(local, monkeypatch):
+    args = list(retained(local, monkeypatch))
+    report = reseal(args[5], lambda p: p.update(supplemental_pytest_blockers=[]))
+    plan = select(report)
+    args[3:] = [plan, plan["sha256"], report, report["sha256"]]
+    monkeypatch.setattr(inspect, "_source", lambda *a: pytest.fail("substituted plan reached Git"))
+    with pytest.raises(ValueError, match="plan differs"):
+        check(args)
+
+
+def test_matching_report_formats_do_not_imply_same_testcases(ready, monkeypatch):
+    args = native_retained(ready, monkeypatch, values=[("call", "passed", CHANGED),
+                                                      ("call", "passed", CHANGED)])
+    row = check(args)["payload"]["paths"][0]
+    assert all(value == 0 for value in row["local_minus_original_outcome_counts"].values())
+    assert row["comparison_state"] == "descriptive_outcome_counts_comparable"
+    assert row["same_testcases_established"] is False
