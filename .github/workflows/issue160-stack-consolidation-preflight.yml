@@ -33,11 +33,13 @@ jobs:
         run: |
           python -m compileall -q \
             tools/issue160_stack_consolidation.py \
-            tools/issue160_stack_native_binding.py
+            tools/issue160_stack_native_binding.py \
+            tools/issue160_stack_provider_binding.py
       - name: Reproduce local Git stack and native evidence scope
         run: |
           python -m pytest -q \
             tests_unit/test_issue160_stack_consolidation.py \
             tests_unit/test_issue160_stack_native_binding.py \
+            tests_unit/test_issue160_stack_provider_binding.py \
             tests_unit/test_issue160_cross_pr_native_acceptance.py
       # Never upload original evidence or private navigation reports.
