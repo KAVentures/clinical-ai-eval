@@ -387,4 +387,108 @@ def test_cli_native_supplement_response_and_import(bound, tmp_path, capsys):
     assert supplement.main(["propose-import", *flags, "--output", str(proposal_out)]) == 2
     assert supplement.main(["propose-import", *flags, "--output", str(events_dir / "forbidden.json")]) == 2
     assert supplement.main(["propose-import", *flags, "--output", str(archive_dir / "forbidden.json")]) == 2
+
+    candidate = tmp_path / "candidate"
+    snapshot_out = tmp_path / "snapshot.json"
+    snapshot_flags = [*flags, "--proposal", str(proposal_out), "--proposal-sha256", proposal["sha256"],
+                      "--candidate-directory", str(candidate)]
+    assert supplement.main(["prepare-snapshot", *snapshot_flags, "--output", str(snapshot_out)]) == 0
+    receipt = gate.read_json(snapshot_out)
+    assert notes._read_events(candidate, receipt["payload"]["event_sha256"]) == proposal["payload"]["proposed_events"]
+    verified_snapshot = tmp_path / "verified-snapshot.json"
+    assert supplement.main(["verify-snapshot", *snapshot_flags, "--snapshot", str(snapshot_out),
+                            "--snapshot-sha256", receipt["sha256"], "--output", str(verified_snapshot)]) == 0
+    assert gate.read_json(verified_snapshot) == receipt
+    assert supplement.main(["prepare-snapshot", *snapshot_flags, "--output", str(tmp_path / "again.json")]) == 2
+    assert supplement.main(["verify-snapshot", *snapshot_flags, "--snapshot", str(snapshot_out),
+                            "--snapshot-sha256", receipt["sha256"],
+                            "--output", str(candidate / "forbidden.json")]) == 2
     assert not list(events_dir.iterdir())
+
+
+
+@pytest.mark.parametrize("kind", [
+    "python_version", "minor", "original_minor", "original_format", "process_state",
+    "process_exit", "local_counts", "original_counts", "local_state", "original_state",
+    "delta_count", "delta_type", "incomparable_delta", "job_observation",
+])
+def test_retained_compact_metadata_must_be_self_consistent_before_response(bound, kind):
+    value = capture_bound(bound)
+
+    def edit(p):
+        row = p["associations"][0]
+        if kind == "python_version":
+            p["local_python_version"] = "HEAD"
+        elif kind == "minor":
+            p["matching_original_python_minor"] = "3.11"
+        elif kind == "original_minor":
+            row["original_ci_python_version"] = "3.11"
+        elif kind == "original_format":
+            row["original_ci_report_format"] = "invented"
+        elif kind == "process_state":
+            p["execution_state_reported"] = "timed_out"
+        elif kind == "process_exit":
+            p["process_exit_code_reported"] = True
+        elif kind == "local_counts":
+            row["local_reported_outcome_counts"]["passed"] = -1
+        elif kind == "original_counts":
+            row["original_ci_reported_outcome_counts"]["failed"] = True
+        elif kind == "local_state":
+            row["local_path_state"] = "zero_reported_outcomes"
+        elif kind == "original_state":
+            row["original_ci_path_state"] = "receipt_not_available"
+        elif kind == "delta_count":
+            row["local_minus_original_outcome_counts"]["passed"] += 1
+        elif kind == "delta_type":
+            row["local_minus_original_outcome_counts"]["passed"] = "-1"
+        elif kind == "incomparable_delta":
+            row["original_ci_report_format"] = "legacy_junit_testcase_elements"
+            row["comparison_state"] = "different_report_denominators"
+        else:
+            row["original_ci_job_required_success_observed"] = None
+
+    forged = reseal(value, edit)
+    with pytest.raises(ValueError):
+        supplement.seal_response(forged, forged["sha256"], bound[0], bound[1], "reviewer-c",
+                                 response_rows(value), authorized=True)
+
+
+def test_legacy_denominators_are_retained_without_delta(prepared, monkeypatch):
+    args = build(fixture(prepared, legacy=("3.12",)), monkeypatch)
+    value = capture_bound(args)
+    row = value["payload"]["associations"][0]
+    assert row["comparison_state"] == "different_report_denominators"
+    assert row["original_ci_report_format"] == "legacy_junit_testcase_elements"
+    assert row["local_minus_original_outcome_counts"] is None
+    assert response(args, value)["schema"] == handoff.RESPONSE
+
+
+def test_unavailable_original_receipt_is_not_zero(prepared, monkeypatch):
+    args = build(fixture(prepared, supplied=("3.9", "3.11")), monkeypatch)
+    value = capture_bound(args)
+    row = value["payload"]["associations"][0]
+    assert row["original_ci_reported_outcome_counts"] is None
+    assert row["original_ci_report_format"] is None
+    assert row["comparison_state"] == "original_path_outcomes_unavailable"
+    assert row["local_minus_original_outcome_counts"] is None
+    assert response(args, value)["schema"] == handoff.RESPONSE
+
+
+def test_response_sealing_does_not_claim_native_replay(bound, monkeypatch):
+    value = capture_bound(bound)
+    monkeypatch.setattr(changed, "verify", lambda *a, **k: pytest.fail("recipient sealing replayed native data"))
+    monkeypatch.setattr(inspect, "verify", lambda *a, **k: pytest.fail("recipient sealing replayed local data"))
+    sealed = response(bound, value)
+    assert not sealed["payload"]["response_author_authenticated"]
+    assert not sealed["payload"]["proposal_accepted"]
+
+
+def test_snapshot_prepare_refuses_modified_response_before_any_snapshot_creation(bound, monkeypatch):
+    value = capture_bound(bound)
+    args = list(proposal_args(bound, value))
+    proposal = supplement.propose_import(*args, authorized=True)
+    altered = reseal(args[2], lambda p: p["observations"][0].update(note="Changed after approval."))
+    args[2:4] = [altered, altered["sha256"]]
+    monkeypatch.setattr(snapshot, "from_handoff", lambda *a, **k: pytest.fail("unverified response reached snapshot"))
+    with pytest.raises(ValueError, match="response does not reproduce"):
+        supplement.prepare_snapshot(proposal, proposal["sha256"], *args, authorized=True)
