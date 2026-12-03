@@ -242,9 +242,24 @@ def test_journal_advanced_requires_fresh_changed_test_evidence(ready, monkeypatc
         capture_bound(args)
 
 
-def test_native_receipt_replay_not_replaced_by_retained_inspection(bound):
+def test_inconsistent_retained_inspection_rejected_before_native_replay(bound, monkeypatch):
     args = list(bound)
     altered = reseal(args[2], lambda p: p["paths"][0].update(local_path_state="adverse_outcomes_reported"))
+    args[2:4] = [altered, altered["sha256"]]
+    monkeypatch.setattr(inspect, "verify", lambda *a, **k: pytest.fail("inconsistent inspection reached native replay"))
+    with pytest.raises(ValueError, match="supplement local outcome state differs"):
+        capture_bound(args)
+
+
+def test_native_receipt_replay_not_replaced_by_consistent_retained_inspection(bound):
+    args = list(bound)
+
+    def edit(p):
+        row = p["paths"][0]
+        row["local_reported_outcome_counts"]["passed"] += 1
+        row["local_minus_original_outcome_counts"]["passed"] += 1
+
+    altered = reseal(args[2], edit)
     args[2:4] = [altered, altered["sha256"]]
     with pytest.raises(ValueError, match="does not reproduce"):
         capture_bound(args)
