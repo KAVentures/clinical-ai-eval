@@ -19,8 +19,9 @@ def inputs(spec, baseline, *, add_anchor=True):
     value = copy.deepcopy(value)
     extension = citation.extend(*baseline)
     ext = extension["payload"]
-    selected = next(row["artifacts"][0]["path"] for row in ext["capability_spec"]["requirements"]
-                    if row["artifacts"][0]["path"].endswith(".py"))
+    linked = {ident for row in ext["requirement_map"]["rows"] for ident in row["capabilities"]}
+    selected = next(item["path"] for row in ext["capability_spec"]["requirements"] if row["id"] in linked
+                    for item in row["artifacts"] if item["kind"] == "implementation")
     if add_anchor:
         put(root, selected, "synthetic source anchor; never imported\n")
         head = commit(root, "add one mapped anchor")
