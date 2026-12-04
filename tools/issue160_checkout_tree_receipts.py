@@ -15,7 +15,7 @@ from . import issue160_ci_evidence as ci
 from . import issue160_ci_provider_export as exporter
 from . import issue160_ci_pytest_matrix as tested
 from . import issue160_integration_gate as gate
-from . import issue160_native_capability_matrix as capability
+from . import issue160_capability_gate as capability
 from . import issue160_payload_receipts as payload
 from . import issue160_private_combined_replay as bundle
 from . import issue160_private_provider_collection as collection
