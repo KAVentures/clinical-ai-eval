@@ -61,6 +61,7 @@ jobs:
           test "$(git -C ../baseline rev-parse HEAD)" = "953cf69b7b109a80747b7bf9040bab9f0120851e"
           test "$(git -C ../supplements rev-parse HEAD)" = "501b832e2177601439fb8f94aabd25ada1292d8f"
           spec="docs/issue160/frozen-additive-supplements-181-185.json"
+          test "$(git hash-object "$spec")" = "fd105e8c1efcde11012dea398e8b19fa1f957552"
           spec_pin="$(python -B - "$spec" <<'PY'
           import sys
           from tools import issue160_integration_gate as gate
