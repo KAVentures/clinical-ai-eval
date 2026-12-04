@@ -24,9 +24,9 @@ def spec(graph):
     put(root, "extra.py", "additional candidate change\n")
     final = commit(root, "new candidate")
     new = dict(build_target(root, main, final), pr_number=172, head_ref="new")
-    prior = dict(original, candidate_pr=170, candidate_commit=old["checkout_sha"])
-    current = dict(original, candidate_pr=172, candidate_commit=new["checkout_sha"],
-                   branches=[*original["branches"], branch(170, main, head),
+    prior = dict(copy.deepcopy(original), candidate_pr=170, candidate_commit=old["checkout_sha"])
+    current = dict(copy.deepcopy(original), candidate_pr=172, candidate_commit=new["checkout_sha"],
+                   branches=[*copy.deepcopy(original["branches"]), branch(170, main, head),
                              branch(171, head, tip, base_ref="old")])
     return root, {"schema": campaign.SPEC, "repository": audit.REPOSITORY, "issue": 160,
                   "candidates": [{"target": old, "roster": prior}, {"target": new, "roster": current}],
