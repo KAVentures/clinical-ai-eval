@@ -215,14 +215,14 @@ def _provider_snapshot(c, side, repo):
             "pages": pages}
 
 
-def _provider(c, roster, roster_pin, identity):
+def _provider_export(c, dependency_numbers, identity):
     repo = provider._repo(c.request("provider-repository.json", _path()))
     same(repo, {"id": identity["repository_id"], "full_name": identity["repository"]},
          "provider repository identity differs")
     before = _provider_snapshot(c, "before", repo)
     after = _provider_snapshot(c, "after", repo)
     numbers = {row["number"] for snap in (before, after) for page in snap["pages"] for row in page["items"]}
-    numbers.update(row["number"] for row in roster["branches"])
+    numbers.update(dependency_numbers)
     numbers.add(identity["pr_number"])
     gate.require(len(numbers) <= provider.MAX_DETAILS, "provider detail roster exceeds limit")
     details = []
@@ -232,6 +232,11 @@ def _provider(c, roster, roster_pin, identity):
         same(row["number"], number, "provider detail number differs")
         details.append(row)
     value = {"schema": provider.EXPORT, "repository": repo, "before": before, "after": after, "details": details}
+    return value
+
+
+def _provider(c, roster, roster_pin, identity):
+    value = _provider_export(c, (row["number"] for row in roster["branches"]), identity)
     plan = provider.freeze(roster, roster_pin, identity)
     pin = provider.export_pin(value)
     observed = provider.assess(plan, plan["sha256"], roster, roster_pin, value, pin)
@@ -372,14 +377,14 @@ def _canonical(value):
     return gate.canonical(value) + b"\n"
 
 
-def _publish(root, manifest, files):
+def _publish(root, manifest, files, *, manifest_name=MANIFEST):
     root.mkdir(mode=0o700)
     for name, raw in sorted(files.items()):
         bundle._write_private(root / name, raw)
     for name, raw in files.items():
         gate.require(bundle._read_regular(root / name, len(raw)) == raw, "published collection bytes differ")
     same(sorted(item.name for item in root.iterdir()), sorted(files), "unexpected collection member")
-    bundle._write_private(root / MANIFEST, _canonical(manifest))
+    bundle._write_private(root / manifest_name, _canonical(manifest))
 
 
 def prepare(directory, ci_plan, ci_pin, roster, roster_pin, *, reader=None, download=False,
@@ -395,14 +400,14 @@ def prepare(directory, ci_plan, ci_pin, roster, roster_pin, *, reader=None, down
     return result
 
 
-def _read(directory, pin):
+def _read(directory, pin, *, schema=SCHEMA, flags=FLAGS, manifest_name=MANIFEST):
     root = Path(directory)
     gate.require(root.is_dir() and not root.is_symlink(), "private collection directory required")
-    raw = bundle._read_regular(root / MANIFEST, MAX_MANIFEST)
+    raw = bundle._read_regular(root / manifest_name, MAX_MANIFEST)
     value = bundle._json(raw)
-    p = gate.open_envelope(value, SCHEMA, pin)
+    p = gate.open_envelope(value, schema, pin)
     gate.require(raw == _canonical(value), "noncanonical collection manifest bytes")
-    gate.require(all(p[key] is False for key in FLAGS)
+    gate.require(all(p[key] is False for key in flags)
                  and p["private_custody_required"] is True and p["independent_review_required"] is True
                  and type(p["closed_requirement_count"]) is int and p["closed_requirement_count"] == 0,
                  "collection manifest claims unestablished authority")
@@ -426,7 +431,7 @@ def _read(directory, pin):
         same(bundle._sha(data), digest, "retained collection member digest differs")
         files[name] = data
         total += size
-    same(sorted(item.name for item in root.iterdir()), sorted([*files, MANIFEST]), "collection directory roster differs")
+    same(sorted(item.name for item in root.iterdir()), sorted([*files, manifest_name]), "collection directory roster differs")
     same(p["total_member_bytes"], total, "collection byte denominator differs")
     same([row["name"] for row in rows], sorted(files), "collection member order differs")
     return value, files
