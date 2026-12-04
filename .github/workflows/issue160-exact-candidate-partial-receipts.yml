@@ -65,6 +65,9 @@ jobs:
           dest="$(mktemp -d "$RUNNER_TEMP/issue160-188-partial.XXXXXXXX")"
           trap 'rm -rf "$dest"' EXIT
           test "$(git -C ../candidate rev-parse HEAD)" = "584969aa48e0d53f2f479d281f89ccb8ad3df6fd"
+          test "$(git hash-object docs/issue160/frozen-main-consolidation-181-187.json)" = "a18f549376207140aad0fc6e1f5f00a350e3f822"
+          test "$(git hash-object docs/issue160/frozen-partial-receipts-188.json)" = "bc780fe30ee90b7c38ce0bba5a9f277b78600fe2"
+          test "$(git hash-object docs/issue160/retained-exact-contract-observations-188-47425347451.json)" = "cdb7c99a0b73bdd6a2d4b5b3265f3356f17fc6b2"
           python -B - "$dest" <<'PY'
           import sys
           from pathlib import Path
