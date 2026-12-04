@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
+import stat
 from pathlib import Path
 import sys
 
@@ -232,22 +234,28 @@ def _read_blobs(directory, oids):
     root = Path(directory)
     gate.require(root.is_dir() and not root.is_symlink(), "private blob directory required")
     names = [oid + ".blob" for oid in oids]
-    same(sorted(item.name for item in root.iterdir()), names, "selected blob directory roster differs")
+    entries = []
+    for path in root.iterdir():
+        gate.require(len(entries) < len(names), "selected blob directory has extra members")
+        entries.append(path.name)
+    same(sorted(entries), names, "selected blob directory roster differs")
     result, total = {}, 0
     for oid in oids:
         path = root / (oid + ".blob")
         limit = min(MAX_BLOB_BYTES, MAX_TOTAL_BLOB_BYTES - total)
-        # Native private regular reader rejects zero length; Git empty
-        # blobs are legitimate and must retain their exact empty bytes.
+        # Match the native bounded regular-file reader, but allow a
+        # legitimate zero-byte Git blob. Never block on a FIFO.
         gate.require(path.is_file() and not path.is_symlink(), "selected regular blob file required")
-        if path.stat().st_size == 0:
-            with path.open("rb") as handle:
-                raw = handle.read(1)
-            gate.require(raw == b"", "selected empty blob changed")
-        else:
-            raw = bundle._read_regular(path, limit)
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) |
+                     getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
+        with os.fdopen(fd, "rb") as handle:
+            info = os.fstat(handle.fileno())
+            gate.require(stat.S_ISREG(info.st_mode) and 0 <= info.st_size <= limit,
+                         "selected blob size or type refused")
+            raw = handle.read(limit + 1)
+        gate.require(len(raw) == info.st_size and len(raw) <= limit,
+                     "selected blob changed or exceeds byte limit")
         total += len(raw)
-        gate.require(total <= MAX_TOTAL_BLOB_BYTES, "selected blobs exceed aggregate byte budget")
         result[oid] = raw
     return result
 
