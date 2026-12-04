@@ -26,7 +26,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python -m pip install -e ".[dev]"
-      - run: python -m pytest -q tests_unit/test_issue160_supplement_review_inventory.py tests_unit/test_issue160_commit_scope_review.py tests_unit/test_issue160_additive_supplement_review.py
+      - run: python -m pytest -q tests_unit/test_issue160_supplement_review_inventory.py tests_unit/test_issue160_supplement_review_packet.py tests_unit/test_issue160_commit_scope_review.py tests_unit/test_issue160_additive_supplement_review.py
   native:
     if: github.ref == 'refs/heads/integration/issue-160-supplement-review-inventory'
     runs-on: ubuntu-24.04
