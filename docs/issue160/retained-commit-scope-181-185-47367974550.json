@@ -1,0 +1,50 @@
+{
+  "schema": "issue160-observed-commit-scope-native-summary/1",
+  "repository": "KAVentures/clinical-ai-eval",
+  "run_id": 47367974550,
+  "run_attempt": 1,
+  "job_id": 145162866539,
+  "workflow_head_sha": "189f2a5e6746b8928de1bb7f59b5ea57e937aacf",
+  "historical_head_sha": "501b832e2177601439fb8f94aabd25ada1292d8f",
+  "native_report_sha256": "bddcfc15a7ad40d6d15007e184491fd5975c2fdd62f871b0c3922a0e1221728b",
+  "summary": {
+    "all_commit_events_within_declared_scope": true,
+    "baseline_preservation_blockers": [],
+    "boundary_hidden_path_occurrence_count": 0,
+    "boundary_report_sha256": "d41528b4b21bdad1a71b270bf28de18b0e450dea4263eaf8d88730d903f8a814",
+    "change_event_count": 75,
+    "changed_path_count": 60,
+    "classification_counts": {
+      "nonordinary_entry": 0,
+      "original_entry_changed": 0,
+      "outside_declared_scope": 0,
+      "supplement_added": 60,
+      "supplement_reintroduced": 0,
+      "supplement_removed": 0,
+      "supplement_revised": 15
+    },
+    "commit_count": 75,
+    "commit_roster_sha256": "8ae28f22154e55a1c516ce6f7a4352d25f5b92c6785a83228e006324dfcc2d65",
+    "event_roster_sha256": "d914d9c43db6c5450d552b15e524fedbef75847637fe9f5652305741dad19b7c",
+    "net_unchanged_path_count": 0,
+    "original_preserved_at_every_selected_commit": true,
+    "path_roster_sha256": "8914f1f75ea0cae7bd75e59b451fea483b58970bf928d47153b507d7f27e6113"
+  },
+  "native_job_conclusion": "success",
+  "overall_run_conclusion": "failure",
+  "focused_jobs": [
+    {
+      "job_id": 145162866926,
+      "python": "3.12",
+      "conclusion": "failure",
+      "reason": "nested merge correctly rejected; diagnostic regex mismatch"
+    },
+    {
+      "job_id": 145162866988,
+      "python": "3.9",
+      "conclusion": "failure",
+      "reason": "nested merge rejection diagnostic mismatch"
+    }
+  ],
+  "authority": "provider_log_observation_only"
+}
