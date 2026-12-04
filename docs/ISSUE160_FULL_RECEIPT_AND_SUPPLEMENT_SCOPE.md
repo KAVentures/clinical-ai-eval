@@ -145,8 +145,35 @@ is positive: revising a document introduced by an earlier
 supplement is not a modification of an original baseline file.
 The new
 [native supplemental workflow 47360680822](https://github.com/KAVentures/clinical-ai-eval/actions/runs/47360680822)
-is separate from original CI; its actual results must be checked
-before claiming native findings.
+is separate from original CI. All three jobs passed, including
+both focused Python versions and the actual native replay. The
+[retained report](issue160/retained-additive-supplement-181-184-47360680822.json)
+has SHA-256
+`4cc74217b755b00ff287cca25e82bbfc98ed42993d41136a69c14af8d361a00c`.
+
+The original head and tested checkout trees match exactly. All
+1,394 original tree entries are preserved through the supplemental
+stack, including mode and object identity. The native cumulative
+delta is 47 ordinary scoped additions and zero original modifications
+or removals. #182 added 11 paths, #183 added 12 paths, and #184
+added 24 paths and revised one document introduced by #183.
+No original baseline entry was touched at any selected intermediate
+boundary and no changed path disappeared from the cumulative delta.
+The strict per-boundary additive criterion is adverse for #184;
+the baseline-preservation-with-scoped-revisions criterion is
+positive with zero baseline-preservation blockers.
+
+| Cumulative new path class | Count |
+| --- | ---: |
+| Review tools | 10 |
+| Review tests | 10 |
+| Dedicated workflows | 8 |
+| Retained specifications or observations | 16 |
+| Operator documentation | 3 |
+
+This is exact source-entry preservation, not independent review
+or approval of the supplemental code. Provider scope remains
+unclassified in the historical collection.
 
 The path-class observation is not semantic approval. Additional
 workflows and tests can have operational effects, and assurance
