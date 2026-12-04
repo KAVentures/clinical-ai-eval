@@ -31,6 +31,7 @@ FLAGS = (
 LIMITATIONS = (
     "Exact native Git objects, original merge parents, ordered supplemental ancestry and complete tree deltas are checked.",
     "All existing baseline entries and each intermediate boundary are checked; a reverted intermediate change remains visible.",
+    "A revision to an ordinary supplemental file introduced earlier in the stack is distinguished from a change to an original baseline entry.",
     "The named path classes are a narrow developer-declared scope, not semantic safety or file-content approval.",
     "Additive scripts, tests, documentation or workflows can alter behavior when executed and require independent review.",
     "The supplemental heads are not the original CI checkout; original CI evidence is never transferred to them.",
@@ -153,15 +154,29 @@ def capture(baseline_repository, supplement_repository, plan, plan_pin, *, autho
     baseline_head_matches_checkout = not original_delta
     previous = original_head
     changed_paths = set()
+    introduced = set()
     for supplement in s["supplements"]:
         base, head = supplement["base_sha"], supplement["head_sha"]
         gate.require(current_reader.ancestor(base, head), "supplemental head must descend from exact base")
         current = current_reader.tree(head)
         changes = _change_rows(previous, current)
+        scoped_revisions = [row for row in changes if row["change"] == "modified"
+            and row["path"] in introduced and row["path"] not in before
+            and row["ordinary_nonexecutable_blob"] and row["before_entry"]["type"] == "blob"
+            and row["before_entry"]["mode"] == "100644" and row["category"] != CATEGORIES[-1]]
+        scope_revision_paths = {row["path"] for row in scoped_revisions}
+        strict_blockers = [row for row in changes if not row["within_additive_declared_scope"]]
+        baseline_touches = [row for row in changes if row["path"] in before]
+        introduced.update(row["path"] for row in changes if row["within_additive_declared_scope"])
         changed_paths.update(row["path"] for row in changes)
         gate.require(len(changed_paths) <= gate.MAX_PATHS, "aggregate supplemental path budget exceeded")
         rows.append({**supplement, "base_is_ancestor_of_head": True,
-                     "source_observation": _summarize(previous, current, changes)})
+                     "source_observation": _summarize(previous, current, changes),
+                     "original_baseline_entries_touched": len(baseline_touches),
+                     "earlier_supplement_file_revision_count": len(scoped_revisions),
+                     "earlier_supplement_file_revision_sha256": gate.digest(scoped_revisions),
+                     "nonadditive_change_outside_earlier_supplement_count": sum(
+                         row["path"] not in scope_revision_paths for row in strict_blockers)})
         previous = current
     net = _change_rows(before, previous)
     cumulative = _summarize(before, previous, net)
@@ -176,6 +191,16 @@ def capture(baseline_repository, supplement_repository, plan, plan_pin, *, autho
         blockers.append("cumulative_scope_not_additive")
     if changed_back:
         blockers.append("intermediate_changes_not_visible_in_final_delta")
+    preservation_blockers = []
+    if not baseline_head_matches_checkout:
+        preservation_blockers.append("original_head_tree_differs_from_tested_checkout")
+    if not cumulative["all_changes_within_declared_additive_scope"]:
+        preservation_blockers.append("cumulative_scope_not_additive")
+    if changed_back:
+        preservation_blockers.append("intermediate_changes_not_visible_in_final_delta")
+    for row in rows:
+        if row["original_baseline_entries_touched"] or row["nonadditive_change_outside_earlier_supplement_count"]:
+            preservation_blockers.append("original_or_outside_scope_change:" + str(row["pr_number"]))
     result = gate.seal(REPORT, {"plan_sha256": plan_pin, "spec_sha256": p["spec_sha256"],
         "baseline_pr_number": target["pr_number"], "baseline_merge_identity": merge,
         "baseline_head_tree_matches_tested_checkout": baseline_head_matches_checkout,
@@ -186,6 +211,8 @@ def capture(baseline_repository, supplement_repository, plan, plan_pin, *, autho
         "intermediate_changed_path_not_in_final_delta_sha256": gate.digest(sorted(changed_back)),
         "all_declared_supplements_observed_additive_only": not blockers,
         "scope_blockers": blockers,
+        "original_baseline_preserved_with_only_declared_supplement_additions_or_revisions": not preservation_blockers,
+        "baseline_preservation_blockers": preservation_blockers,
         "private_custody_required": True, "independent_review_required": True, "closed_requirement_count": 0,
         **dict.fromkeys(FLAGS, False), "limitations": list(LIMITATIONS)})
     gate.require(len(gate.canonical(result)) <= gate.MAX_DOC_BYTES, "supplemental report exceeds budget")
