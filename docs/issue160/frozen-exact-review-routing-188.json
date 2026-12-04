@@ -326,10 +326,6 @@
         {
           "dependency_pr": 168,
           "blob_oid": "fe00a266c7a931b1a24d346e04a65ffcc248e198"
-        },
-        {
-          "dependency_pr": 170,
-          "blob_oid": "fe00a266c7a931b1a24d346e04a65ffcc248e198"
         }
       ],
       "review_role": "test_integrity",
@@ -341,7 +337,7 @@
         "Verify missing or invalid event evidence remains unavailable and cannot be treated as success."
       ],
       "requested_evidence": [
-        "Original #168 and #170 comparisons",
+        "Original #168 contract comparison",
         "Event and JUnit adversarial tests",
         "Privacy and denominator review"
       ]

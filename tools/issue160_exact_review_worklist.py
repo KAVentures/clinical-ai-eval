@@ -120,6 +120,7 @@ def _header(source, source_pin, log, log_pin):
                      and type(payload["closed_requirement_count"]) is int
                      and payload["closed_requirement_count"] == 0,
                      "review inputs claim unestablished authority")
+    same(q["native_dossier_sha256"], source_pin, "retained historical dossier commitment differs")
     same(p["candidate_merge_identity"], observations._merge(q["candidate"]), "log and dossier checkout differs")
     same(p["candidate_complete_tree_sha256"], q["candidate_complete_tree_sha256"],
          "log and dossier complete tree differs")
