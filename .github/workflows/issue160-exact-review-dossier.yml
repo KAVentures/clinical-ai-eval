@@ -25,7 +25,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python -m pip install -e ".[dev]"
-      - run: python -m pytest -q tests_unit/test_issue160_exact_review_dossier.py tests_unit/test_issue160_main_consolidation.py tests_unit/test_issue160_detached_index_contracts.py
+      - run: python -m pytest -q tests_unit/test_issue160_exact_review_dossier.py tests_unit/test_issue160_main_consolidation.py tests_unit/test_issue160_detached_index_contracts.py tests_unit/test_issue160_exact_review_worklist.py
   native:
     if: github.ref == 'refs/heads/integration/issue-160-exact-review-dossier-188'
     runs-on: ubuntu-24.04
@@ -59,6 +59,8 @@ jobs:
           trap 'rm -rf "$dest"' EXIT
           test "$(git -C ../candidate rev-parse HEAD)" = "584969aa48e0d53f2f479d281f89ccb8ad3df6fd"
           test "$(git -C ../prior rev-parse HEAD)" = "953cf69b7b109a80747b7bf9040bab9f0120851e"
+          test "$(git hash-object docs/issue160/frozen-exact-review-routing-188.json)" = "fc52ae8cc0c480c665840a38875104c7086cc95e"
+          test "$(git hash-object docs/issue160/retained-exact-contract-observations-188-47425347451.json)" = "cdb7c99a0b73bdd6a2d4b5b3265f3356f17fc6b2"
           python -B - "$dest" <<'PY'
           import sys
           from pathlib import Path
@@ -93,6 +95,32 @@ jobs:
                   "historical_case_count", "historical_test_path_reference_count")
           print("ISSUE160_EXACT_DOSSIER_SHA256=" + value["sha256"])
           print("ISSUE160_EXACT_DOSSIER_SUMMARY=" + gate.canonical({k: p[k] for k in keys}).decode("ascii"))
+          from tools import issue160_exact_review_worklist as worklist
+          obs = gate.read_json("docs/issue160/retained-exact-contract-observations-188-47425347451.json")
+          route = worklist.normalize(gate.read_json("docs/issue160/frozen-exact-review-routing-188.json"))
+          log_inputs = (obs, gate.digest(obs), historical, gate.digest(historical))
+          inputs = ("../prior", "../candidate", plan, plan["sha256"], log_inputs, route, gate.digest(route))
+          work = worklist.capture(*inputs, authorized=True)
+          assert worklist.verify(work, work["sha256"], *inputs, authorized=True) == work
+          w = work["payload"]
+          assert w["path_count"] == 14 and w["reference_count"] == 18
+          assert w["linked_matching_reference_count"] == 17 and w["unlinked_reference_count"] == 1
+          assert w["historical_matching_item_context_count"] == 735
+          assert all(w[k] is False for k in worklist.FLAGS)
+          # Explicitly exercise each private source packet one role at a time.
+          # Never print, upload, or otherwise publish raw diff lines.
+          packet_summaries = []
+          for role in worklist.ROLES:
+              selected = [ref["task_id"] for row in w["tasks"] if row["review_role"] == role for ref in row["references"]]
+              packet = worklist.selected_packet("../candidate", work, work["sha256"], selected, *inputs, authorized=True)
+              pp = packet["payload"]
+              assert all(x["diff"]["state"] == "text_difference" for x in pp["selected_diffs"])
+              packet_summaries.append({"role": role, "selected_count": pp["selected_count"], "packet_sha256": packet["sha256"]})
+          assert sum(x["selected_count"] for x in packet_summaries) == 18
+          print("ISSUE160_EXACT_WORKLIST_SHA256=" + work["sha256"])
+          summary = {k: w[k] for k in ("path_count", "reference_count", "path_role_counts", "priority_path_counts", "linked_matching_reference_count", "unlinked_reference_count", "historical_matching_item_context_count", "tasks_sha256")}
+          summary["private_packet_observations"] = packet_summaries
+          print("ISSUE160_EXACT_WORKLIST_SUMMARY=" + gate.canonical(summary).decode("ascii"))
           PY
   historical:
     if: github.ref == 'refs/heads/integration/issue-160-exact-review-dossier-188'
