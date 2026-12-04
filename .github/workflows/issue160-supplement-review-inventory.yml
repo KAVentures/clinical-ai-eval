@@ -1,0 +1,100 @@
+name: Issue 160 supplemental review inventory
+on:
+  push:
+    branches:
+      - integration/issue-160-supplement-review-inventory
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: issue160-supplement-inventory-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  focused:
+    if: github.ref == 'refs/heads/integration/issue-160-supplement-review-inventory'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -e ".[dev]"
+      - run: python -m pytest -q tests_unit/test_issue160_supplement_review_inventory.py tests_unit/test_issue160_commit_scope_review.py tests_unit/test_issue160_additive_supplement_review.py
+  native:
+    if: github.ref == 'refs/heads/integration/issue-160-supplement-review-inventory'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: review-tooling
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 953cf69b7b109a80747b7bf9040bab9f0120851e
+          path: baseline
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 501b832e2177601439fb8f94aabd25ada1292d8f
+          path: supplements
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install PyYAML==6.0.4
+      - name: Replay original successful native observation and enumerate review contexts
+        working-directory: review-tooling
+        run: |
+          set -euo pipefail
+          umask 077
+          dest="$(mktemp -d "$RUNNER_TEMP/issue160-review-inventory.XXXXXXXX")"
+          trap 'rm -rf "$dest"' EXIT
+          test "$(git -C ../baseline rev-parse HEAD)" = "953cf69b7b109a80747b7bf9040bab9f0120851e"
+          test "$(git -C ../supplements rev-parse HEAD)" = "501b832e2177601439fb8f94aabd25ada1292d8f"
+          spec="docs/issue160/frozen-additive-supplements-181-185.json"
+          test "$(git hash-object "$spec")" = "fd105e8c1efcde11012dea398e8b19fa1f957552"
+          spec_pin="$(python -B - "$spec" <<'PY'
+          import sys
+          from tools import issue160_integration_gate as gate
+          from tools import issue160_additive_supplement_review as boundary
+          print(gate.digest(boundary.normalize(gate.read_json(sys.argv[1]))))
+          PY
+          )"
+          plan_pin="$(python -B -m tools.issue160_additive_supplement_review freeze --spec "$spec" \
+            --spec-sha256 "$spec_pin" --confirm-private-custody --output "$dest/plan.json")"
+          common=(--plan "$dest/plan.json" --plan-sha256 "$plan_pin" --baseline-repository ../baseline
+                  --supplement-repository ../supplements --confirm-private-custody)
+          pin="$(python -B -m tools.issue160_commit_scope_review capture "${common[@]}" --output "$dest/history.json")"
+          test "$pin" = "bddcfc15a7ad40d6d15007e184491fd5975c2fdd62f871b0c3922a0e1221728b"
+          hist=(--history "$dest/history.json" --history-sha256 "$pin")
+          inventory_pin="$(python -B -m tools.issue160_supplement_review_inventory capture \
+            "${common[@]}" "${hist[@]}" --output "$dest/inventory.json")"
+          python -B -m tools.issue160_supplement_review_inventory verify "${common[@]}" "${hist[@]}" \
+            --report "$dest/inventory.json" --report-sha256 "$inventory_pin" --output "$dest/replayed.json"
+          cmp "$dest/inventory.json" "$dest/replayed.json"
+          python -B - "$dest/inventory.json" "$inventory_pin" <<'PY'
+          import sys
+          from tools import issue160_integration_gate as gate
+          from tools import issue160_supplement_review_inventory as review
+          value = gate.read_json(sys.argv[1])
+          p = gate.open_envelope(value, review.REPORT, sys.argv[2])
+          assert p["historical_commit_count"] == 75
+          assert p["historical_changed_path_count"] == 60
+          assert all(p[key] is False for key in review.FLAGS)
+          keys = ("source_context_count", "distinct_blob_count", "unique_blob_bytes_read",
+                  "final_entry_context_count", "nonfinal_entry_context_count",
+                  "original_entry_context_count", "preview_state_counts",
+                  "static_state_counts", "review_reason_counts", "review_context_roster_sha256")
+          print("ISSUE160_SUPPLEMENT_INVENTORY_SHA256=" + value["sha256"])
+          print("ISSUE160_SUPPLEMENT_INVENTORY_SUMMARY=" + gate.canonical({key: p[key] for key in keys}).decode("ascii"))
+          PY
