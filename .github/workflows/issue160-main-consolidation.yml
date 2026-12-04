@@ -1,0 +1,122 @@
+name: Issue 160 main-target consolidation
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+  pull-requests: read
+concurrency:
+  group: issue160-main-target-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+jobs:
+  focused:
+    if: github.event.pull_request.head.ref == 'integration/issue-160-main-consolidation-187' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -e ".[dev]"
+      - run: python -m pytest -q tests_unit/test_issue160_main_consolidation.py
+  native:
+    if: github.event.pull_request.head.ref == 'integration/issue-160-main-consolidation-187' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 953cf69b7b109a80747b7bf9040bab9f0120851e
+          path: prior
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Replay original source audit and complete new main-target scope
+        working-directory: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          dest="$(mktemp -d "$RUNNER_TEMP/issue160-main-target.XXXXXXXX")"
+          trap 'rm -rf "$dest"' EXIT
+          test "$(git -C ../prior rev-parse HEAD)" = "953cf69b7b109a80747b7bf9040bab9f0120851e"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          scope="docs/issue160/frozen-main-consolidation-181-187.json"
+          test "$(git hash-object "$scope")" = "a18f549376207140aad0fc6e1f5f00a350e3f822"
+          scope_pin="$(python -B - "$scope" "$GITHUB_EVENT_PATH" "$GITHUB_SHA" "$(git rev-parse HEAD^{tree})" "$dest/target.json" <<'PY'
+          import sys
+          from tools import issue160_integration_gate as gate
+          from tools import issue160_main_consolidation as review
+          scope = review.normalize_scope(gate.read_json(sys.argv[1]))
+          event = gate.read_json(sys.argv[2])
+          target = review.target_from_event(event, scope, sys.argv[3], sys.argv[4])
+          gate.write_json(sys.argv[5], target)
+          print(gate.digest(scope))
+          PY
+          )"
+          plan_pin="$(python -B -m tools.issue160_main_consolidation freeze \
+            --scope "$scope" --scope-sha256 "$scope_pin" --target "$dest/target.json" \
+            --confirm-private-custody --output "$dest/plan.json")"
+          # Both bounded listing observations are read-only and retained
+          # privately. A full first page is refused by the canonical
+          # terminal-page validator instead of being called complete.
+          snapshot() {
+            local label="$1"
+            gh api "repos/KAVentures/clinical-ai-eval/git/ref/heads/main" > "$dest/$label-main.json"
+            gh api "repos/KAVentures/clinical-ai-eval/pulls?state=open&per_page=100&sort=created&direction=asc&page=1" > "$dest/$label-list.json"
+            python -B - "$dest/$label-main.json" "$dest/$label-list.json" "$dest/$label.json" <<'PY'
+          import sys
+          from tools import issue160_integration_gate as gate
+          gate.write_json(sys.argv[3], {"main_ref": gate.read_json(sys.argv[1]),
+              "pages": [{"page": 1, "per_page": 100, "state": "open",
+                         "sort": "created", "direction": "asc", "items": gate.read_json(sys.argv[2])}]})
+          PY
+          }
+          snapshot before
+          snapshot after
+          unset GH_TOKEN
+          common=(--plan "$dest/plan.json" --plan-sha256 "$plan_pin" --previous-repository ../prior
+                  --current-repository . --before "$dest/before.json" --after "$dest/after.json"
+                  --confirm-private-custody)
+          pin="$(python -B -m tools.issue160_main_consolidation capture "${common[@]}" --output "$dest/report.json")"
+          python -B -m tools.issue160_main_consolidation verify "${common[@]}" --report "$dest/report.json" \
+            --report-sha256 "$pin" --output "$dest/replayed.json"
+          cmp "$dest/report.json" "$dest/replayed.json"
+          python -B - "$dest/report.json" "$pin" <<'PY'
+          import sys
+          from tools import issue160_integration_gate as gate
+          from tools import issue160_main_consolidation as review
+          value = gate.read_json(sys.argv[1])
+          p = gate.open_envelope(value, review.REPORT, sys.argv[2])
+          assert all(p[key] is False for key in review.FLAGS)
+          native = p["native_source_campaign"]
+          assert native["previous"]["dependency_count"] == 17
+          assert native["current"]["dependency_count"] == 24
+          keys = ("target", "source_campaign_sha256", "current_audit_sha256",
+                  "source_proposal_count", "candidate_state_counts", "original_entry_change_count",
+                  "outside_additive_scope_count", "all_original_checkout_entries_preserved",
+                  "all_candidate_delta_paths_within_declared_additive_scope",
+                  "unresolved_reference_count", "unresolved_path_count", "unresolved_path_roster_sha256",
+                  "provider_listing_observation")
+          summary = {k: p[k] for k in keys}
+          summary["shared_proposals"] = native["shared_proposals"]
+          summary["current_dependency_count"] = native["current"]["dependency_count"]
+          summary["branch_summaries"] = native["current"]["branch_summaries"]
+          print("ISSUE160_MAIN_CONSOLIDATION_SHA256=" + value["sha256"])
+          print("ISSUE160_MAIN_CONSOLIDATION_SUMMARY=" + gate.canonical(summary).decode("ascii"))
+          PY
