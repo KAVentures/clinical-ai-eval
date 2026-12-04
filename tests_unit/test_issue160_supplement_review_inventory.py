@@ -143,7 +143,7 @@ def test_workflow_observes_on_and_permissions():
         "      - uses: actions/checkout@v4\n"
         "      - uses: org/action@" + "a" * 40 + "\n"
         "      - run: echo private-marker\n"
-        "        env: {TOKEN: '\${{ secrets.PRIVATE }}'}\n"
+        "        env: {TOKEN: '${{ secrets.PRIVATE }}'}\n"
     )
     assert f["state"] == "workflow_declarations_observed"
     assert f["triggers"] == ["pull_request", "push"]
