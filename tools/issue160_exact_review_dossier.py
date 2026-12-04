@@ -115,6 +115,16 @@ def _native(previous_repository, current_repository, s):
          "independently retained unresolved roster differs")
     gate.require(len(rows) <= MAX_PATHS and sum(r["reference_count"] for r in rows) <= MAX_REFERENCES,
                  "unresolved source context budget exceeded")
+    # Bind every declared historical contract to the native original
+    # test blob, even before any regression subprocess is scheduled.
+    for case in s["historical_spec"]["cases"]:
+        original = git.tree(case["original_head"])
+        for test in case["selected_tests"]:
+            entry = original.get(test["path"])
+            gate.require(entry is not None and entry["type"] == "blob"
+                         and entry["mode"] in ("100644", "100755"),
+                         "declared original contract path not a regular Git blob")
+            same(entry["oid"], test["blob_oid"], "declared original test blob differs")
     shared = campaign._shared(old, new)
     return git, merge, current_tree, rows, shared
 

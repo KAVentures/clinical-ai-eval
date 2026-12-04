@@ -136,3 +136,16 @@ def test_exact_reproduction_and_authorization(exact):
         dossier.capture(root, root, plan, plan["sha256"])
     result = run_exact(exact)
     assert dossier.verify(result, result["sha256"], root, root, plan, plan["sha256"], authorized=True) == result
+
+@pytest.mark.parametrize("kind", ["wrong_blob", "missing_path"])
+def test_historical_test_blob_bound_before_execution(exact, kind):
+    root, spec, _ = exact
+    spec = copy.deepcopy(spec)
+    test = spec["historical_spec"]["cases"][0]["selected_tests"][0]
+    if kind == "wrong_blob":
+        test["blob_oid"] = "f" * 40
+    else:
+        test["path"] = "tests_unit/test_missing.py"
+    plan = dossier.freeze(spec, gate.digest(spec), authorized=True)
+    with pytest.raises(ValueError, match="original test blob differs|contract path not a regular"):
+        dossier.capture(root, root, plan, plan["sha256"], authorized=True)

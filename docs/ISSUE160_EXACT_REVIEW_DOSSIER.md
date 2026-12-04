@@ -71,3 +71,20 @@ identities. It does not publish an approval or close requirements.
 Full integration CI, security review, independent scientific and
 clinical review remain separate. No physician validation protocol
 or endpoint is modified.
+
+## Additional focused index contracts
+
+The new tests exercise the metadata-only preflight directly on valid
+matched and protected study fixtures. Independently resealed but
+inconsistent index pairs cover changed immutable role hashes, selected
+supplement roster narrowing, required-component status, both directions
+of the attachment/result relationship, and invalid independent pins.
+The CLI callback test checks refusal before member access. These tests
+run on the supplemental tooling branch; they are not historical
+evidence for the frozen #188 checkout. The separate historical runner
+retains the original complete historical tests and helpers unchanged.
+
+The native dossier also checks that every historical test declaration
+is associated with the actual ordinary original Git blob before
+producing the new candidate rehearsal plan. A selected case remains
+a navigation link, not proof of test coverage or execution.
