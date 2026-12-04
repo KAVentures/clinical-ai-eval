@@ -351,7 +351,7 @@ time of preparing this document:
 | #163 | 156 | 156 | 155 passed calls and one skipped call on each side |
 | #170 | 101 | 101 | Exact selected outcomes; both executions exit 0 |
 | #177 | 24 | 24 | Exact selected outcomes; both executions exit 0 |
-| #168 | Pending | Pending | Separate larger group; check its own job |
+| #168 | 278 | 278 | Exact selected outcomes; both executions exit 0 |
 
 | Historical group | Actual report SHA-256 |
 | --- | --- |
@@ -359,8 +359,10 @@ time of preparing this document:
 | #163 | `e12950222515ced5ff7125e7456cc3bf8715b2423d9de87553ae865b481f40ab` |
 | #170 | `e85dcbad00a5e97723170edfaeb474b8180daf9585b02e3912f965288e7c1abc` |
 | #177 | `0d001c9a1f33287a4124f3dd1bc43dbd03332204f2cd253fa88da93032232960` |
+| #168 | `5d15d1a674447997a8edc3ac6b91e10459e7e22b5768dc3accf44606900e0461` |
 
-These four groups all verified pre/post worktree boundaries,
+All five groups (735 selected item-context observations per side,
+734 passed and one consistently skipped) verified pre/post worktree boundaries,
 with no missing or additional collected identities, no shared
 outcome changes and no comparison blocker. The 24 original
 provider-collection tests provide specific evidence for the
