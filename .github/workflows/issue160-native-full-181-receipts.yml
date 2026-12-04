@@ -7,6 +7,9 @@ on:
       - .github/workflows/issue160-native-full-181-receipts.yml
       - tools/issue160_native_historical_receipt_review.py
       - tests_unit/test_issue160_native_historical_receipt_review.py
+      - tools/issue160_partial_full_receipt_transition.py
+      - tests_unit/test_issue160_partial_full_receipt_transition.py
+      - docs/issue160/retained-partial-receipt-181-47353903185.json
       - docs/issue160/frozen-full-receipts-181.json
   workflow_dispatch:
 permissions:
@@ -37,7 +40,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev]"
       - name: Native exact historical archive regressions
-        run: python -m pytest -q tests_unit/test_issue160_native_historical_receipt_review.py
+        run: python -m pytest -q tests_unit/test_issue160_native_historical_receipt_review.py tests_unit/test_issue160_partial_full_receipt_transition.py
   historical:
     if: github.ref == 'refs/heads/integration/issue-160-full-receipt-reconciliation'
     runs-on: ubuntu-24.04
@@ -120,6 +123,40 @@ jobs:
           summary = p
           print("ISSUE160_NATIVE_HISTORICAL_RECEIPT_SHA256=" + value["sha256"])
           print("ISSUE160_NATIVE_HISTORICAL_RECEIPT=" + json.dumps(summary, sort_keys=True, separators=(",", ":")))
+          PY
+          prior="docs/issue160/retained-partial-receipt-181-47353903185.json"
+          full="docs/issue160/frozen-full-receipts-181.json"
+          spec_pin="$(python -B - "$full" <<'PY'
+          import sys
+          from tools import issue160_partial_full_receipt_transition as review
+          from tools import issue160_integration_gate as gate
+          spec = review.normalize_spec(gate.read_json(sys.argv[1]))
+          assert spec["selected_archives"]["pytest-3.9.zip"] == {
+              "artifact_id": 15853265896,
+              "archive_sha256": "3f2ed85f2acc5d9f7d4aec3756aa6af1a6fd3327b56f8435eeeae28a78e2e4d8"}
+          print(gate.digest(spec))
+          PY
+          )"
+          tp="$(python -B -m tools.issue160_partial_full_receipt_transition freeze \
+            --prior "$prior" --prior-sha256 67dabd42511ac772d0f242af46086734ac0339545d69fdffc7c51e7be9a74e79 \
+            --spec "$full" --spec-sha256 "$spec_pin" --confirm-private-custody \
+            --output "$dest/transition-plan.json")"
+          transition=(--prior "$prior" --plan "$dest/transition-plan.json" --plan-sha256 "$tp"
+                      --repository ../previous --collection "$dest/collection"
+                      --ci-plan "$dest/ci.json" --roster "$dest/roster.json"
+                      --full-plan "$dest/plan.json" --full-report "$dest/report.json"
+                      --full-report-sha256 "$pin" --confirm-private-custody)
+          rp="$(python -B -m tools.issue160_partial_full_receipt_transition capture "${transition[@]}" \
+            --output "$dest/transition.json")"
+          python -B -m tools.issue160_partial_full_receipt_transition verify "${transition[@]}" \
+            --report "$dest/transition.json" --report-sha256 "$rp" --output "$dest/transition-replay.json"
+          cmp "$dest/transition.json" "$dest/transition-replay.json"
+          python -B - "$dest/transition.json" <<'PY'
+          import sys
+          from tools import issue160_integration_gate as gate
+          value = gate.read_json(sys.argv[1])
+          print("ISSUE160_PARTIAL_FULL_TRANSITION_SHA256=" + value["sha256"])
+          print("ISSUE160_PARTIAL_FULL_TRANSITION=" + gate.canonical(value["payload"]).decode("ascii"))
           PY
       # Original provider responses and archives are never uploaded,
       # nor printed. Release approvals are not inferred from claims.
