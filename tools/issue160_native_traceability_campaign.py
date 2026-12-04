@@ -152,8 +152,8 @@ def _comparison(old, new, repositories, keys, targets):
     changed = {path for path in paths if before.get(path) != after.get(path)}
     selected = {row["path"] for row in projected["selected_artifacts"]}
     selected_changed = {row["path"] for row in projected["selected_artifacts"]
-                        if row["candidate_change"] not in ("unchanged", "missing_both")}
-    same(changed & selected, selected_changed, "master selected changes differ from complete tree")
+                        if row["candidate_change"] != "unchanged"}
+    gate.require(changed & selected == selected_changed, "master selected changes differ from complete tree")
     return {"review_waves": projected["review_waves"], "requirements": rows,
             "open_requirement_count": projected["open_requirement_count"],
             "selected_source_review_needed_count": projected["selected_source_review_needed_count"],
