@@ -156,9 +156,34 @@ installed environment custody remain separate. The independent
 provider job identities and publisher authenticity are not established
 by the summaries.
 
-See [the distinct-run campaign](https://github.com/KAVentures/clinical-ai-eval/actions/runs/47352848155)
-for its own actual execution and comparison status. Do not infer
-its completion from the earlier successful run.
+### Actual distinct-run result
+
+[The distinct-run campaign](https://github.com/KAVentures/clinical-ai-eval/actions/runs/47352848155)
+passed all six jobs. Both original and new runner pairs reproduced
+the exact same 1,826,981-byte application archive with SHA-256
+`5a2ab7344504d4f4fb30c8364cb7df671a83ea029b431978fe2256174a61d2b9`.
+All four cross-run comparisons matched every selected commitment.
+The history report reproduced byte-for-byte, with no history
+blockers. The focused history regressions passed in both Python
+3.9 and 3.12.
+
+The new source-free campaign is retained in
+[issue160/pinned-build-47352848155](issue160/pinned-build-47352848155/).
+The corresponding [history observation](issue160/pinned-build-history-47328207826-47352848155.json)
+has independently recorded SHA-256
+`ae233e1fa67e6fba818bf4fc11d00f778d6d1bae207dd97f92c971f4adea5698`.
+
+| Commitment | SHA-256 |
+| --- | --- |
+| New run plan | `89a00069b6e0f3ce0827867951d8b26ea528b6f3956e07051a2e0475b8ce6cab` |
+| New first runner | `082aaf713d74ceb2dec57e8969bb1809b8979954af68c2fb48b3b3c730aa6c94` |
+| New second runner | `dabed38a2d5e90b63d6e52d3de29e798248670d3d0a78b3ef2794fcea2faf65b` |
+| New within-run comparison | `69e5c957540005800b6767d3706653808fb3775d554f61b33b11069e5d78fe47` |
+| History plan | `5fe49f4e7aa1ab52c0dfe718c17b80f56ddb170b7bc2d961f8fca5588281e53b` |
+
+This result does not establish cross-platform reproducibility,
+publisher authenticity, original historical release identity or
+clinical qualification.
 
 ## 4. Selected original #181 CI receipts
 
@@ -195,8 +220,24 @@ uses read-only provider credentials only for original acquisition,
 then replays the selected receipts locally and compares the
 retained result byte-for-byte before temporary custody is cleaned
 up. No original archives or raw provider responses are uploaded.
-Check the workflow's actual status and the explicit selected
-receipt blockers rather than inferring success from a queued job.
+The initial native job passed, reproducing the independently
+retained five archive pins (1,147,589 bytes) and both application
+and both selected Python receipt associations. Both selected
+Python environments reported 13,263 passing calls, 75 skipped
+calls and 148 passing subtests, with no failures or errors.
+Both receipts covered 464 of the 465 tracked test paths.
+Six release identity claims were consistent. The full workflow
+and Python 3.9 job were still pending, and two provider-scope
+blockers remained.
+
+The initial focused suites identified a status-classification
+error: the unselected Python 3.9 job and full-workflow completion
+blockers had been included in the selected-receipt status.
+The implementation now retains the original full-CI blockers
+separately without dropping or relaxing any full-CI requirement.
+Replacement focused/native verification is tracked in
+[47353903185](https://github.com/KAVentures/clinical-ai-eval/actions/runs/47353903185).
+No corrected result is inferred from the initial job.
 
 ## 5. Remaining integration constraints
 
