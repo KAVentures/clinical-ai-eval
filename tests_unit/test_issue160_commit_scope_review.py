@@ -127,7 +127,7 @@ def test_nested_merge_rejected(ready):
     commit(root, "mainline")
     git(root, "merge", "--no-ff", "side", "-m", "nested merge")
     spec = extend(spec, git(root, "rev-parse", "HEAD"))
-    with pytest.raises(ValueError, match="nonlinear"):
+    with pytest.raises(ValueError, match="nonlinear|noncontiguous native commit history"):
         run(root, spec)
 
 
