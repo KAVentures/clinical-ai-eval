@@ -358,6 +358,46 @@ approved release IDs and the original approved wheelhouse bytes
 are still required. Self-reported receipt claims cannot be used to
 approve themselves.
 
+### Actual historical receipt result
+
+The read-only historical job
+[47313812965 / 144975608665](https://github.com/KAVentures/clinical-ai-eval/actions/runs/47313812965/job/144975608665)
+passed on 4 December 2026. Both focused Python environments passed.
+The original attempt was acquired again and the native report
+independently reproduced byte-for-byte before temporary custody
+was cleaned up.
+
+| Measured commitment | SHA-256 |
+| --- | --- |
+| Historical receipt review plan | `1883f27656e802b549bcf262ab4740f280170a932478233136c819a26107d557` |
+| Historical receipt review report | `efc3358f8978545f8b49b61a48844d9564ea847311307b3585f72a030e58cdd8` |
+| Acquired private collection | `526cefda62c2ae402c108369ea8387651a52326f919bbec09a3fc85e8f3cc9d4` |
+| Native release-claim observation | `c4363ac3cbb2bdca135918f66be7089298aec0f74e9dd6a668dc1957a006cd3d` |
+
+The exact six independently retained archive byte pins matched
+the original 1,154,239 archive bytes. All six observed native release
+identity claims are complete and consistent within their two
+profiles; no independent approval of those claims is established.
+Both application source receipts and all three minimized pytest
+receipts reconciled to the actual original native checkout.
+The 544 selected application source paths and 451 tracked test
+paths reproduce their previously observed roster commitments.
+The original required-job metadata reports success. There were
+zero selected receipt-review blockers. Five provider-scope
+blockers remain separate from this receipt integrity result.
+
+The original collection commitment is point-in-time: later
+provider metadata or an expired artifact may produce an adverse
+result or prevent a repeat acquisition. The temporary collection
+from this job was not published. An institution must independently
+retain original inputs for durable offline replay; this job does
+not supply that custody. The native source-audit commitment
+does independently reproduce. Inherited authority flags continue
+to deny broader native combined acceptance, independent execution,
+wheelhouse and source authenticity assertions. The narrow
+original-archive and native source-association observations above
+do not establish those stronger claims.
+
 ## Remaining Stage A obligations
 
 The actual #176 native source audit, #181 native source audit,
@@ -365,9 +405,9 @@ stack accounting and frozen master traceability have now run
 successfully on the exact Git objects, in addition to the prior
 six independently measured #176 CI archive digests. #181 still
 requires its own full exact-attempt CI evidence and separate
-private original acceptance review. The live historical receipt
-workflow is separate and its actual execution status must be
-checked from its own run, not inferred from source success.
+private original acceptance review. The separate historical receipt review has now passed, including
+its own focused tests. Independent release approval and durable
+private original collection custody remain open.
 
 The 13 differing #181 source paths remain explicit review
 obligations. All branch-level, semantic, scientific, clinical,
