@@ -1,0 +1,54 @@
+{
+  "schema": "issue160-observed-supplement-inventory-summary/1",
+  "repository": "KAVentures/clinical-ai-eval",
+  "run_id": 47370062292,
+  "run_attempt": 1,
+  "job_id": 145175687002,
+  "workflow_head_sha": "f028a2fc59bbd8b4e082bb975f409147548b4fab",
+  "inventory_sha256": "8176ba1c32389eea65f03ece2585e331276358564b2f6981a391e7b1a57caaf7",
+  "summary": {
+    "distinct_blob_count": 75,
+    "final_entry_context_count": 60,
+    "nonfinal_entry_context_count": 15,
+    "original_entry_context_count": 0,
+    "preview_state_counts": {
+      "text_available": 75
+    },
+    "review_context_roster_sha256": "8c0ff038d8f8eb7be36e60f07b008f74147964df47c643e113abd62d545c7a30",
+    "review_reason_counts": {
+      "document_claim_review": 9,
+      "historical_nonfinal_content_review": 15,
+      "manual_source_review": 75,
+      "nonordinary_entry_review": 0,
+      "original_or_outside_scope_change": 0,
+      "python_execution_review": 15,
+      "structured_receipt_review": 22,
+      "test_assertion_review": 15,
+      "unavailable_static_observation": 0,
+      "workflow_execution_review": 14
+    },
+    "source_context_count": 75,
+    "static_state_counts": {
+      "document_structure_observed": 9,
+      "json_structure_observed": 22,
+      "python_ast_observed": 30,
+      "workflow_declarations_observed": 14
+    },
+    "unique_blob_bytes_read": 753426
+  },
+  "focused_job_conclusions": [
+    {
+      "python": "3.9",
+      "job_id": 145175687465,
+      "conclusion": "success"
+    },
+    {
+      "python": "3.12",
+      "job_id": 145175687655,
+      "conclusion": "success",
+      "reported_passes": 103
+    }
+  ],
+  "native_job_conclusion": "success",
+  "authority": "provider_log_observation_only"
+}
