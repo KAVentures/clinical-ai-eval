@@ -79,7 +79,7 @@ jobs:
           dest="$RUNNER_TEMP/issue160-fresh"
           # The credential is scoped to this read-only step. Neither
           # candidate build nor disposable installation receives it.
-          gh api --method GET repos/KAVentures/clinical-ai-eval/actions/artifacts/15829156522 > "$dest/artifact.json"
+          gh api --method GET "repos/KAVentures/clinical-ai-eval/actions/runs/47311132909/artifacts?per_page=100&page=1" > "$dest/artifacts.json"
           gh api --method GET repos/KAVentures/clinical-ai-eval/actions/artifacts/15829156522/zip > "$dest/historical.zip"
           python - "$dest" <<'PY'
           from pathlib import Path
@@ -89,9 +89,8 @@ jobs:
           from tools import issue160_fresh_release_rehearsal as review
           root = Path(sys.argv[1])
           spec = review.normalize(gate.read_json("docs/issue160/frozen-fresh-rehearsal-181.json"))
-          metadata = {"artifacts": [gate.read_json(root / "artifact.json")]}
+          metadata = gate.read_json(root / "artifacts.json")
           review._historical(spec, metadata, receipts.archive_bytes(root / "historical.zip"))
-          gate.write_json(root / "artifacts.json", metadata)
           PY
       - name: Build fresh application and resolve two disposable wheelhouses
         working-directory: candidate
