@@ -97,6 +97,7 @@ def test_unselected_failed_execution_remains_visible(prepared, tmp_path):
     assert row["reported_case_count"] is None
     assert p["selected_partial_receipts_reconciled"]
     assert not p["reported_all_required_job_success"]
+    assert "required_job_success_not_observed:test (3.9)" in p["original_full_ci_observation_blockers"]
     assert not p["full_ci_accepted"]
 
 
