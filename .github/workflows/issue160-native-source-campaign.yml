@@ -6,7 +6,9 @@ on:
     paths:
       - .github/workflows/issue160-native-source-campaign.yml
       - tools/issue160_native_source_campaign.py
+      - tools/issue160_native_traceability_campaign.py
       - tests_unit/test_issue160_native_source_campaign.py
+      - tests_unit/test_issue160_native_traceability_campaign.py
       - docs/issue160/frozen-source-campaign-176-181.json
   workflow_dispatch:
 permissions:
@@ -35,7 +37,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev]"
       - name: Exact two-candidate native audit regressions
-        run: python -m pytest -q tests_unit/test_issue160_native_source_campaign.py tests_unit/test_issue160_stack_consolidation.py
+        run: python -m pytest -q tests_unit/test_issue160_native_source_campaign.py tests_unit/test_issue160_native_traceability_campaign.py tests_unit/test_issue160_stack_consolidation.py
   native:
     if: github.ref == 'refs/heads/integration/issue-160-native-source-campaign'
     runs-on: ubuntu-24.04
@@ -109,6 +111,40 @@ jobs:
           assert all(p[key] is False for key in campaign.FLAGS)
           print("ISSUE160_NATIVE_SOURCE_CAMPAIGN_SHA256=" + value["sha256"])
           print("ISSUE160_NATIVE_SOURCE_CAMPAIGN=" + json.dumps(p, sort_keys=True, separators=(",", ":")))
+          PY
+          # Reproduce against the exact successful historical source
+          # campaign pin, not a value selected after reading this run.
+          test "$report_pin" = "cb766c8fb5b11f969f7e28e9c855d91021d17fe73388f4d94458581d45dc415e"
+          trace_pin="$(python -m tools.issue160_native_traceability_campaign freeze \
+            --source-plan-sha256 "$plan_pin" --source-campaign-sha256 "$report_pin" \
+            --checklist-sha256 29212d31fc61e796eb7d85728f2e3ec3c169f0a369d61afb4487da673850d834 \
+            --baseline-mapping-sha256 491973e7e2a7000ffdb1565497739336302c83b8bd0584edc995dbf6c58475fc \
+            --baseline-capability-spec-sha256 38bdfcbba6ee708d1a5304fdb8cb1f621f4b99a4ae530d220e423351f7d8da7c \
+            --confirm-private-custody --output "$dest/trace-plan.json")"
+          trace_args=(
+            --plan "$dest/trace-plan.json" --plan-sha256 "$trace_pin"
+            --source-plan "$dest/plan.json" --checklist docs/issue_160_master_checklist.json
+            --mapping docs/issue_160_master_requirement_map.json
+            --capability-spec docs/issue_160_release_capability_spec.json
+            --previous-repository ../previous --current-repository ../current
+            --confirm-private-custody
+          )
+          trace_report_pin="$(python -m tools.issue160_native_traceability_campaign capture "${trace_args[@]}" --output "$dest/trace.json")"
+          python -m tools.issue160_native_traceability_campaign verify "${trace_args[@]}" \
+            --report "$dest/trace.json" --report-sha256 "$trace_report_pin" --output "$dest/trace-replayed.json"
+          cmp "$dest/trace.json" "$dest/trace-replayed.json"
+          python - "$dest/trace.json" <<'PY'
+          import json, sys
+          from tools import issue160_integration_gate as gate
+          from tools import issue160_native_traceability_campaign as trace
+          value = gate.read_json(sys.argv[1])
+          p = gate.open_envelope(value, trace.REPORT, value["sha256"])
+          assert all(p[key] is False for key in trace.FLAGS)
+          summary = {k: v for k, v in p.items() if k not in ("previous", "current", "comparison")}
+          for name in ("previous", "current", "comparison"):
+              summary[name] = {k: v for k, v in p[name].items() if k not in ("requirements", "capabilities", "review_waves")}
+          print("ISSUE160_NATIVE_TRACEABILITY_SHA256=" + value["sha256"])
+          print("ISSUE160_NATIVE_TRACEABILITY=" + json.dumps(summary, sort_keys=True, separators=(",", ":")))
           PY
       # No artifact publication, no candidate code execution from either
       # frozen checkout, no provider archive acquisition, no merge.
