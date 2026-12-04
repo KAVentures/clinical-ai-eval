@@ -1,0 +1,97 @@
+name: Issue 160 commit scope replay
+on:
+  push:
+    branches:
+      - integration/issue-160-commit-scope-replay
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: issue160-commit-scope-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  focused:
+    if: github.ref == 'refs/heads/integration/issue-160-commit-scope-replay'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -e ".[dev]"
+      - run: python -m pytest -q tests_unit/test_issue160_commit_scope_review.py tests_unit/test_issue160_additive_supplement_review.py
+  native:
+    if: github.ref == 'refs/heads/integration/issue-160-commit-scope-replay'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: review-tooling
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 953cf69b7b109a80747b7bf9040bab9f0120851e
+          path: baseline
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 501b832e2177601439fb8f94aabd25ada1292d8f
+          path: supplements
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Replay every frozen supplemental commit without executing historical source
+        working-directory: review-tooling
+        run: |
+          set -euo pipefail
+          umask 077
+          dest="$(mktemp -d "$RUNNER_TEMP/issue160-commit-scope.XXXXXXXX")"
+          trap 'rm -rf "$dest"' EXIT
+          test "$(git -C ../baseline rev-parse HEAD)" = "953cf69b7b109a80747b7bf9040bab9f0120851e"
+          test "$(git -C ../supplements rev-parse HEAD)" = "501b832e2177601439fb8f94aabd25ada1292d8f"
+          spec="docs/issue160/frozen-additive-supplements-181-185.json"
+          test "$(git hash-object "$spec")" = "fd105e8c1efcde11012dea398e8b19fa1f957552"
+          spec_pin="$(python -B - "$spec" <<'PY'
+          import sys
+          from tools import issue160_integration_gate as gate
+          from tools import issue160_additive_supplement_review as review
+          print(gate.digest(review.normalize(gate.read_json(sys.argv[1]))))
+          PY
+          )"
+          plan_pin="$(python -B -m tools.issue160_additive_supplement_review freeze --spec "$spec" \
+            --spec-sha256 "$spec_pin" --confirm-private-custody --output "$dest/plan.json")"
+          common=(--plan "$dest/plan.json" --plan-sha256 "$plan_pin" --baseline-repository ../baseline
+                  --supplement-repository ../supplements --confirm-private-custody)
+          pin="$(python -B -m tools.issue160_commit_scope_review capture "${common[@]}" --output "$dest/report.json")"
+          python -B -m tools.issue160_commit_scope_review verify "${common[@]}" --report "$dest/report.json" \
+            --report-sha256 "$pin" --output "$dest/replayed.json"
+          cmp "$dest/report.json" "$dest/replayed.json"
+          python -B - "$dest/report.json" "$pin" <<'PY'
+          import sys
+          from tools import issue160_integration_gate as gate
+          from tools import issue160_commit_scope_review as review
+          from tools import issue160_additive_supplement_review as boundary
+          value = gate.read_json(sys.argv[1])
+          p = gate.open_envelope(value, review.REPORT, sys.argv[2])
+          assert p["commit_count"] == 75
+          assert all(p[key] is False for key in boundary.FLAGS)
+          keys = ("commit_count", "changed_path_count", "change_event_count",
+                  "classification_counts", "baseline_preservation_blockers",
+                  "boundary_hidden_path_occurrence_count", "net_unchanged_path_count",
+                  "original_preserved_at_every_selected_commit",
+                  "all_commit_events_within_declared_scope", "boundary_report_sha256",
+                  "commit_roster_sha256", "event_roster_sha256", "path_roster_sha256")
+          print("ISSUE160_COMMIT_SCOPE_SHA256=" + value["sha256"])
+          print("ISSUE160_COMMIT_SCOPE_SUMMARY=" + gate.canonical({key: p[key] for key in keys}).decode("ascii"))
+          PY
