@@ -458,9 +458,31 @@ toolchain and wheelhouse bytes under the approved release
 procedure if stronger reproducibility and durable replay are
 required.
 
-The dedicated prospective controlled build job is separate from
-the previous fresh-release result; check its own execution and
-observation status before claiming any measured success.
+### Actual controlled build result
+
+The dedicated [workflow 47319830679](https://github.com/KAVentures/clinical-ai-eval/actions/runs/47319830679)
+passed all three jobs, including focused Python 3.9 and 3.12
+and the two-build experiment. Both builds produced exactly
+1,826,981 bytes with identical SHA-256, 550 identical logical
+members, identical member order and selected ZIP metadata, and
+544 exact selected source blobs. No logical member was added,
+removed or changed. The actual source date epoch was 1796378155;
+six installed build distributions were observed.
+
+| Commitment | SHA-256 |
+| --- | --- |
+| Report | `9b6aca56b2dbbee0deaf20463f35d2e7d809cb3050eebec7eb0db518dc4625bd` |
+| Plan | `a87ea6b93a6d88bdea88983b6a9eef4727edc6926b25c856f5276cd65c9d01fe` |
+| Observed environment | `b84b5c67d9de3f2d4a49ddcb20261ebf7be78e72a6dde2207562b80a82241761` |
+| Both measured wheel archives | `f82f80bc8db53aa7bf0a57781244dbd5b91909bfa51ecafe9ed05a2908fb795b` |
+| Both member rosters | `15584c4b29892f1d8f194a3db599eaf67e730fea86c991766675ad2020bc2fba` |
+| Both selected ZIP metadata observations | `126c746da5891a33cf32beddf47f47f179ec53b2f0aacac801cba087d085b3f3` |
+
+This is exact observed archive reproduction with one toolchain
+in one workflow, not historical wheel recovery. The build toolchain
+bytes were not independently verified. Cross-environment and
+cross-run reproducibility, independent approval and durable custody
+remain separate obligations.
 
 ## Remaining Stage A requirements
 
