@@ -4,26 +4,41 @@ import copy
 import pytest
 
 from tools import issue160_exact_review_dossier as dossier
+from tools import issue160_dependency_branch_audit as audit
+from tools import issue160_main_consolidation as consolidation
 from tools import issue160_historical_contract_rehearsal as historical
 from tools import issue160_integration_gate as gate
-from tests_unit.test_issue160_main_consolidation import prepared, ready, run
+from tests_unit.test_issue160_main_consolidation import prepared, ready, run, git, listing
 
 
 @pytest.fixture
 def exact(prepared):
     root, scope, target, _, _ = prepared
-    observed = run(prepared)["payload"]
+    scope = copy.deepcopy(scope)
     prior = scope["prior_candidate"]["target"]
-    # The synthetic fixture has no original test file. The contract
-    # declaration is only used for source-free navigation in this test;
-    # the historical execution tool separately verifies original blobs.
+    # Model a distinct historical PR head with identical tree contents.
+    # This avoids accidentally using the prior candidate as its own test
+    # source while preserving the original fixture's path denominator.
+    git(root, "checkout", "-b", "historical-contract", prior["head_sha"])
+    git(root, "commit", "--allow-empty", "-m", "distinct original contract head")
+    original_head = git(root, "rev-parse", "HEAD")
+    git(root, "checkout", "new-main")
+    scope["observed_open_prs"][0]["head_commit"] = original_head
+    roster = scope["prior_candidate"]["roster"]
+    roster["branches"][0]["head_commit"] = original_head
+    scope["prior_roster_sha256"] = audit.pin_roster(roster)
+    scope["prior_audit_sha256"] = audit.capture(root, roster, scope["prior_roster_sha256"])["sha256"]
+    scope = consolidation.normalize_scope(scope)
+    main_plan = consolidation.freeze(scope, gate.digest(scope), target, authorized=True)
+    observed = run((root, scope, target, main_plan, listing(scope, target)))["payload"]
+    original_test = gate.Git(root).tree(original_head)["tests_unit/test_original.py"]["oid"]
     h = {
         "schema": historical.SPEC, "repository": scope["repository"], "issue": 160,
         "candidate": {**{k: prior[k] for k in
                           ("pr_number", "base_sha", "head_sha", "checkout_sha", "checkout_tree_sha")},
                       "checkout_complete_tree_sha256": gate._tree_digest(gate.Git(root).tree(prior["checkout_sha"]))},
         "cases": [{"dependency_pr": 162, "original_head": scope["observed_open_prs"][0]["head_commit"],
-                   "selected_tests": [{"path": "tests_unit/test_original.py", "blob_oid": "a" * 40}]}],
+                   "selected_tests": [{"path": "tests_unit/test_original.py", "blob_oid": original_test}]}],
     }
     spec = dossier.normalize({
         "schema": dossier.SPEC, "scope": scope, "target": target,
