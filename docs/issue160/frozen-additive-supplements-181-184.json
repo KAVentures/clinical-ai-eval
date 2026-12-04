@@ -1,0 +1,30 @@
+{
+  "schema": "issue160-additive-supplement-spec/1",
+  "repository": "KAVentures/clinical-ai-eval",
+  "issue": 160,
+  "baseline": {
+    "pr_number": 181,
+    "base_sha": "ddeef492d45fbdde9c625ad803105db2854bedf5",
+    "head_sha": "64fb0bf04351b2866a38e3362308f2abb1ba50a8",
+    "checkout_sha": "953cf69b7b109a80747b7bf9040bab9f0120851e",
+    "checkout_tree_sha": "732d68197b2e6740b716a4acb63844b30553f598",
+    "checkout_complete_tree_sha256": "c8f7d5d2d61ff6ea4bb66e43bbef872e3477d5b151a5846a026c27d35fe0efc9"
+  },
+  "supplements": [
+    {
+      "pr_number": 182,
+      "base_sha": "64fb0bf04351b2866a38e3362308f2abb1ba50a8",
+      "head_sha": "0e5076d4836aa37e17047eb7398c83221c9f94e1"
+    },
+    {
+      "pr_number": 183,
+      "base_sha": "0e5076d4836aa37e17047eb7398c83221c9f94e1",
+      "head_sha": "2f04e843c6ff362dc2e27ab1203281fd9268c1e2"
+    },
+    {
+      "pr_number": 184,
+      "base_sha": "2f04e843c6ff362dc2e27ab1203281fd9268c1e2",
+      "head_sha": "519bd45c39559144f70450736f095faffd078ede"
+    }
+  ]
+}

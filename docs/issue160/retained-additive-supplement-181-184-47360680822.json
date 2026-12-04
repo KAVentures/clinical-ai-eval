@@ -1,0 +1,210 @@
+{
+  "schema": "issue160-additive-supplement-review/1",
+  "payload": {
+    "all_declared_supplements_observed_additive_only": false,
+    "baseline_head_checkout_delta": {
+      "after_leaf_count": 1394,
+      "after_tree_sha256": "c8f7d5d2d61ff6ea4bb66e43bbef872e3477d5b151a5846a026c27d35fe0efc9",
+      "all_changes_within_declared_additive_scope": false,
+      "before_leaf_count": 1394,
+      "before_tree_sha256": "c8f7d5d2d61ff6ea4bb66e43bbef872e3477d5b151a5846a026c27d35fe0efc9",
+      "change_category_counts": {
+        "operator_documentation": 0,
+        "outside_declared_supplement_scope": 0,
+        "retained_specification_or_observation": 0,
+        "review_test": 0,
+        "review_tool": 0,
+        "review_workflow": 0
+      },
+      "change_counts": {
+        "added": 0,
+        "modified": 0,
+        "removed": 0
+      },
+      "change_roster_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "changed_path_count": 0,
+      "existing_entries_preserved": true,
+      "outside_additive_scope_count": 0,
+      "unchanged_existing_entry_count": 1394
+    },
+    "baseline_head_tree_matches_tested_checkout": true,
+    "baseline_merge_identity": {
+      "commit": "953cf69b7b109a80747b7bf9040bab9f0120851e",
+      "parents": [
+        "ddeef492d45fbdde9c625ad803105db2854bedf5",
+        "64fb0bf04351b2866a38e3362308f2abb1ba50a8"
+      ],
+      "tree": "732d68197b2e6740b716a4acb63844b30553f598"
+    },
+    "baseline_pr_number": 181,
+    "baseline_preservation_blockers": [],
+    "clinical_qualification_established": false,
+    "closed_requirement_count": 0,
+    "cumulative_observation": {
+      "after_leaf_count": 1441,
+      "after_tree_sha256": "fa8c2cfbe2b221405e6df0c35c03412c79e00ab9cfe422445df8394a2b4a451d",
+      "all_changes_within_declared_additive_scope": true,
+      "before_leaf_count": 1394,
+      "before_tree_sha256": "c8f7d5d2d61ff6ea4bb66e43bbef872e3477d5b151a5846a026c27d35fe0efc9",
+      "change_category_counts": {
+        "operator_documentation": 3,
+        "outside_declared_supplement_scope": 0,
+        "retained_specification_or_observation": 16,
+        "review_test": 10,
+        "review_tool": 10,
+        "review_workflow": 8
+      },
+      "change_counts": {
+        "added": 47,
+        "modified": 0,
+        "removed": 0
+      },
+      "change_roster_sha256": "5f873cb6f9222aff8827b4a4176968303504a15541285f05cadb40b622480f59",
+      "changed_path_count": 47,
+      "existing_entries_preserved": true,
+      "outside_additive_scope_count": 0,
+      "unchanged_existing_entry_count": 1394
+    },
+    "deployment_authorized": false,
+    "independent_review_required": true,
+    "intermediate_changed_path_count": 47,
+    "intermediate_changed_path_not_in_final_delta_count": 0,
+    "intermediate_changed_path_not_in_final_delta_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "limitations": [
+      "Exact native Git objects, original merge parents, ordered supplemental ancestry and complete tree deltas are checked.",
+      "All existing baseline entries and each intermediate boundary are checked; a reverted intermediate change remains visible.",
+      "A revision to an ordinary supplemental file introduced earlier in the stack is distinguished from a change to an original baseline entry.",
+      "The named path classes are a narrow developer-declared scope, not semantic safety or file-content approval.",
+      "Additive scripts, tests, documentation or workflows can alter behavior when executed and require independent review.",
+      "The supplemental heads are not the original CI checkout; original CI evidence is never transferred to them.",
+      "The declared PR list is not a provider roster or resolution of its unclassified entries.",
+      "No review, release, clinical, deployment, merge or supersession authority is established."
+    ],
+    "merge_authorized": false,
+    "original_baseline_preserved_with_only_declared_supplement_additions_or_revisions": true,
+    "original_ci_transferred_to_supplements": false,
+    "plan_sha256": "9a2a85befe5cf77b09fabeecdb784a830045306232aed2231e29c1cec67d0cbc",
+    "private_custody_required": true,
+    "provider_listing_completeness_established": false,
+    "provider_scope_resolution_established": false,
+    "release_authorized": false,
+    "scope_blockers": [
+      "supplement_outside_declared_additive_scope:184"
+    ],
+    "source_code_execution_independently_verified": false,
+    "spec_sha256": "094a756e82a34abaf0a5d2f1faec6effbd825df451fa865d7d8867f937bb321b",
+    "supersession_authorized": false,
+    "supplement_count": 3,
+    "supplement_full_ci_verified": false,
+    "supplement_observations": [
+      {
+        "base_is_ancestor_of_head": true,
+        "base_sha": "64fb0bf04351b2866a38e3362308f2abb1ba50a8",
+        "earlier_supplement_file_revision_count": 0,
+        "earlier_supplement_file_revision_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "head_sha": "0e5076d4836aa37e17047eb7398c83221c9f94e1",
+        "nonadditive_change_outside_earlier_supplement_count": 0,
+        "original_baseline_entries_touched": 0,
+        "pr_number": 182,
+        "source_observation": {
+          "after_leaf_count": 1405,
+          "after_tree_sha256": "9435c8d6d1244e5fdc7143532353ac2e5dcbcab5fa398512d12d006d19ac6ee6",
+          "all_changes_within_declared_additive_scope": true,
+          "before_leaf_count": 1394,
+          "before_tree_sha256": "c8f7d5d2d61ff6ea4bb66e43bbef872e3477d5b151a5846a026c27d35fe0efc9",
+          "change_category_counts": {
+            "operator_documentation": 1,
+            "outside_declared_supplement_scope": 0,
+            "retained_specification_or_observation": 2,
+            "review_test": 3,
+            "review_tool": 3,
+            "review_workflow": 2
+          },
+          "change_counts": {
+            "added": 11,
+            "modified": 0,
+            "removed": 0
+          },
+          "change_roster_sha256": "19a049a0c04d82654808b4a00f468dd09c3b61c5897257e48471edadd50b54ea",
+          "changed_path_count": 11,
+          "existing_entries_preserved": true,
+          "outside_additive_scope_count": 0,
+          "unchanged_existing_entry_count": 1394
+        }
+      },
+      {
+        "base_is_ancestor_of_head": true,
+        "base_sha": "0e5076d4836aa37e17047eb7398c83221c9f94e1",
+        "earlier_supplement_file_revision_count": 0,
+        "earlier_supplement_file_revision_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "head_sha": "2f04e843c6ff362dc2e27ab1203281fd9268c1e2",
+        "nonadditive_change_outside_earlier_supplement_count": 0,
+        "original_baseline_entries_touched": 0,
+        "pr_number": 183,
+        "source_observation": {
+          "after_leaf_count": 1417,
+          "after_tree_sha256": "bf6a7700dc08d7b71249e7cefd152bd84c7904eb43cd641e762f324ad308426d",
+          "all_changes_within_declared_additive_scope": true,
+          "before_leaf_count": 1405,
+          "before_tree_sha256": "9435c8d6d1244e5fdc7143532353ac2e5dcbcab5fa398512d12d006d19ac6ee6",
+          "change_category_counts": {
+            "operator_documentation": 1,
+            "outside_declared_supplement_scope": 0,
+            "retained_specification_or_observation": 2,
+            "review_test": 3,
+            "review_tool": 3,
+            "review_workflow": 3
+          },
+          "change_counts": {
+            "added": 12,
+            "modified": 0,
+            "removed": 0
+          },
+          "change_roster_sha256": "8cacb55b430e623c1d068a5cca4c980883651e24c7cdbafe88272f48b0823beb",
+          "changed_path_count": 12,
+          "existing_entries_preserved": true,
+          "outside_additive_scope_count": 0,
+          "unchanged_existing_entry_count": 1405
+        }
+      },
+      {
+        "base_is_ancestor_of_head": true,
+        "base_sha": "2f04e843c6ff362dc2e27ab1203281fd9268c1e2",
+        "earlier_supplement_file_revision_count": 1,
+        "earlier_supplement_file_revision_sha256": "e284569662ab38706283ad1d78ad2cd0d33c3406958cb92037f707ae025fffe6",
+        "head_sha": "519bd45c39559144f70450736f095faffd078ede",
+        "nonadditive_change_outside_earlier_supplement_count": 0,
+        "original_baseline_entries_touched": 0,
+        "pr_number": 184,
+        "source_observation": {
+          "after_leaf_count": 1441,
+          "after_tree_sha256": "fa8c2cfbe2b221405e6df0c35c03412c79e00ab9cfe422445df8394a2b4a451d",
+          "all_changes_within_declared_additive_scope": false,
+          "before_leaf_count": 1417,
+          "before_tree_sha256": "bf6a7700dc08d7b71249e7cefd152bd84c7904eb43cd641e762f324ad308426d",
+          "change_category_counts": {
+            "operator_documentation": 2,
+            "outside_declared_supplement_scope": 0,
+            "retained_specification_or_observation": 12,
+            "review_test": 4,
+            "review_tool": 4,
+            "review_workflow": 3
+          },
+          "change_counts": {
+            "added": 24,
+            "modified": 1,
+            "removed": 0
+          },
+          "change_roster_sha256": "6f3bc3bd27a746cad657962de545ce1a5eb818cb01d27207c175c11aebb2d3f4",
+          "changed_path_count": 25,
+          "existing_entries_preserved": false,
+          "outside_additive_scope_count": 1,
+          "unchanged_existing_entry_count": 1416
+        }
+      }
+    ],
+    "supplement_semantics_verified": false,
+    "supplements_independently_approved": false
+  },
+  "sha256": "4cc74217b755b00ff287cca25e82bbfc98ed42993d41136a69c14af8d361a00c"
+}
