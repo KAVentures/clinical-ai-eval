@@ -134,7 +134,14 @@ def capture(repository, directory, plan, plan_pin, ci_plan, roster, *, authorize
     tests, paths = receipts._test_rows(tree, tree_pin, identity, selected, after["artifacts"], after["jobs"])
     apps = [{k: v for k, v in row.items() if k != "observed_release_id"} for row in apps]
     blockers = list(q["identity_reconciliation_blockers"])
-    blockers.extend("original_ci:" + label for label in q["original_ci_observation_blockers"])
+    # Keep the canonical full-CI blockers verbatim in a separate field.
+    # Only overall workflow completion and explicitly unselected pytest
+    # job completion are outside the selected receipt reconciliation.
+    original_ci_blockers = list(q["original_ci_observation_blockers"])
+    outside_selected = {"workflow_success_not_observed"}
+    outside_selected.update("required_job_success_not_observed:" + tested.job_name(version)
+        for version in tested.VERSIONS if "pytest-" + version + ".zip" not in selected)
+    blockers.extend("original_ci:" + label for label in original_ci_blockers if label not in outside_selected)
     for row in apps:
         if row["source_roster_matches_pinned_tree"] is not True:
             blockers.append("application_source_roster_unavailable:" + row["profile"])
@@ -175,6 +182,7 @@ def capture(repository, directory, plan, plan_pin, ci_plan, roster, *, authorize
         "reported_all_required_job_success": retained_payload["current_required_job_success_observed"],
         "provider_scope_blocker_count": len(q["provider_scope_blockers"]),
         "provider_scope_blockers_remain": bool(q["provider_scope_blockers"]),
+        "original_full_ci_observation_blockers": original_ci_blockers,
         "selected_receipt_review_blockers": blockers,
         "selected_partial_receipts_reconciled": not blockers,
         "full_original_receipt_review_required_separately": True,
