@@ -112,7 +112,15 @@ def _inventory(data):
         body+="<h3>Diagnostic imaging study "+esc(row["id"])+"</h3><p>"+esc(row["state"])+" · "+esc(row.get("n_cases","unavailable"))+" cases; experimental evidence only.</p>"
     for row in data.get("diagnostic_imaging_reference_reviews",[]):
         body+="<h3>Independent imaging reference review "+esc(row["id"])+"</h3><p>"+esc(row["state"])+" · "+esc(row.get("n_primary_locked","unavailable"))+" primary reviews locked.</p>"
-    if not any(data.get(k,[]) for k in ("assessments","reviews","pilots","schedules","experimental_research_programmes","buyer_risk_protocols","synthetic_fhir_assessments","synthetic_hl7_assessments","synthetic_image_text_assessments","diagnostic_imaging_studies","diagnostic_imaging_reference_reviews","unified_assessment_programmes","synthetic_rag_rehearsals","rag_grounding_studies","matched_version_regressions","mixed_evaluation_programmes","unified_assessment_successors","hospital_referral_policies")):
+    for released in data.get("protected_research_publications",[]):
+        body+="<h3>Explicitly released protected research metadata</h3><p>"+esc(released["state"])+"</p>"
+        projection=released["projection"]
+        if projection is not None:
+            body+="<p>Candidate "+esc(projection["vendor_id"])+" · Version "+esc(projection["target_version"])+" · "+esc(projection["provenance"])+"</p>"
+            body+="<p>"+esc(projection["job_count"])+" computation jobs; not a patient count or safety verdict.</p>"
+            body+="<ul>"+"".join("<li>"+esc(k)+": "+esc(v)+"</li>" for k,v in sorted(projection["computation_counts"].items()))+"</ul>"
+        body+="<p>Supplementary metadata only. No clinical or deployment approval.</p>"
+    if not any(data.get(k,[]) for k in ("protected_research_publications","lifecycle_monitors","monitor_version_handoffs","assessments","reviews","pilots","schedules","experimental_research_programmes","buyer_risk_protocols","synthetic_fhir_assessments","synthetic_hl7_assessments","synthetic_image_text_assessments","diagnostic_imaging_studies","diagnostic_imaging_reference_reviews","unified_assessment_programmes","synthetic_rag_rehearsals","rag_grounding_studies","matched_version_regressions","mixed_evaluation_programmes","unified_assessment_successors","hospital_referral_policies")):
         body+="<p>No lifecycle evidence recorded.</p>"
     return body+"</section>"
 

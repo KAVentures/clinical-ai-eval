@@ -1,0 +1,470 @@
+"""Read-only exact Git content gate for Clinical AI Eval issue #160.
+
+This is a release-engineering check, not clinical evidence, security review,
+CI attestation or authorization to merge/deploy. Use a trusted local Git
+checkout containing independently pinned commits. No checkout, fetch, merge,
+submodule initialization, repository hooks or candidate code execution occurs.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+PLAN = "issue160-integration-content-plan/1"
+RESOLUTIONS = "issue160-integration-resolutions/1"
+REPORT = "issue160-integration-content-report/1"
+MAX_PATHS = 100_000
+MAX_TREE_BYTES = 48 * 1024 * 1024
+MAX_DOC_BYTES = 64 * 1024 * 1024
+MAX_RESOLUTIONS = 10_000
+MAX_PATH_BYTES = 4096
+GIT_TIMEOUT = 90
+MODES = {"100644": "blob", "100755": "blob", "120000": "blob", "160000": "commit"}
+DIGEST = re.compile(r"[0-9a-f]{64}\Z")
+
+
+class GateError(ValueError):
+    """Invalid, unavailable or insufficiently pinned source evidence."""
+
+
+def require(condition, message):
+    if not condition:
+        raise GateError(message)
+
+
+def fields(value, expected):
+    require(isinstance(value, dict) and set(value) == set(expected), "unexpected document fields")
+    return value
+
+
+def canonical(value):
+    try:
+        return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+                          allow_nan=False).encode("ascii")
+    except (ValueError, TypeError, RecursionError) as exc:
+        raise GateError("invalid canonical document") from exc
+
+
+def digest(value):
+    return hashlib.sha256(canonical(value)).hexdigest()
+
+
+def _digest(value):
+    require(isinstance(value, str) and DIGEST.fullmatch(value), "independent SHA-256 pin required")
+    return value
+
+
+def seal(schema, payload):
+    body = {"schema": schema, "payload": payload}
+    return {**body, "sha256": digest(body)}
+
+
+def open_envelope(value, schema, expected):
+    fields(value, ("schema", "payload", "sha256"))
+    require(value["schema"] == schema and value["sha256"] == _digest(expected) and
+            seal(schema, value["payload"]) == value, "document schema or exact digest differs")
+    require(len(canonical(value)) <= MAX_DOC_BYTES, "document exceeds size limit")
+    return value["payload"]
+
+
+def _unique(pairs):
+    out = {}
+    for key, value in pairs:
+        require(key not in out, "duplicate JSON key")
+        out[key] = value
+    return out
+
+
+def _constant(value):
+    raise GateError("nonfinite JSON value refused")
+
+
+def read_json(path):
+    p = Path(path)
+    require(not p.is_symlink() and p.is_file(), "regular JSON file required")
+    fd = os.open(str(p), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) |
+                 getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
+    with os.fdopen(fd, "rb") as handle:
+        require(stat.S_ISREG(os.fstat(handle.fileno()).st_mode), "regular JSON file required")
+        raw = handle.read(MAX_DOC_BYTES + 1)
+    require(len(raw) <= MAX_DOC_BYTES, "JSON file exceeds limit")
+    try:
+        return json.loads(raw.decode("utf-8"), object_pairs_hook=_unique, parse_constant=_constant)
+    except (ValueError, UnicodeError, RecursionError) as exc:
+        raise GateError("invalid JSON input") from exc
+
+
+def write_json(path, value):
+    """Publish a fully written exclusive receipt without replacing another file."""
+    p = Path(path).absolute()
+    require(not p.exists() and not p.is_symlink() and p.parent.is_dir(), "new output file required")
+    raw = canonical(value) + b"\n"
+    require(len(raw) <= MAX_DOC_BYTES, "output document exceeds limit")
+    fd, temporary = tempfile.mkstemp(prefix=".issue160-gate-", dir=str(p.parent))
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(raw)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.link(temporary, p)
+    finally:
+        os.unlink(temporary)
+
+
+def _oid(value, object_format):
+    size = {"sha1": 40, "sha256": 64}.get(object_format)
+    require(size is not None and isinstance(value, str) and
+            len(value) == size and all(ch in "0123456789abcdef" for ch in value),
+            "full pinned Git object ID required")
+    return value
+
+
+def _path(value):
+    try:
+        size = len(value.encode("utf-8")) if isinstance(value, str) else 0
+    except UnicodeError as exc:
+        raise GateError("unsupported Git path encoding") from exc
+    require(isinstance(value, str) and bool(value) and size <= MAX_PATH_BYTES and
+            not any(ord(ch) < 32 or ord(ch) == 127 for ch in value) and "\\" not in value,
+            "unsupported Git path")
+    parts = value.split("/")
+    require(all(p not in ("", ".", "..") and p.casefold() != ".git" for p in parts),
+            "unsafe Git path")
+    return value
+
+
+def _entry(value, object_format):
+    if value is None:
+        return None
+    fields(value, ("mode", "type", "oid"))
+    require(value["mode"] in MODES and MODES[value["mode"]] == value["type"], "invalid Git tree mode/type")
+    _oid(value["oid"], object_format)
+    return dict(value)
+
+
+def _paths(entries):
+    # Flat Git trees cannot simultaneously contain a blob/gitlink and any
+    # descendant path. Cross-branch file/directory conflicts are explicit.
+    leaves = set(entries)
+    for path in leaves:
+        parts = path.split("/")
+        for i in range(1, len(parts)):
+            prefix = "/".join(parts[:i])
+            if prefix in leaves:
+                yield prefix, path
+
+
+def _tree(entries, object_format):
+    require(isinstance(entries, dict) and len(entries) <= MAX_PATHS, "Git tree path limit exceeded")
+    out = {_path(path): _entry(value, object_format) for path, value in entries.items()}
+    require(all(v is not None for v in out.values()) and not any(_paths(out)), "invalid flat Git tree")
+    return out
+
+
+def _tree_digest(entries):
+    return digest([{"path": path, **entries[path]} for path in sorted(entries)])
+
+
+def parse_tree(raw, object_format):
+    require(isinstance(raw, bytes) and len(raw) <= MAX_TREE_BYTES, "Git tree output exceeds limit")
+    require(not raw or raw.endswith(b"\0"), "truncated Git tree output")
+    rows = raw[:-1].split(b"\0") if raw else []
+    require(len(rows) <= MAX_PATHS, "Git tree path limit exceeded")
+    result = {}
+    for row in rows:
+        try:
+            header, raw_path = row.split(b"\t", 1)
+            mode, kind, oid = header.decode("ascii").split(" ")
+            path = _path(raw_path.decode("utf-8"))
+        except (ValueError, UnicodeError) as exc:
+            raise GateError("malformed or unsupported Git tree entry") from exc
+        require(path not in result, "duplicate Git tree path")
+        result[path] = _entry({"mode": mode, "type": kind, "oid": oid}, object_format)
+    return _tree(result, object_format)
+
+
+class Git:
+    """Pinned object reads from a trusted local repository only."""
+    def __init__(self, repository):
+        path = Path(repository).resolve(strict=True)
+        require(path.is_dir(), "existing local Git repository required")
+        self.repository = str(path)
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        self.env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+                        GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0",
+                        GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1",
+                        LC_ALL="C", GIT_PROTOCOL_FROM_USER="0", GIT_ALLOW_PROTOCOL="")
+        self.object_format = self._run("rev-parse", "--show-object-format").decode("ascii").strip()
+        require(self.object_format in ("sha1", "sha256"), "unsupported Git object format")
+
+    def _run(self, *args, allow_one=False):
+        # No shell and no source-controlled script invocation. No remote
+        # protocols or lazy fetch of missing objects. Use trusted Git/OS.
+        command = ["git", "--no-pager", "-c", "core.hooksPath=" + os.devnull,
+                   "-C", self.repository, *args]
+        try:
+            with tempfile.TemporaryFile() as output:
+                result = subprocess.run(command, env=self.env, stdout=output, stderr=subprocess.DEVNULL,
+                                        stdin=subprocess.DEVNULL, timeout=GIT_TIMEOUT, check=False)
+                require(output.tell() <= MAX_TREE_BYTES, "Git command output exceeds limit")
+                output.seek(0)
+                raw = output.read(MAX_TREE_BYTES + 1)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise GateError("local Git object read failed or timed out") from exc
+        if allow_one:
+            require(result.returncode in (0, 1), "Git ancestry check failed")
+            return result.returncode == 0
+        require(result.returncode == 0, "pinned Git object unavailable")
+        return raw
+
+    def commit(self, oid):
+        oid = _oid(oid, self.object_format)
+        require(self._run("cat-file", "-t", oid) == b"commit\n", "exact commit object required")
+        return oid
+
+    def ancestor(self, parent, child):
+        return self._run("merge-base", "--is-ancestor", self.commit(parent), self.commit(child), allow_one=True)
+
+    def tree(self, commit):
+        raw = self._run("ls-tree", "-r", "-z", "--full-tree", self.commit(commit))
+        return parse_tree(raw, self.object_format)
+
+
+def compare(base, integration, protected, object_format):
+    """Exact three-way path classification; never infer semantic equivalence."""
+    base, integration, protected = (_tree(t, object_format) for t in (base, integration, protected))
+    paths = sorted(set(base) | set(integration) | set(protected))
+    require(len(paths) <= MAX_PATHS, "combined Git path limit exceeded")
+    expected = {}
+    changes = []
+    unresolved = set()
+    counts = {"integration_only": 0, "protected_only": 0, "identical_change": 0, "divergent_change": 0}
+    for path in paths:
+        b, i, p = base.get(path), integration.get(path), protected.get(path)
+        if i == b and p == b:
+            selected = b
+        else:
+            if i == p:
+                state, selected = "identical_change", i
+            elif i == b:
+                state, selected = "protected_only", p
+            elif p == b:
+                state, selected = "integration_only", i
+            else:
+                state, selected = "divergent_change", None
+                unresolved.add(path)
+            counts[state] += 1
+            changes.append({"path": path, "state": state, "base": b, "integration": i,
+                            "protected": p, "automatic_expected": selected if state != "divergent_change" else None})
+        if selected is not None:
+            expected[path] = selected
+    # Directory/file conflicts may involve different path names even when
+    # the flat-path deltas are disjoint. Include every involved path.
+    prefix_conflicts = sorted(set(_paths(expected)))
+    for prefix, child in prefix_conflicts:
+        unresolved.update((prefix, child))
+    return {"counts": counts, "changes": changes, "unresolved_paths": sorted(unresolved),
+            "file_directory_conflicts": [{"file": a, "descendant": b} for a, b in prefix_conflicts],
+            "automatic_tree": expected}
+
+
+def plan(repository, base, integration, protected):
+    git = Git(repository)
+    fmt = git.object_format
+    commits = {"base": git.commit(base), "integration": git.commit(integration), "protected": git.commit(protected)}
+    require(git.ancestor(base, integration) and git.ancestor(base, protected),
+            "both branches must descend from the pinned base")
+    trees = {key: git.tree(oid) for key, oid in commits.items()}
+    result = compare(trees["base"], trees["integration"], trees["protected"], fmt)
+    return seal(PLAN, {"object_format": fmt, "commits": commits,
+        "tree_digests": {k: _tree_digest(v) for k, v in trees.items()},
+        "tree_path_counts": {k: len(v) for k, v in trees.items()},
+        "changed_path_counts": result["counts"], "changed_paths": result["changes"],
+        "unresolved_paths": result["unresolved_paths"],
+        "file_directory_conflicts": result["file_directory_conflicts"],
+        "exact_automatic_union_available": not result["unresolved_paths"],
+        "automatic_union_tree_sha256": _tree_digest(result["automatic_tree"]) if not result["unresolved_paths"] else None,
+        "ci_passed": False, "clinical_validation": False, "merge_authorized": False,
+        "deployment_authorized": False})
+
+
+def verify_plan(repository, supplied, expected):
+    p = open_envelope(supplied, PLAN, expected)
+    commits = fields(p["commits"], ("base", "integration", "protected"))
+    rebuilt = plan(repository, commits["base"], commits["integration"], commits["protected"])
+    require(canonical(rebuilt) == canonical(supplied), "pinned source plan does not reproduce")
+    return p
+
+
+def freeze_resolutions(repository, supplied, expected_plan, spec):
+    """Commit explicit externally reviewed deviations; no automatic conflict waiver.
+
+    Each divergent/prefix-conflict path must appear. Additional deviations
+    are allowed only as explicit integration edits with independent basis.
+    The spec is not proof that its external review actually occurred.
+    """
+    p = verify_plan(repository, supplied, expected_plan)
+    fields(spec, ("history_mode", "history_basis_sha256", "rows"))
+    mode = spec["history_mode"]
+    require(mode in ("both_ancestors", "content_only"), "unsupported ancestry mode")
+    if mode == "content_only":
+        _digest(spec["history_basis_sha256"])
+    else:
+        require(spec["history_basis_sha256"] is None, "unexpected ancestry exception basis")
+    rows = spec["rows"]
+    require(isinstance(rows, list) and len(rows) <= MAX_RESOLUTIONS, "resolution count exceeds limit")
+    git = Git(repository)
+    trees = [git.tree(p["commits"][k]) for k in ("base", "integration", "protected")]
+    result = compare(*trees, p["object_format"])
+    automatic = result["automatic_tree"]
+    expected = dict(automatic)
+    unresolved = set(p["unresolved_paths"])
+    seen = set()
+    out = []
+    for row in rows:
+        fields(row, ("path", "expected", "basis_sha256"))
+        path = _path(row["path"])
+        require(path not in seen, "duplicate reviewed resolution path")
+        seen.add(path)
+        entry = _entry(row["expected"], p["object_format"])
+        state = "conflict_resolution" if path in unresolved else "explicit_integration_edit"
+        if state == "explicit_integration_edit":
+            require(entry != automatic.get(path), "redundant resolution for automatic change")
+        if entry is None:
+            expected.pop(path, None)
+        else:
+            expected[path] = entry
+        out.append({"path": path, "expected": entry, "kind": state, "basis_sha256": _digest(row["basis_sha256"])})
+    require(unresolved <= seen, "every conflict requires an explicit reviewed resolution")
+    require(len(expected) <= MAX_PATHS and not any(_paths(expected)),
+            "reviewed resolutions do not define a valid combined Git tree")
+    return seal(RESOLUTIONS, {"plan_sha256": expected_plan, "history_mode": mode,
+        "history_basis_sha256": spec["history_basis_sha256"], "rows": sorted(out, key=lambda x: x["path"]),
+        "external_review_verified_by_software": False, "merge_authorized": False,
+        "clinical_validation": False, "deployment_authorized": False})
+
+
+def _verify_resolutions(repository, supplied, expected_plan, resolutions, expected_resolutions):
+    p = open_envelope(resolutions, RESOLUTIONS, expected_resolutions)
+    require(p["plan_sha256"] == expected_plan, "resolution document belongs to another source plan")
+    spec = {"history_mode": p["history_mode"], "history_basis_sha256": p["history_basis_sha256"],
+            "rows": [{k: row[k] for k in ("path", "expected", "basis_sha256")} for row in p["rows"]]}
+    rebuilt = freeze_resolutions(repository, supplied, expected_plan, spec)
+    require(canonical(rebuilt) == canonical(resolutions), "reviewed resolution document does not reproduce")
+    return p
+
+
+def check(repository, supplied, expected_plan, candidate, resolutions=None, expected_resolutions=None):
+    """Verify exact combined candidate content and report every difference.
+
+    Does not execute tests, import candidate Python, modify a ref or assert
+    that a candidate is safe to deploy. Candidate may be a merge commit or
+    an explicitly reviewed squash/rebase with identical accounted content.
+    """
+    p = verify_plan(repository, supplied, expected_plan)
+    git = Git(repository)
+    candidate = git.commit(candidate)
+    fmt = git.object_format
+    commits = p["commits"]
+    base, integration, protected = (git.tree(commits[k]) for k in ("base", "integration", "protected"))
+    result = compare(base, integration, protected, fmt)
+    unresolved = set(result["unresolved_paths"])
+    expected = dict(result["automatic_tree"])
+    require((resolutions is None) == (expected_resolutions is None), "resolution and independent pin required together")
+    resolution_pin = None
+    if resolutions is None:
+        history_mode = "both_ancestors"
+    else:
+        rp = _verify_resolutions(repository, supplied, expected_plan, resolutions, expected_resolutions)
+        resolution_pin = expected_resolutions
+        history_mode = rp["history_mode"]
+        for row in rp["rows"]:
+            path, selected = row["path"], row["expected"]
+            require(path in unresolved or expected.get(path) != selected, "redundant reviewed integration edit")
+            if selected is None:
+                expected.pop(path, None)
+            else:
+                expected[path] = selected
+            unresolved.discard(path)
+    # A resolved flat-path conflict may still produce an impossible
+    # file/directory tree; never report it as an exact expected union.
+    remaining_prefix = sorted(set(_paths(expected)))
+    actual = git.tree(candidate)
+    differences = []
+    for path in sorted(set(expected) | set(actual) | unresolved):
+        want, have = expected.get(path), actual.get(path)
+        if path in unresolved:
+            reason = "unresolved_source_conflict"
+        elif want == have:
+            continue
+        elif want is None:
+            reason = "unexpected_candidate_path"
+        elif have is None:
+            reason = "missing_candidate_path"
+        else:
+            reason = "candidate_content_or_mode_differs"
+        differences.append({"path": path, "state": reason, "expected": want, "actual": have})
+    ancestors = {k: git.ancestor(oid, candidate) for k, oid in commits.items()}
+    ancestry_ok = ancestors["base"] and (history_mode == "content_only" or
+                                         (ancestors["integration"] and ancestors["protected"]))
+    exact = not differences and not unresolved and not remaining_prefix
+    return seal(REPORT, {"plan_sha256": expected_plan, "resolution_sha256": resolution_pin,
+        "candidate_commit": candidate, "candidate_tree_sha256": _tree_digest(actual),
+        "expected_tree_sha256": _tree_digest(expected) if not unresolved and not remaining_prefix else None,
+        "candidate_path_count": len(actual), "expected_path_count": len(expected),
+        "history_mode": history_mode, "ancestor_checks": ancestors,
+        "required_ancestry_satisfied": ancestry_ok, "remaining_unresolved_paths": sorted(unresolved),
+        "remaining_file_directory_conflicts": [{"file": a, "descendant": b} for a, b in remaining_prefix],
+        "differences": differences, "exact_content_matches": exact,
+        "source_content_gate_passed": exact and ancestry_ok,
+        "candidate_code_executed": False, "full_integration_tests_verified": False,
+        "ci_passed": False, "security_review_verified": False, "clinical_validation": False,
+        "merge_authorized": False, "deployment_authorized": False})
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repository", type=Path, required=True)
+    sub = parser.add_subparsers(dest="command", required=True)
+    for command in ("plan", "resolve", "check"):
+        p = sub.add_parser(command)
+        p.add_argument("--output", type=Path, required=True)
+        if command == "plan":
+            for k in ("base", "integration", "protected"):
+                p.add_argument("--" + k, required=True)
+        else:
+            p.add_argument("--plan", type=Path, required=True)
+            p.add_argument("--plan-sha256", required=True)
+            if command == "resolve":
+                p.add_argument("--spec", type=Path, required=True)
+            else:
+                p.add_argument("--candidate", required=True)
+                p.add_argument("--resolutions", type=Path)
+                p.add_argument("--resolutions-sha256")
+    a = parser.parse_args(argv)
+    try:
+        if a.command == "plan":
+            result = plan(a.repository, a.base, a.integration, a.protected)
+        elif a.command == "resolve":
+            result = freeze_resolutions(a.repository, read_json(a.plan), a.plan_sha256, read_json(a.spec))
+        else:
+            result = check(a.repository, read_json(a.plan), a.plan_sha256, a.candidate,
+                           read_json(a.resolutions) if a.resolutions else None, a.resolutions_sha256)
+        write_json(a.output, result)
+        print(result["sha256"])
+        return 3 if a.command == "check" and not result["payload"]["source_content_gate_passed"] else 0
+    except (GateError, OSError, TypeError, KeyError, AttributeError, ArithmeticError, RecursionError):
+        print("Integration source gate failed; verify exact local commits, independent pins and output path.", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

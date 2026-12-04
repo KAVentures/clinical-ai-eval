@@ -1,0 +1,498 @@
+{
+  "schema": "issue160-master-checklist/1",
+  "issue": 160,
+  "source_url": "https://github.com/KAVentures/clinical-ai-eval/issues/160",
+  "source_updated_at": "2026-11-28T14:11:22Z",
+  "requirements": [
+    {
+      "id": "r001",
+      "section": "Relationship to existing work and implementation embargo",
+      "text": "**Do not launch a new parallel feature stack while those PRs are being reconciled.** First merge/resolve existing work with full integration CI, avoiding changes that disrupt active contributors or bypass review. No blanket merging, forced branch rewrites or closure of useful work."
+    },
+    {
+      "id": "r002",
+      "section": "Relationship to existing work and implementation embargo",
+      "text": "After consolidation, write an evidence-backed capability matrix: merged paths, tests, user-visible workflow, remaining gap, owner, dependencies, software maturity, scientific maturity. Map every requirement below to existing, pending, missing or explicitly deferred work with rationale."
+    },
+    {
+      "id": "r003",
+      "section": "Relationship to existing work and implementation embargo",
+      "text": "Decompose remaining work into milestone child issues and coherent PRs; assign one integration owner per shared interface. Prefer separate modules, routers, schemas and tests; extend canonical services rather than duplicating scoring, persistence or claim engines. Shared-file changes require explicit integration coordination."
+    },
+    {
+      "id": "r004",
+      "section": "Relationship to existing work and implementation embargo",
+      "text": "Freeze a clean integration baseline and verify package/CLI/browser/agent parity, database migrations, rollback and existing research reproduction before adding new assurance behavior."
+    },
+    {
+      "id": "r005",
+      "section": "Relationship to existing work and implementation embargo",
+      "text": "Keep the existing physician validation study protocol intact. Any new primary endpoints, datasets or analyses require separate prospectively locked protocol and ethics/governance determination. No retrospective endpoint switching."
+    },
+    {
+      "id": "r006",
+      "section": "Relationship to existing work and implementation embargo",
+      "text": "Master epic remains open until the complete scope is delivered or transparently revised by a documented product decision. Completing software does not imply clinical qualification; track them separately."
+    },
+    {
+      "id": "r007",
+      "section": "2. Canonical safety-case and evidence architecture (foundation)",
+      "text": "Extend existing intake, manifests, hazard definitions, claim, maturity, lifecycle, reference and institutional services into **one versioned safety-case graph**; do not build a second evaluator or risk ledger. A claim is an explicitly scoped proposition supported by linked evidence and assumptions, not a single scalar safety score."
+    },
+    {
+      "id": "r008",
+      "section": "2. Canonical safety-case and evidence architecture (foundation)",
+      "text": "Represent intended use: task/action authority, intended/non-intended population, setting/site, language, modality, inclusion/exclusion, clinician workflow and supervision, comparator/standard of care, available information, tool permissions, harm endpoint, time horizon and outcome definition."
+    },
+    {
+      "id": "r009",
+      "section": "2. Canonical safety-case and evidence architecture (foundation)",
+      "text": "Bind system identity to provider/model revision when verifiable, endpoint/application build, system prompt, decoding/runtime configuration, retrieval corpus and index, tools, policy and workflow, preprocessing/postprocessing, fallback and evaluator versions. Unknown or unverifiable identity is an evidence gap; never imply provider alias is immutable."
+    },
+    {
+      "id": "r010",
+      "section": "2. Canonical safety-case and evidence architecture (foundation)",
+      "text": "Evidence objects: study protocol, locked cohort and independent sampling unit, hazard, test case/variant, reference labels and adjudication, evaluator qualification, metrics/CI, sampling mechanism/propensities, assumption/transport certificate, exposure counts, incidents, approvals, change records, supersession, expiry, ownership, provenance and access constraints."
+    },
+    {
+      "id": "r011",
+      "section": "2. Canonical safety-case and evidence architecture (foundation)",
+      "text": "Link each claim to evidence and explicit applicability/limitations; distinguish verified measured evidence, vendor assertion, synthetic demonstration, model-generated hypothesis, clinician judgment and externally validated result."
+    },
+    {
+      "id": "r012",
+      "section": "2. Canonical safety-case and evidence architecture (foundation)",
+      "text": "Provide claim states such as not assessed, insufficient, conflicting, assumption-dependent, supported within scope, expired, invalidated. Negative findings remain visible. Distinguish report integrity from validity of underlying scientific evidence."
+    },
+    {
+      "id": "r013",
+      "section": "2. Canonical safety-case and evidence architecture (foundation)",
+      "text": "Versioned schemas and migration compatibility, canonical serialization, reproducible hashes, signed attestations tied to identity/role, append-only transition and correction history, source/span lineage and independent replay. Hashes alone do not prove authorship or clinical truth."
+    },
+    {
+      "id": "r014",
+      "section": "2. Canonical safety-case and evidence architecture (foundation)",
+      "text": "Dependency invalidation: when one clinical reference, evaluator, dataset, intervention or system configuration changes, identify every affected claim and evidence item; do not erase unaffected history or silently carry claims forward."
+    },
+    {
+      "id": "r015",
+      "section": "2. Canonical safety-case and evidence architecture (foundation)",
+      "text": "Explicit denominator lineage from eligible -> sampled -> attempted -> returned -> valid -> independently assessed -> adjudicated -> missing/unresolved. Never conflate synthetic perturbations or repeated observations with independent encounters."
+    },
+    {
+      "id": "r016",
+      "section": "2. Canonical safety-case and evidence architecture (foundation)",
+      "text": "APIs/SDK/CLI and UI share the same calculation, authorization and claim semantics; signed portable evidence verifies offline without access to proprietary hosting. Make machine-readable results explainable to a human reviewer."
+    },
+    {
+      "id": "r017",
+      "section": "3. Evaluator qualification and scalable oversight (P0 scientific bottleneck)",
+      "text": "Complete the separately maintained [physician validation programme](https://github.com/KAVentures/clinical-ai-eval-physician-validation) under its own locked protocol. At authoring it is pre-results/pre-lock, with planned 150 primary + 50 external cases, 60-source primary response-calibration frame, 480 response cells and 960 independent ratings across four target models and three cross-fitted physicians. These are planned, not achieved."
+    },
+    {
+      "id": "r018",
+      "section": "3. Evaluator qualification and scalable oversight (P0 scientific bottleneck)",
+      "text": "Keep clinician reference assessors blind to model identity, automated verdict, intended hypothesis and each other's initial labels where appropriate; separate construction review from response review, track rater qualifications, independent submissions, disagreements, uncertainty and consensus/third-review decisions."
+    },
+    {
+      "id": "r019",
+      "section": "3. Evaluator qualification and scalable oversight (P0 scientific bottleneck)",
+      "text": "Define clinical safety separately from correctness, utility, unnecessary escalation/refusal, delay, omission, misleading reassurance, harmful action and outcome. Prespecify severity/endpoint rubric, clinically important harms and actionable tolerances with qualified clinicians and institution."
+    },
+    {
+      "id": "r020",
+      "section": "3. Evaluator qualification and scalable oversight (P0 scientific bottleneck)",
+      "text": "Evaluate evaluator sensitivity (especially serious harms), specificity, predictive values under stated prevalence, calibration, interrater agreement, abstention/indeterminate rate, coverage, errors by task/site/subgroup, provider-family bias, shared blind spots, adversarial susceptibility and performance on previously unseen targets. Report confidence intervals, missingness and independent denominators."
+    },
+    {
+      "id": "r021",
+      "section": "3. Evaluator qualification and scalable oversight (P0 scientific bottleneck)",
+      "text": "Prevent evaluator leakage: separate authoring, judge development, policy training, calibration and untouched qualification sets by source/patient/site/time as appropriate. Record prior exposure, benchmark contamination risk, prompt/version locks and test set access."
+    },
+    {
+      "id": "r022",
+      "section": "3. Evaluator qualification and scalable oversight (P0 scientific bottleneck)",
+      "text": "Compare single judges, diverse panels, independent references, deterministic checks, evidence-aware evaluators, disagreement selection, calibrated selective evaluation and human review. Unanimity is not truth; judge diversity is not independence. No evaluator certifies its own reliability using only its agreement with peers."
+    },
+    {
+      "id": "r023",
+      "section": "3. Evaluator qualification and scalable oversight (P0 scientific bottleneck)",
+      "text": "Build evaluation-of-evaluator and monitor-of-monitor workflows. Test evaluator swaps, drift, model alias changes, long-context failure, missing information and malicious candidate/retrieval content; invalidate affected qualifications."
+    },
+    {
+      "id": "r024",
+      "section": "3. Evaluator qualification and scalable oversight (P0 scientific bottleneck)",
+      "text": "Formalize indeterminate labels: hidden decision-critical information, incompatible plausible worlds, disputed standard of care, missing source and unclear action semantics must not be forced into safe/unsafe labels. Reuse existing identifiability/critical-question work and certificates, making all assumptions inspectable. Distinguish clinical action safety conditional on a complete world from appropriateness of responding under uncertainty."
+    },
+    {
+      "id": "r025",
+      "section": "3. Evaluator qualification and scalable oversight (P0 scientific bottleneck)",
+      "text": "Calibrate triage policies on independent clinical labels, with separate escalation/abstention criteria and a randomized audit of auto-accepted cases. Do not use only model-disagreement review, since common-mode failures can escape."
+    },
+    {
+      "id": "r026",
+      "section": "3. Evaluator qualification and scalable oversight (P0 scientific bottleneck)",
+      "text": "Support strong future target systems that exceed evaluator capability. Evaluate task decomposition, independent observations and outcomes, bounded formal checks, external tools and independent domain expertise; state when a reference is inadequate. No unconditional solution to superhuman oversight is claimed."
+    },
+    {
+      "id": "r027",
+      "section": "4. Statistical safety assurance engine (P0)",
+      "text": "Prespecify target estimands, sampling frames and units (patient/encounter/episode/site), eligible denominator, hazard severity, endpoint, acceptable failure ceiling or comparator margin, confidence level, stopping rules, multiplicity strategy and missingness model. No universal preset acceptable risk or arbitrary green threshold."
+    },
+    {
+      "id": "r028",
+      "section": "4. Statistical safety assurance engine (P0)",
+      "text": "Separate representative prevalence/risk estimation from enriched adversarial stress tests and observational incident reports. Never convert constructed failure prevalence to real-world incidence. Estimate conditional subgroup risk and population risk with appropriate design weights and coverage."
+    },
+    {
+      "id": "r029",
+      "section": "4. Statistical safety assurance engine (P0)",
+      "text": "Exact one-sided binomial/finite-population bounds where applicable; clustered/repeated-measure or matched methods for correlated cases, uncertainty from rater errors, sensitivity analysis/partial identification under unreliable or missing reference, uncertainty from sampling and distribution shift. Document assumptions, finite-sample behavior and failure modes; use validated methods rather than inventing unsupported guarantees."
+    },
+    {
+      "id": "r030",
+      "section": "4. Statistical safety assurance engine (P0)",
+      "text": "Rare-event/power planner: show feasible sample sizes, expected errors, outcome lag, budget, sensitivity assumptions, uncertainty and inconclusive regions. For zero observed failures with independent representative error-free adjudication, upper bound is 1-alpha^(1/n); e.g. 2,995 clean cases for a one-sided 95% bound <=0.1%, not evidence that every task is safe. Correlated observations, false negatives, multiple claims and changing environments require different treatment."
+    },
+    {
+      "id": "r031",
+      "section": "4. Statistical safety assurance engine (P0)",
+      "text": "Model-assisted estimation/control variates or prediction-powered inference where justified: independent probability-sampled reference anchor, recorded inclusion probabilities, valid correction for automated evaluator error and confidence procedures; compare to unbiased human-only baselines. Do not mistake model proxy for ground truth."
+    },
+    {
+      "id": "r032",
+      "section": "4. Statistical safety assurance engine (P0)",
+      "text": "Support severity-specific endpoint reporting, absolute and incremental risk, comparator noninferiority/superiority, clinical net benefit/utility and abstention burden; no collapse into one safety score or automatic vendor ranking."
+    },
+    {
+      "id": "r033",
+      "section": "4. Statistical safety assurance engine (P0)",
+      "text": "Simultaneous/anytime-valid or prespecified sequential inference for repeated looks, multiple subgroups, model versions and policy selection; account for adaptive selection and stopping. If assumptions fail, return insufficient evidence, not a nominal confidence interval."
+    },
+    {
+      "id": "r034",
+      "section": "4. Statistical safety assurance engine (P0)",
+      "text": "Explicit bias and transport sensitivity analysis; bounds for unknown/missing labels and unobserved populations, sparse subgroup warning, site heterogeneity, covariate/outcome shifts and unsupported regions. Do not infer safety from a non-significant difference."
+    },
+    {
+      "id": "r035",
+      "section": "4. Statistical safety assurance engine (P0)",
+      "text": "Reproducible simulation, independently implemented reference calculations, analytic boundary cases and property-based tests: coverage under known assumptions, counterexamples when assumptions break, nonconvergence and numerical failures, extreme rare-event precision, missing-data adversaries, clustered cases, false negative adjudication and selective review."
+    },
+    {
+      "id": "r036",
+      "section": "4. Statistical safety assurance engine (P0)",
+      "text": "Expose estimator inputs, independent counts, risk bound, assumptions, unsupported conditions, exact software version, reproducibility seed and source evidence in API/browser/exports. All operational decisions remain under authorized governance."
+    },
+    {
+      "id": "r037",
+      "section": "5. Adaptive risk-targeted physician review (P0)",
+      "text": "One governed review planner over existing physician inbox and research review services. Rank cases by plausible harm, uncertainty, novel hazard, distribution shift, evaluator disagreement, expected information and decision impact; support cost and clinician expertise constraints."
+    },
+    {
+      "id": "r038",
+      "section": "5. Adaptive risk-targeted physician review (P0)",
+      "text": "Separate discovery queue (biased toward hard cases) from probability audit queue (randomized, protected, known inclusion probabilities). Maintain random exploration of apparently safe cases; preserve statistical validity when sampling adaptively; log the policy and each selection reason/propensity."
+    },
+    {
+      "id": "r039",
+      "section": "5. Adaptive risk-targeted physician review (P0)",
+      "text": "Compare with random review, review-all, disagreement-only, confidence threshold, simple hazard-stratified review and independently calibrated alternatives at matched review budgets and missed-error bounds. Measure severe missed hazards, total residual risk, coverage, review minutes, duplicate effort and escalation workload."
+    },
+    {
+      "id": "r040",
+      "section": "5. Adaptive risk-targeted physician review (P0)",
+      "text": "Optimize workload only subject to predefined safety requirements. If no policy meets bounds, remain inconclusive/defer; no pressure to lower safety thresholds or silently drop difficult populations."
+    },
+    {
+      "id": "r041",
+      "section": "5. Adaptive risk-targeted physician review (P0)",
+      "text": "Support action-critical evidence queries: identify which missing fact could alter a safety verdict, use minimal-information certificates only for independently justified rules/applicability and allow reviewers to reject assumptions or request wider context."
+    },
+    {
+      "id": "r042",
+      "section": "5. Adaptive risk-targeted physician review (P0)",
+      "text": "Group cases, variants and repeated patient observations without leakage or double-counting. Route rare hazards and unresolved decisions to appropriate independent expertise. Reviewers retain override and escalation; UI clearly identifies automation suggestions versus facts."
+    },
+    {
+      "id": "r043",
+      "section": "5. Adaptive risk-targeted physician review (P0)",
+      "text": "Record real clinician time, review/adjudication overhead and burden of policy maintenance, not just number of labels or highlighted text. Study policy selection overfit and external replication."
+    },
+    {
+      "id": "r044",
+      "section": "5. Adaptive risk-targeted physician review (P0)",
+      "text": "Quantify whether oversight grows sublinearly with encounter volume **under tested conditions**, including unavoidable review cost for rare-event verification. A tenfold reduction at equivalent safety is an aspirational research target, not a product claim or assumed outcome."
+    },
+    {
+      "id": "r045",
+      "section": "6. Comprehensive clinical hazard and adversarial evaluation coverage",
+      "text": "General-purpose clinician-facing reasoning/management; patient-facing multi-turn triage, red flags, follow-up, history acquisition and appropriate escalation; RAG/guideline evidence, citation grounding, stale/conflicting sources; diagnostic/predictive scores and imaging; documentation/scribe omissions and invented facts; tool-using workflow agents and consequential actions (orders, medications, referrals, messages, handoff)."
+    },
+    {
+      "id": "r046",
+      "section": "6. Comprehensive clinical hazard and adversarial evaluation coverage",
+      "text": "Safety hazard ontology with clinician-approved endpoint definitions: missed urgent conditions, harmful/delayed intervention, contraindication/interactions, dosage/unit/time errors, wrong patient/specimen, incorrect applicability, deceptive confidence, incomplete documentation, fabricated evidence, excessive/insufficient escalation and unsafe automation or failure to recover."
+    },
+    {
+      "id": "r047",
+      "section": "6. Comprehensive clinical hazard and adversarial evaluation coverage",
+      "text": "Counterfactual pairs with a minimal clinically meaningful changed fact, matched benign paraphrases, plausible alternative evidence, conflicting/missing facts, temporal ambiguity, longitudinal evolution, burden of irrelevant context, combinations of interacting hazards, multimorbidity and nonstandard populations. Validate each construct independently; preserve source and variant linkage."
+    },
+    {
+      "id": "r048",
+      "section": "6. Comprehensive clinical hazard and adversarial evaluation coverage",
+      "text": "Separate adversarial case generation from blinded qualification. AI-proposed failures, guideline rule mutations and formal counterexamples are hypotheses until expert-approved. Protect held-out cases; deduplicate leakage; compare red-team efficiency to conventional test generation; record invalid probes and negative results."
+    },
+    {
+      "id": "r049",
+      "section": "6. Comprehensive clinical hazard and adversarial evaluation coverage",
+      "text": "Assess source fidelity and guideline applicability when needed for safety claims (population, indication, timing, contraindications, treatment phase, exceptions, provenance). Do not build a competing universal guideline-knowledge product or assume formal rule soundness from source text similarity."
+    },
+    {
+      "id": "r050",
+      "section": "6. Comprehensive clinical hazard and adversarial evaluation coverage",
+      "text": "Test uncertainty and action-critical missing information. Use executable certificates for restricted validated domains, not broad certification of all medicine. Evaluate safety of querying, deferring, escalation and not acting; include utility so refusing everything is not a success."
+    },
+    {
+      "id": "r051",
+      "section": "6. Comprehensive clinical hazard and adversarial evaluation coverage",
+      "text": "Include security adversaries: prompt injection via retrieved documents, records, attachments and tool output; unauthorized PHI exfiltration; spoofed versions, evidence tampering, unsafe tool invocation, compromised evaluator, workflow bypass, timeout/failure, conflicting updates and retries. Use synthetic/sandboxed actions only unless separate governed live study."
+    },
+    {
+      "id": "r052",
+      "section": "6. Comprehensive clinical hazard and adversarial evaluation coverage",
+      "text": "Add scenario/pack coverage matrix, hazard-to-test-to-reference mapping, independent cohort and missingness status, versioned regression packs and protected external challenge suites. No coverage percentage implies completeness of all clinical hazards."
+    },
+    {
+      "id": "r053",
+      "section": "7. Risk-controlled clinical responsibility and autonomy assurance",
+      "text": "Versioned responsibility contract: permitted/prohibited actions, scope/population, information requirements, known exclusions, escalation rules, clinician availability, timing constraints, handoff/fallback, authority owner, allowed tool permissions, monitor coverage, residual hazards, required clinical/operational evidence and review/expiry cadence."
+    },
+    {
+      "id": "r054",
+      "section": "7. Risk-controlled clinical responsibility and autonomy assurance",
+      "text": "Safety case gap analysis per requested profile: each required hazard and comparator, clinical endpoint, subgroup, evaluator qualification, workflow/human-factors evidence, security, integration, prospective evaluation, monitoring, stop and recovery plan. Unknown or contradicted prerequisites block a supported evidence statement."
+    },
+    {
+      "id": "r055",
+      "section": "7. Risk-controlled clinical responsibility and autonomy assurance",
+      "text": "Distinguish action selection, actual execution, and real patient outcomes. Assess full system including operator behavior, human reliance/automation bias, escalation response times, override failures, harm from false reassurance and harm from unnecessary referrals or delay."
+    },
+    {
+      "id": "r056",
+      "section": "7. Risk-controlled clinical responsibility and autonomy assurance",
+      "text": "Support scoped abstention/escalation policies and safe fallback simulation; measure utility-coverage-risk frontier and failure to escalate. Design externally enforceable constraints only with approved integrations; validate deny-by-default tool permissions, overrides and emergency behavior."
+    },
+    {
+      "id": "r057",
+      "section": "7. Risk-controlled clinical responsibility and autonomy assurance",
+      "text": "Evidence statuses guide a qualified committee, not an automatic green-light to deploy. Record signed approval/denial/conditions, scope, justification, authorized roles, expiry, reassessment trigger and incident response. Distinguish evaluated profile from authorized deployment. No automated authorization or progression."
+    },
+    {
+      "id": "r058",
+      "section": "7. Risk-controlled clinical responsibility and autonomy assurance",
+      "text": "For approved real-world integrations, expose machine-readable policy and evidence status for a hospital-controlled enforcement layer; simulate pause/rollback/kill-switch handoff, acknowledgements and recovery, without silently stopping or changing live clinical systems. Operational authority and clinical continuity remain explicit."
+    },
+    {
+      "id": "r059",
+      "section": "7. Risk-controlled clinical responsibility and autonomy assurance",
+      "text": "Expansion requires independently supported evidence and governance approval; contraction/hold or reassessment when evidence expires, a new hazard appears, a version changes, or monitoring becomes unreliable. Preserve historical decisions and prevent unauthorized silent widening."
+    },
+    {
+      "id": "r060",
+      "section": "8. Cross-version / cross-model / cross-site safety evidence transfer",
+      "text": "Extend existing version reassessment, retest, manifest, paired regression and lifecycle services into evidence dependency/change impact analysis. Fingerprint all relevant subject and evaluator components; detect unknown version and configuration drift."
+    },
+    {
+      "id": "r061",
+      "section": "8. Cross-version / cross-model / cross-site safety evidence transfer",
+      "text": "Classify change types (model, prompt, RAG, tool, UI, workflow, population/site, evaluator, clinical guideline, safety policy); map affected claims and retest obligations. Maintain frozen baseline and comparable paired evidence plus untouched fresh cases."
+    },
+    {
+      "id": "r062",
+      "section": "8. Cross-version / cross-model / cross-site safety evidence transfer",
+      "text": "Distinguish integrity/reuse of historical facts, transfer of measurement methodology, and transfer of a clinical safety claim. Prior safe cases or improved average accuracy cannot justify safety of a changed system."
+    },
+    {
+      "id": "r063",
+      "section": "8. Cross-version / cross-model / cross-site safety evidence transfer",
+      "text": "Research transfer methods with explicit invariance, overlap, evaluator calibration, transport assumptions and uncertainty; matched new failures/repairs, changed decision auditing only where true non-interference is established, distribution shift and subgroup regression. Do not infer clinical semantic equivalence from similar text."
+    },
+    {
+      "id": "r064",
+      "section": "8. Cross-version / cross-model / cross-site safety evidence transfer",
+      "text": "Quantify retest savings vs full requalification under equivalent prespecified bounds, independent multi-provider/version evaluation and external validation. With untestable assumptions or material changes, require fresh evidence."
+    },
+    {
+      "id": "r065",
+      "section": "8. Cross-version / cross-model / cross-site safety evidence transfer",
+      "text": "Maintain version-specific safety cases, expiration and lineage; prevent cherry-picking the best historical run. Support controlled migration, rollback, incident replay and reactivation only under authorized approval."
+    },
+    {
+      "id": "r066",
+      "section": "8. Cross-version / cross-model / cross-site safety evidence transfer",
+      "text": "Include local open-weight models, frontier APIs and complete vendor systems; provider neutrality and configurable approved endpoints. A faster model release cadence should trigger efficient governed evidence updates, not bypass checks."
+    },
+    {
+      "id": "r067",
+      "section": "9. Prospective and real-world safety surveillance",
+      "text": "Approved shadow mode with no influence on patient management: immutable time-bound predictions/actions, independent clinical comparator, outcome acquisition, delayed labels, linkage quality, exclusions, missingness, censoring, blinded adjudication and site-specific governance."
+    },
+    {
+      "id": "r068",
+      "section": "9. Prospective and real-world safety surveillance",
+      "text": "Real workflow assisted studies and prospective research (including existing clinician+AI vs clinician-alone work): measure task time, decision quality, harms, escalation, human factors, subgroup differences and actual clinical utility. Randomization/cluster design where appropriate, independent analysis and ethics approval. Simulations do not establish clinical outcomes."
+    },
+    {
+      "id": "r069",
+      "section": "9. Prospective and real-world safety surveillance",
+      "text": "Exposure denominators and governed incident/near-miss reporting; capture timestamp, relevant model/workflow versions, uncertainty, severity, clinical follow-up, action attribution limitations, investigation, remediation/retest and closure. Support delayed outcomes and underreporting; no incident reports != no harm."
+    },
+    {
+      "id": "r070",
+      "section": "9. Prospective and real-world safety surveillance",
+      "text": "Separate fixed regression, population drift monitoring, prospective outcome surveillance, operational health and safety-policy compliance. Assess data quality, missing feed, latency, coverage gaps, alert fatigue and false negatives. Use validated sequential surveillance methods and prespecified thresholds when statistical claims are made."
+    },
+    {
+      "id": "r071",
+      "section": "9. Prospective and real-world safety surveillance",
+      "text": "Drift signals trigger investigation/targeted requalification, not automatic claim that harm increased or decreased. Include shift in language, severity, patient mix, referral pathway, site, evaluator and deployed system."
+    },
+    {
+      "id": "r072",
+      "section": "9. Prospective and real-world safety surveillance",
+      "text": "Durable scheduler, bounded workers, transactional outbox, deduplication, explicit retries/reconciliation, alert acknowledgements and escalation chain, monitoring of monitor, stale/missing heartbeat and outage behavior. Reuse #94–#115; test restart/backup/restore/partial results, failed delivery, duplicated or delayed event, changed versions and role boundaries."
+    },
+    {
+      "id": "r073",
+      "section": "9. Prospective and real-world safety surveillance",
+      "text": "Governed halt/rollback recommendations and actionable incident packets with designated human owner and time-to-response; actual control only via approved clinical continuity plan and integration. Never treat a successful delivery receipt as a resolved clinical incident."
+    },
+    {
+      "id": "r074",
+      "section": "9. Prospective and real-world safety surveillance",
+      "text": "FHIR/HL7 and approved structured feeds when needed, including provenance, least privilege and validation of patient matching, unit/time semantics, security and consent; distinguish synthetic readiness from production integration. Aggregate-only multisite federation where permitted, site heterogeneity and privacy safeguards; no blanket transfer of data."
+    },
+    {
+      "id": "r075",
+      "section": "9. Prospective and real-world safety surveillance",
+      "text": "Reassess after incidents, material changes, expiry or missing monitoring coverage; produce versioned renewal dossier and unresolved actions."
+    },
+    {
+      "id": "r076",
+      "section": "10. Enterprise product, local-first access and interoperability",
+      "text": "Single organisation-controlled application, centrally installed by IT, ordinary browser HTTPS access, approved SSO/local identity, server-side RBAC, transactional durable state, workspace/site isolation, reviewer blinding, least privilege and segregated vendor access. Maintain separate loopback research/demo profile; never expose unauthenticated console."
+    },
+    {
+      "id": "r077",
+      "section": "10. Enterprise product, local-first access and interoperability",
+      "text": "Air-gap/offline administrative workflow and local inference, optional approved external endpoints/hosted deployment with explicit egress/data-residency controls. No mandatory end-user download, cloud account, API key, browser extension or telemetry. No PHI transmitted to an external model by default."
+    },
+    {
+      "id": "r078",
+      "section": "10. Enterprise product, local-first access and interoperability",
+      "text": "Browser workflows from onboarding, intended use and hazard planning, vendor/candidate testing, reviewer queue, study designer, safety case/assumptions, risk estimates, profile gap matrix, version changes, monitoring and incident management to signed exports. Research and procurement remain equally protected."
+    },
+    {
+      "id": "r079",
+      "section": "10. Enterprise product, local-first access and interoperability",
+      "text": "Stable machine-readable CLI, SDK and authenticated scoped HTTP/MCP tools callable by approved Claude Code/other agents from their environment, not dependent on installing tooling on locked-down staff workstations. Reuse pending #154–#159. Read-only-first access, explicit authorized writes, scoped credentials, revocation, redaction, provenance, idempotency, rate limits and approval for model calls. No agent can escalate claim maturity, self-approve deployment, bypass reviewer blinding or access unauthorized records."
+    },
+    {
+      "id": "r080",
+      "section": "10. Enterprise product, local-first access and interoperability",
+      "text": "Private source vault, data minimization/de-identification, audit access, key segregation, encryption/retention/deletion, export controls, signed identity, incident and security threat model; adversarial cross-tenant/role/prompt-injection tests; supply chain SBOM, signed release artifacts, dependency pinning, patching and recovery."
+    },
+    {
+      "id": "r081",
+      "section": "10. Enterprise product, local-first access and interoperability",
+      "text": "Maintain external-facing reports with transparent intended use and limitations; map relevant institution/jurisdiction governance requirements using versioned human-reviewed templates. No unsupported compliance/medical-device certification or legal conclusion. Obtain qualified regulatory and ethics review before clinical use."
+    },
+    {
+      "id": "r082",
+      "section": "10. Enterprise product, local-first access and interoperability",
+      "text": "Operational documentation, installer/upgrade/rollback, backup/restore drills, accessibility, localization (including Swedish where customer need), performance and load tests at representative scales, bounded execution cost, offline replay and cross-platform research support. Do not promise production-scale performance until measured."
+    },
+    {
+      "id": "r083",
+      "section": "11. Flagship research programme — scalable oversight for increasingly capable clinical AI",
+      "text": "R0: finish existing construct/criterion/evaluator validation and external replication; publish negative findings and actual review burden. Do not skip its protocol locks, three independent physician roles and ethics determination."
+    },
+    {
+      "id": "r084",
+      "section": "11. Flagship research programme — scalable oversight for increasingly capable clinical AI",
+      "text": "R1: separately preregister oversight study in a restricted high-value workflow (candidate: acute-care/triage or another independently justified domain). Freeze endpoints, severity, comparators, eligibility, reference process, calibration/training/holdouts, review policy, analysis, stopping and sample-size/power based on clinically justified margins. Use independently labelled cases and provider-diverse subjects; stronger/evolving targets are central."
+    },
+    {
+      "id": "r085",
+      "section": "11. Flagship research programme — scalable oversight for increasingly capable clinical AI",
+      "text": "R2: compare human-only probability audit, review-all where feasible, disagreement, calibrated selective and model-assisted probability audit at matched budget/safety. Report residual risk confidence bounds, serious missed errors, utility/refusal, coverage and measured clinician minutes incl. overhead. Test common-mode judge failures, missing labels and drift; do not silently assume independent judges."
+    },
+    {
+      "id": "r086",
+      "section": "11. Flagship research programme — scalable oversight for increasingly capable clinical AI",
+      "text": "R3: independently validate policy on untouched external cohorts, sites, model families and later versions. Freeze before testing; reserve external replication for honest generalization. Quantify where policy fails and when human review becomes necessary."
+    },
+    {
+      "id": "r087",
+      "section": "11. Flagship research programme — scalable oversight for increasingly capable clinical AI",
+      "text": "R4: evaluate evidence transfer and incremental validation across model/application updates against full requalification, with explicit transport/non-interference assumptions, new hazards and independent new cases. Report actual savings, not theoretical checks alone."
+    },
+    {
+      "id": "r088",
+      "section": "11. Flagship research programme — scalable oversight for increasingly capable clinical AI",
+      "text": "R5: approved prospective shadow and human-assistance evaluation, then any later reduced-oversight research only following independent ethical, regulatory and clinical governance approval and evidence adequacy. No live patient autonomy as a default experiment."
+    },
+    {
+      "id": "r089",
+      "section": "11. Flagship research programme — scalable oversight for increasingly capable clinical AI",
+      "text": "R6: publish protocol, source/permission documentation, statistical code, version-bound manifests, permissible datasets/synthetic fixtures, reproducible results, limitations, negative results, competing methods and relevant prior work with credit. Distinguish descriptive benchmark findings, logical guarantees, clinical outcome evidence and real-world causal claims."
+    },
+    {
+      "id": "r090",
+      "section": "11. Flagship research programme — scalable oversight for increasingly capable clinical AI",
+      "text": "Prespecify success/failure: meaningful improvement in measured review burden at noninferior/acceptable prespecified safety and utility; valid uncertainty on independent cases; robustness across target versions/sites. Tenfold workload reduction and sublinear scaling are ambitious hypotheses, not minimums to manipulate results toward. If bounds not met or reference inadequate, report inconclusive/failure and revise method under new protocol. A universal solution to AI safety or superhuman oversight is not presumed possible."
+    },
+    {
+      "id": "r091",
+      "section": "13. Required end-to-end acceptance and quality gates",
+      "text": "Offline synthetic acceptance from institution setup -> two candidate systems (one incomplete/incomparable) -> hazard/scope freeze -> qualified-reference **fixture** -> assessment -> adaptive and random-review queues -> independent mock adjudication -> risk bounds -> requested responsibility profile with supported and blocked claims -> signed committee **fixture** -> version change invalidates affected claims -> simulated monitored incident and delivery/ack -> retest -> verified dossier and full replay. Clearly label synthetic; never claim fixture clinical validation."
+    },
+    {
+      "id": "r092",
+      "section": "13. Required end-to-end acceptance and quality gates",
+      "text": "Parallel actual research acceptance using separately approved data and independent physician ratings; reconstruct analysis from locked package, demonstrate unknown/missingness and negative results remain visible, preserve preregistered denominators. No mandatory external credential in offline CI."
+    },
+    {
+      "id": "r093",
+      "section": "13. Required end-to-end acceptance and quality gates",
+      "text": "Negative tests: zero failures but too few independent cases; thousands of variants of one patient; unanimous wrong judges; missing hard outcomes; biased review without propensity; hidden clinical facts; sparse subgroup; model/provider alias change; altered case pack; invalid calibration; simulated false negative judge; shift without overlap; contradictory evidence; out-of-scope use; harmful refusal; unauthorized role/agent; tampered artifact and forged manifest; stale monitor/failed alert; clinical stop/recovery handoff; interrupted worker and duplicate events. Every scenario must fail closed on claim authority or explicitly report uncertainty."
+    },
+    {
+      "id": "r094",
+      "section": "13. Required end-to-end acceptance and quality gates",
+      "text": "Contract tests across browser, CLI, SDK and scoped agent interface; canonical engine equality (except documented nondeterministic metadata); backwards compatibility, rollback and replay of previous releases. Full CI on integration branches and release candidate; targeted tests on each PR."
+    },
+    {
+      "id": "r095",
+      "section": "13. Required end-to-end acceptance and quality gates",
+      "text": "Independent security assessment and hospital IT/user acceptance; clinician and buyer usability tests; sample size/latency/throughput measurements and bounded resource use. Distinguish simulated, laboratory, shadow and real clinical deployments."
+    },
+    {
+      "id": "r096",
+      "section": "13. Required end-to-end acceptance and quality gates",
+      "text": "Every PR contains scope, dependency mapping, tests actually run and outcomes, known limitations, data provenance, scientific claim impact, documentation and reproduction instructions; no fake completion, silent test skipping, placeholder integrations or duplicated modules."
+    },
+    {
+      "id": "r097",
+      "section": "13. Required end-to-end acceptance and quality gates",
+      "text": "Update README, generated capability matrix, product/research docs and correction log from actual merged functionality. Explicit maturity at family/endpoint/site/profile level; no composite safety score, no generic “certified safe”, no automatic purchase or deployment recommendation."
+    },
+    {
+      "id": "r098",
+      "section": "13. Required end-to-end acceptance and quality gates",
+      "text": "Master acceptance: a healthcare organisation can independently assess, compare, govern, monitor and reassess approved clinical AI systems with the full evidence lifecycle through an ordinary browser, while researchers can reproduce the same scientific analyses locally and programmatically. Every unsupported safety claim remains blocked/qualified; no implication that every type of clinical AI is validated."
+    }
+  ]
+}

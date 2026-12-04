@@ -1,0 +1,47 @@
+name: Issue 160 candidate bootstrap preflight
+on:
+  push:
+    branches:
+      - integration/issue-160-candidate-bootstrap
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: issue160-candidate-bootstrap-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  focused:
+    if: github.ref == 'refs/heads/integration/issue-160-candidate-bootstrap'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install existing development dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+      - name: Compile bootstrap, acquisition and handoff
+        run: |
+          python -m compileall -q \
+            tools/issue160_candidate_bootstrap.py \
+            tools/issue160_bootstrap_provider_acquisition.py \
+            tools/issue160_bootstrap_handoff.py \
+            tools/issue160_private_provider_collection.py
+      - name: Synthetic exact source bootstrap and acquisition
+        run: |
+          python -m pytest -q \
+            tests_unit/test_issue160_candidate_bootstrap.py \
+            tests_unit/test_issue160_bootstrap_provider_acquisition.py \
+            tests_unit/test_issue160_bootstrap_handoff.py \
+            tests_unit/test_issue160_private_provider_collection.py \
+            tests_unit/test_issue160_native_collection_assembly.py
+      # No live provider requests, credentials or private artifacts in CI.

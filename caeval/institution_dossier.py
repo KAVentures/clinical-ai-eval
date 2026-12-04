@@ -171,8 +171,10 @@ def collect(directory,actor,vendor_ids):
     pilots,schedules=_operations(directory,actor)
     with access.db(directory) as db:
         _account(db,actor)
+        from . import oversight_committee_release
+        published=oversight_committee_release.committee_inventory(directory,db,set(vendor_ids))
         access._audit(db,actor["user_id"],"committee-lifecycle-inventory-opened")
-    return {"schema":"committee-lifecycle-inventory/1",
+    return {**({"protected_research_publications":published} if published else {}),"schema":"committee-lifecycle-inventory/1",
             "assessments":sorted(assessments,key=lambda r:r["id"]),
             "reviews":sorted(reviews,key=lambda r:r["id"]),
             "pilots":sorted(pilots,key=lambda r:r["id"]),
