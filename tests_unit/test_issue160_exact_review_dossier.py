@@ -22,7 +22,7 @@ def exact(prepared):
         "candidate": {**{k: prior[k] for k in
                           ("pr_number", "base_sha", "head_sha", "checkout_sha", "checkout_tree_sha")},
                       "checkout_complete_tree_sha256": gate._tree_digest(gate.Git(root).tree(prior["checkout_sha"]))},
-        "cases": [{"dependency_pr": 182, "original_head": scope["observed_open_prs"][2]["head_commit"],
+        "cases": [{"dependency_pr": 162, "original_head": scope["observed_open_prs"][0]["head_commit"],
                    "selected_tests": [{"path": "tests_unit/test_original.py", "blob_oid": "a" * 40}]}],
     }
     spec = dossier.normalize({
@@ -45,8 +45,8 @@ def test_native_exact_dossier(exact):
     p = result["payload"]
     assert p["unresolved_path_count"] == 1
     assert p["unresolved_reference_count"] == 1
-    assert p["linked_contract_reference_counts"] == {"182": 1}
-    assert p["unlinked_contract_reference_count"] == 0
+    assert p["linked_contract_reference_counts"] == {}
+    assert p["unlinked_contract_reference_count"] == 1
     assert p["proposal_to_candidate_diff_state_counts"] == {"text_difference": 1}
     row = p["review_rows"][0]
     assert row["path"] == "docs/ISSUE160_FIRST.md"
@@ -71,17 +71,17 @@ def test_independent_source_commitments_required(exact, key):
         dossier.capture(root, root, plan, plan["sha256"], authorized=True)
 
 
-def test_unlinked_reference_not_dropped(exact):
-    root, spec, _ = exact
-    spec = copy.deepcopy(spec)
-    case = spec["historical_spec"]["cases"][0]
-    case["dependency_pr"] = 162
-    case["original_head"] = spec["scope"]["observed_open_prs"][0]["head_commit"]
-    plan = dossier.freeze(spec, gate.digest(dossier.normalize(spec)), authorized=True)
-    p = dossier.capture(root, root, plan, plan["sha256"], authorized=True)["payload"]
-    assert p["unlinked_contract_reference_count"] == 1
-    assert p["unresolved_reference_count"] == 1
-    assert p["review_rows"][0]["references"][0]["linked_original_contract_case"] is None
+def test_explicit_contract_link_projection(exact):
+    root, spec, plan = exact
+    git, _, _, rows, _ = dossier._native(root, root, spec)
+    # A later supplemental case is legal only for the newer candidate,
+    # not the original historical scope. Exercise the pure projection.
+    case = dict(spec["historical_spec"]["cases"][0], dependency_pr=182)
+    observed, _ = dossier._rows(git, rows, [case])
+    ref = observed[0]["references"][0]
+    assert ref["linked_original_contract_case"] == case
+    assert ref["contract_case_link_is_coverage"] is False
+    assert observed[0]["unlinked_contract_reference_count"] == 0
 
 
 def test_wrong_historical_proposal_refused(exact):
