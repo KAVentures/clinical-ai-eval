@@ -1,0 +1,171 @@
+"""Exact candidate historical observation and application-receipt scope checks."""
+import copy
+from pathlib import Path
+
+import pytest
+
+from tools import issue160_exact_contract_observations as review
+from tools import issue160_historical_contract_rehearsal as historical
+from tools import issue160_integration_gate as gate
+
+
+ROOT = Path(__file__).resolve().parents[1] / "docs" / "issue160"
+ORIGINAL_PIN = "689df66055ada228e29a82d57c890a60c097dc2046d43cc8e57d80502dfecbb7"
+
+
+@pytest.fixture
+def observed():
+    value = gate.read_json(ROOT / "retained-exact-contract-observations-188-47425347451.json")
+    original = historical.normalize(gate.read_json(ROOT / "frozen-historical-contract-campaign-181.json"))
+    assert gate.digest(original) == ORIGINAL_PIN
+    return value, original
+
+
+def run(observed):
+    value, original = observed
+    return review.capture(value, gate.digest(value), original, ORIGINAL_PIN, authorized=True)
+
+
+def test_actual_historical_observation(observed):
+    p = run(observed)["payload"]
+    assert p["case_count"] == p["matching_case_count"] == 5
+    assert p["matching_selected_item_context_count"] == 735
+    assert p["nonmatching_or_unavailable_case_count"] == 0
+    assert p["overall_run_conclusion"] == "failure"
+    assert p["native_job_conclusion"] == "success"
+    assert all(r["conclusion"] == "failure" for r in p["focused_jobs"])
+    assert [r["shared_items"] for r in p["cases"]] == [176, 156, 278, 101, 24]
+    assert p["closed_requirement_count"] == 0
+    assert all(p[k] is False for k in review.FLAGS)
+
+
+@pytest.mark.parametrize("kind", ["missing_case", "duplicate_case", "unknown_case", "duplicate_job",
+                                   "duplicate_report", "wrong_checkout", "wrong_plan", "wrong_scope_pin",
+                                   "wrong_path_count", "bool_count", "extra_shared", "wrong_match",
+                                   "partial_count", "wrong_overall", "unknown_version", "wrong_repository"])
+def test_resealed_inconsistent_observation_refused(observed, kind):
+    value, original = copy.deepcopy(observed)
+    rows = value["cases"]
+    s = rows[0]["summary"]
+    if kind == "missing_case":
+        rows.pop()
+    elif kind == "duplicate_case":
+        rows[-1] = copy.deepcopy(rows[0])
+    elif kind == "unknown_case":
+        s["dependency_pr"] = 999
+    elif kind == "duplicate_job":
+        rows[0]["job_id"] = value["native_job_id"]
+    elif kind == "duplicate_report":
+        rows[0]["report_sha256"] = rows[1]["report_sha256"]
+    elif kind == "wrong_checkout":
+        s["candidate"]["commit"] = "e" * 40
+    elif kind == "wrong_plan":
+        s["plan_sha256"] = "a" * 64
+    elif kind == "wrong_scope_pin":
+        value["contract_spec_sha256"] = "a" * 64
+    elif kind == "wrong_path_count":
+        s["selected_test_path_count"] += 1
+    elif kind == "bool_count":
+        s["original_items"] = True
+    elif kind == "extra_shared":
+        s["shared_items"] += 1
+    elif kind == "wrong_match":
+        s["changed_items"] = 1
+    elif kind == "partial_count":
+        s["shared_items"] = None
+    elif kind == "wrong_overall":
+        value["overall_run_conclusion"] = "success"
+    elif kind == "unknown_version":
+        value["focused_jobs"][0]["python"] = "3.13"
+    else:
+        value["repository"] = "other/repo"
+    with pytest.raises(ValueError):
+        run((value, original))
+
+
+def test_adverse_case_remains_visible(observed):
+    value, original = copy.deepcopy(observed)
+    s = value["cases"][0]["summary"]
+    s["changed_items"] = 1
+    s["blockers"] = ["shared_identity_outcome_changed"]
+    s["selected_contract_observations_match"] = False
+    p = run((value, original))["payload"]
+    assert p["matching_case_count"] == 4
+    assert p["matching_selected_item_context_count"] == 559
+    assert p["nonmatching_or_unavailable_case_count"] == 1
+    assert p["cases"][0]["changed_items"] == 1
+    assert not p["cases"][0]["observed_selected_case_match"]
+
+
+def test_unavailable_case_does_not_inflate_denominator(observed):
+    value, original = copy.deepcopy(observed)
+    s = value["cases"][0]["summary"]
+    for k in ("shared_items", "missing_items", "additional_items", "changed_items"):
+        s[k] = None
+    s["original_items"] = None
+    s["blockers"] = ["original:profile_unavailable"]
+    s["selected_contract_observations_match"] = False
+    p = run((value, original))["payload"]
+    assert p["matching_case_count"] == 4
+    assert p["cases"][0]["shared_items"] is None
+
+
+def test_failed_job_with_matching_summary_not_counted(observed):
+    value, original = copy.deepcopy(observed)
+    value["cases"][0]["job_conclusion"] = "failure"
+    p = run((value, original))["payload"]
+    assert p["matching_case_count"] == 4
+    assert p["cases"][0]["selected_contract_observations_match"]
+    assert not p["cases"][0]["observed_selected_case_match"]
+
+
+def test_independent_pins_and_reproduction(observed):
+    value, original = observed
+    args = (value, gate.digest(value), original, ORIGINAL_PIN)
+    report = run(observed)
+    assert review.verify(report, report["sha256"], *args, authorized=True) == report
+    with pytest.raises(ValueError):
+        review.capture(value, "a" * 64, original, ORIGINAL_PIN, authorized=True)
+    with pytest.raises(ValueError):
+        review.capture(*args)
+    forged = gate.seal(review.REPORT, dict(report["payload"], merge_authorized=True))
+    with pytest.raises(ValueError, match="does not reproduce"):
+        review.verify(forged, forged["sha256"], *args, authorized=True)
+
+
+@pytest.fixture
+def partial_scope():
+    return (gate.read_json(ROOT / "frozen-partial-receipts-188.json"),
+            gate.read_json(ROOT / "frozen-main-consolidation-181-187.json"))
+
+
+def test_partial_scope_preserves_candidate_and_unselected_python(partial_scope):
+    p = review.normalize_partial_scope(*partial_scope)
+    assert p["ci_plan"]["identity"]["pr_number"] == 188
+    assert len(p["roster"]["branches"]) == 24
+    assert len(p["selected_archives"]) == 3
+    assert set(p["unselected_archives"]) == {"pytest-3.9.zip", "pytest-3.11.zip", "pytest-3.12.zip"}
+    assert p["observed_run_status"] == "in_progress"
+    assert sum(x == "success" for x in p["observed_job_conclusions"].values()) == 4
+
+
+@pytest.mark.parametrize("kind", ["wrong_candidate", "wrong_repo", "missing_job", "unknown_job",
+                                   "missing_archive", "duplicate_archive", "bad_digest"])
+def test_partial_scope_invalid_boundaries_rejected(partial_scope, kind):
+    value, scope = copy.deepcopy(partial_scope)
+    if kind == "wrong_candidate":
+        value["ci_plan"]["identity"]["head_sha"] = "a" * 40
+    elif kind == "wrong_repo":
+        value["ci_plan"]["identity"]["repository_id"] += 1
+    elif kind == "missing_job":
+        del value["observed_job_conclusions"]["wheel"]
+    elif kind == "unknown_job":
+        value["observed_job_conclusions"]["arbitrary"] = "success"
+    elif kind == "missing_archive":
+        del value["selected_archives"]["payload.zip"]
+    elif kind == "duplicate_archive":
+        value["selected_archives"]["citation.zip"] = value["selected_archives"]["original.zip"]
+    else:
+        value["selected_archives"]["payload.zip"]["archive_sha256"] = "not-a-pin"
+    with pytest.raises(ValueError):
+        review.normalize_partial_scope(value, scope)

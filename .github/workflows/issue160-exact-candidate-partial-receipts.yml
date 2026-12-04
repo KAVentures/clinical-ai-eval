@@ -1,0 +1,135 @@
+name: Issue 160 exact candidate partial receipts
+on:
+  push:
+    branches: [integration/issue-160-exact-review-dossier-188]
+    paths:
+      - .github/workflows/issue160-exact-candidate-partial-receipts.yml
+      - tools/issue160_exact_contract_observations.py
+      - tests_unit/test_issue160_exact_contract_observations.py
+      - docs/issue160/frozen-partial-receipts-188.json
+      - docs/issue160/retained-exact-contract-observations-188-47425347451.json
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+concurrency:
+  group: issue160-exact-candidate-partial-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  focused:
+    if: github.ref == 'refs/heads/integration/issue-160-exact-review-dossier-188'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -e ".[dev]"
+      - run: python -m pytest -q tests_unit/test_issue160_exact_contract_observations.py tests_unit/test_issue160_exact_review_dossier.py
+  receipts:
+    if: github.ref == 'refs/heads/integration/issue-160-exact-review-dossier-188'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: review-tooling
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 584969aa48e0d53f2f479d281f89ccb8ad3df6fd
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install existing review tooling
+        working-directory: review-tooling
+        run: python -m pip install -e ".[dev]"
+      - name: Acquire exact attempt and replay selected native application receipts
+        working-directory: review-tooling
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          dest="$(mktemp -d "$RUNNER_TEMP/issue160-188-partial.XXXXXXXX")"
+          trap 'rm -rf "$dest"' EXIT
+          test "$(git -C ../candidate rev-parse HEAD)" = "584969aa48e0d53f2f479d281f89ccb8ad3df6fd"
+          python -B - "$dest" <<'PY'
+          import sys
+          from pathlib import Path
+          from tools import issue160_integration_gate as gate
+          from tools import issue160_exact_contract_observations as review
+          from tools import issue160_historical_contract_rehearsal as historical
+          root = Path(sys.argv[1])
+          base = Path("docs/issue160")
+          value = gate.read_json(base / "frozen-partial-receipts-188.json")
+          scope = gate.read_json(base / "frozen-main-consolidation-181-187.json")
+          assert value["source_audit_sha256"] == "f5384f7238e0199be7a0d06b10b7615166256b8c4128e85809cb76086305c3e9"
+          p = review.normalize_partial_scope(value, scope)
+          assert p["ci_plan"]["identity"]["run_id"] == 47424311256
+          assert p["ci_plan"]["identity"]["run_attempt"] == 1
+          assert len(p["selected_archives"]) == 3
+          gate.write_json(root / "ci.json", p["ci_plan"])
+          gate.write_json(root / "roster.json", p["roster"])
+          gate.write_json(root / "selection.json", p["selected_archives"])
+          (root / "ci.pin").write_text(p["ci_plan_sha256"])
+          (root / "roster.pin").write_text(p["source_roster_sha256"])
+          # Replay only the retained metadata projection. It is not a
+          # reproduction of original private test profiles or executions.
+          obs = gate.read_json(base / "retained-exact-contract-observations-188-47425347451.json")
+          original = historical.normalize(gate.read_json(base / "frozen-historical-contract-campaign-181.json"))
+          args = (obs, gate.digest(obs), original, "689df66055ada228e29a82d57c890a60c097dc2046d43cc8e57d80502dfecbb7")
+          report = review.capture(*args, authorized=True)
+          assert review.verify(report, report["sha256"], *args, authorized=True) == report
+          q = report["payload"]
+          assert q["matching_selected_item_context_count"] == 735
+          assert q["matching_case_count"] == 5 and q["overall_run_conclusion"] == "failure"
+          assert all(q[k] is False for k in review.FLAGS)
+          print("ISSUE160_RETAINED_CONTRACT_LOG_REVIEW_SHA256=" + report["sha256"])
+          PY
+          collection_pin="$(python -B -m tools.issue160_private_provider_collection collect \
+            --ci-plan "$dest/ci.json" --ci-plan-sha256 "$(cat "$dest/ci.pin")" \
+            --roster "$dest/roster.json" --roster-sha256 "$(cat "$dest/roster.pin")" \
+            --directory "$dest/collection" --download-artifacts --confirm-private-custody --confirm-network-get)"
+          unset GH_TOKEN
+          plan_pin="$(python -B -m tools.issue160_native_partial_receipt_review freeze \
+            --collection-sha256 "$collection_pin" --core-ci-plan-sha256 "$(cat "$dest/ci.pin")" \
+            --source-roster-sha256 "$(cat "$dest/roster.pin")" \
+            --native-audit-sha256 f5384f7238e0199be7a0d06b10b7615166256b8c4128e85809cb76086305c3e9 \
+            --selection "$dest/selection.json" --confirm-private-custody --output "$dest/plan.json")"
+          common=(--plan "$dest/plan.json" --plan-sha256 "$plan_pin" --repository ../candidate
+                  --collection "$dest/collection" --ci-plan "$dest/ci.json" --roster "$dest/roster.json"
+                  --confirm-private-custody)
+          pin="$(python -B -m tools.issue160_native_partial_receipt_review capture "${common[@]}" --output "$dest/report.json")"
+          python -B -m tools.issue160_native_partial_receipt_review verify "${common[@]}" \
+            --report "$dest/report.json" --report-sha256 "$pin" --output "$dest/replayed.json"
+          cmp "$dest/report.json" "$dest/replayed.json"
+          python -B - "$dest/report.json" "$pin" <<'PY'
+          import sys
+          from tools import issue160_integration_gate as gate
+          from tools import issue160_native_partial_receipt_review as review
+          value = gate.read_json(sys.argv[1])
+          p = gate.open_envelope(value, review.REPORT, sys.argv[2])
+          assert p["selected_archive_count"] == 3 and p["selected_pytest_environment_count"] == 0
+          assert all(p[k] is False for k in review.FLAGS)
+          keys = ("identity", "native_audit_sha256", "checkout_complete_tree_sha256",
+                  "selected_archives", "unselected_archives", "selected_archive_pins_matched",
+                  "selected_archive_count", "selected_archive_byte_count", "observed_release_claim_count",
+                  "all_release_claims_complete_and_consistent", "application_receipts_reconciled_count",
+                  "selected_pytest_receipts_reconciled_count", "reported_all_required_job_success",
+                  "provider_scope_blocker_count", "original_full_ci_observation_blockers",
+                  "selected_receipt_review_blockers", "selected_partial_receipts_reconciled")
+          print("ISSUE160_188_PARTIAL_RECEIPT_SHA256=" + value["sha256"])
+          print("ISSUE160_188_PARTIAL_RECEIPT_SUMMARY=" + gate.canonical({k: p[k] for k in keys}).decode("ascii"))
+          PY

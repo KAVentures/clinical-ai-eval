@@ -110,7 +110,7 @@ def test_wrong_historical_proposal_refused(exact):
 def test_wrong_historical_candidate_refused(exact):
     _, spec, _ = exact
     spec = copy.deepcopy(spec)
-    spec["historical_spec"]["candidate"]["pr_number"] = 123
+    spec["historical_spec"]["candidate"]["pr_number"] = 180
     with pytest.raises(ValueError, match="rehearsal identity"):
         dossier.normalize(spec)
 
