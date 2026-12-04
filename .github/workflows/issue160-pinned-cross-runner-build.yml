@@ -11,6 +11,8 @@ on:
       - tests_unit/test_issue160_build_toolchain_lock.py
       - tests_unit/test_issue160_cross_runner_build.py
       - docs/issue160/frozen-build-toolchain-versions.json
+      - tools/issue160_pinned_build_history.py
+      - tests_unit/test_issue160_pinned_build_history.py
   workflow_dispatch:
 permissions:
   contents: read
@@ -38,7 +40,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev]"
       - name: Native build toolchain and cross-runner regression tests
-        run: python -m pytest -q tests_unit/test_issue160_build_toolchain_lock.py tests_unit/test_issue160_cross_runner_build.py
+        run: python -m pytest -q tests_unit/test_issue160_build_toolchain_lock.py tests_unit/test_issue160_cross_runner_build.py tests_unit/test_issue160_pinned_build_history.py
   freeze:
     if: github.ref == 'refs/heads/integration/issue-160-pinned-build-toolchain'
     runs-on: ubuntu-24.04
@@ -62,7 +64,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12.16"
-      - name: Resolve only the previously observed exact build tool versions
+      - name: Acquire the previously retained exact build tool wheel bytes
         working-directory: review-tooling
         run: |
           set -euo pipefail
@@ -70,19 +72,13 @@ jobs:
           dest="$RUNNER_TEMP/issue160-toolchain-freeze"
           mkdir -m 700 "$dest" "$dest/wheels"
           test "$(git -C ../candidate rev-parse HEAD)" = "953cf69b7b109a80747b7bf9040bab9f0120851e"
-          python -B - "$dest/versions.txt" <<'PY'
-          import sys
-          from tools import issue160_build_toolchain_lock as lock
-          from tools import issue160_integration_gate as gate
-          from tools import issue160_private_combined_replay as private
-          s = lock.normalize_spec(gate.read_json("docs/issue160/frozen-build-toolchain-versions.json"))
-          assert gate.digest(s) == "5099ab2924331a1fab968a547efd4e2f77a5159e26f217a8f892387d11098e68"
-          raw = "".join(name + "==" + version + "\n" for name, version in s["versions"].items()).encode("ascii")
-          private._write_private(sys.argv[1], raw)
-          PY
-          python -m pip --isolated download --only-binary=:all: --no-deps \
-            --dest "$dest/wheels" -r "$dest/versions.txt"
-      - name: Freeze exact build wheel bytes and native source/run scope
+          python -B -m tools.issue160_build_toolchain_lock requirements \
+            --lock docs/issue160/frozen-build-toolchain-lock.json \
+            --lock-sha256 65b4af4c529d9b27177b097a513d23dec77bfe009372f561cdc9c9b67af1b711 \
+            --confirm-private-custody --output "$dest/requirements.txt"
+          python -m pip --isolated download --only-binary=:all: --require-hashes --no-deps \
+            --dest "$dest/wheels" -r "$dest/requirements.txt"
+      - name: Reproduce exact build wheel lock and freeze fresh source/run scope
         id: lock
         working-directory: review-tooling
         run: |
@@ -93,6 +89,7 @@ jobs:
             --wheelhouse "$dest/wheels" --spec docs/issue160/frozen-build-toolchain-versions.json \
             --spec-sha256 5099ab2924331a1fab968a547efd4e2f77a5159e26f217a8f892387d11098e68 \
             --confirm-private-custody --output "$dest/lock.json")"
+          test "$lp" = "65b4af4c529d9b27177b097a513d23dec77bfe009372f561cdc9c9b67af1b711"
           python -B -m tools.issue160_build_toolchain_lock observe \
             --wheelhouse "$dest/wheels" --lock "$dest/lock.json" --lock-sha256 "$lp" \
             --confirm-private-custody --output "$dest/observation.json"
@@ -191,6 +188,44 @@ jobs:
           assert all(p[key] is False for key in review.FLAGS)
           print("ISSUE160_CROSS_RUNNER_BUILD_SHA256=" + value["sha256"])
           print("ISSUE160_CROSS_RUNNER_BUILD=" + gate.canonical(p).decode("ascii"))
+          PY
+          mkdir -m 700 "$dest/current"
+          for name in plan first second comparison; do cp "$dest/$name.json" "$dest/current/$name.json"; done
+          python -B - "$dest" <<'PY'
+          import sys
+          from pathlib import Path
+          from tools import issue160_integration_gate as gate
+          from tools import issue160_pinned_build_history as history
+          root = Path(sys.argv[1])
+          previous = Path("docs/issue160/pinned-build-47328207826")
+          old = {"plan": "aaa63e53345925f40d774f079017c4ed2be32df6990cd459449852eb6114c310",
+                 "first": "6a6c76bc6bd90e5d3664cd8c87866b3b6f8cf14a0b89192b7e9763e9f29ce6ea",
+                 "second": "be0ff9bc2f5869232588b16bc309ba2690170f9580c6249be5c67af1c5f956c3",
+                 "comparison": "848f81d78f9a409f3f6f96bcfe26fe21aebfee4fb93e68cd243ce8a2297ba12b"}
+          for name, pin in old.items():
+              assert gate.read_json(previous / (name + ".json"))["sha256"] == pin
+          current = history.read_campaign(root / "current")
+          gate.write_json(root / "previous-pins.json", old)
+          gate.write_json(root / "current-pins.json", {k: v["sha256"] for k, v in current.items()})
+          PY
+          common=(--lock "$dest/lock.json" --lock-sha256 "$LOCK_PIN"
+                  --previous docs/issue160/pinned-build-47328207826 --current "$dest/current"
+                  --confirm-private-custody)
+          hp="$(python -B -m tools.issue160_pinned_build_history freeze "${common[@]}" \
+            --previous-pins "$dest/previous-pins.json" --current-pins "$dest/current-pins.json" \
+            --output "$dest/history-plan.json")"
+          rp="$(python -B -m tools.issue160_pinned_build_history capture "${common[@]}" \
+            --plan "$dest/history-plan.json" --plan-sha256 "$hp" --output "$dest/history.json")"
+          python -B -m tools.issue160_pinned_build_history verify "${common[@]}" \
+            --plan "$dest/history-plan.json" --plan-sha256 "$hp" \
+            --report "$dest/history.json" --report-sha256 "$rp" --output "$dest/history-replay.json"
+          cmp "$dest/history.json" "$dest/history-replay.json"
+          python -B - "$dest/history.json" <<'PY'
+          import sys
+          from tools import issue160_integration_gate as gate
+          v = gate.read_json(sys.argv[1])
+          print("ISSUE160_BUILD_HISTORY_SHA256=" + v["sha256"])
+          print("ISSUE160_BUILD_HISTORY=" + gate.canonical(v["payload"]).decode("ascii"))
           PY
       # Report-producing job success and the actual comparison state
       # remain separate. No original clinical or release gate is waived.
