@@ -103,35 +103,33 @@ def _app_rows(tree, tree_pin, identity, documents):
 
 def _test_rows(tree, tree_pin, identity, files, artifacts, jobs):
     paths = _paths(tree)
-    states = {row["name"]: row for row in ci._jobs(jobs, identity)}
     rows = []
     for version in tested.VERSIONS:
-        job = states[tested.job_name(version)]
         raw = files.get("pytest-" + version + ".zip")
-        metadata = tested._metadata(artifacts, identity, version)
+        # Use the same native environment validator, including execution,
+        # retention/upload step outcomes and successful-job consistency.
+        env = tested._environment(jobs, artifacts, identity, version, raw, tree_pin, paths)
+        metadata, receipt = env["artifact"], env["receipt"]
         row = {"python_version": version, "job_name": tested.job_name(version),
-               "reported_job_success": job["required_success_observed"],
+               "reported_job_success": env["job"]["required_success_observed"],
+               "native_step_observations": env["steps"],
                "artifact_metadata_available": metadata is not None,
                "archive_available": raw is not None, "archive_sha256": None, "receipt_sha256": None,
                "tree_and_path_roster_match": None, "report_format": None, "reported_case_count": None,
                "reported_outcome_counts": None, "event_kind_outcome_counts": None,
                "selected_test_paths_with_reported_cases": None, "selected_test_paths_without_reported_cases": None,
                "test_execution_independently_verified": False}
-        if raw is not None:
-            gate.require(metadata is not None, "retained pytest archive lacks exact provider metadata")
-            receipt = tested._archive(raw, metadata["archive_sha256"])
-            observed = tested._receipt(receipt, identity, version, tree_pin, paths)
-            summary = observed["summary"]
-            row.update(archive_sha256=metadata["archive_sha256"], receipt_sha256=receipt["sha256"],
-                       tree_and_path_roster_match=True, report_format=tested.receipt_format(observed),
+        if receipt is not None:
+            summary = receipt["summary"]
+            row.update(archive_sha256=metadata["archive_sha256"], receipt_sha256=receipt["receipt_sha256"],
+                       tree_and_path_roster_match=True, report_format=tested.receipt_format(receipt),
                        reported_case_count=summary["reported_case_count"],
                        reported_outcome_counts=summary["reported_outcome_counts"],
-                       event_kind_outcome_counts=observed.get("event_kind_outcome_counts"),
+                       event_kind_outcome_counts=receipt.get("event_kind_outcome_counts"),
                        selected_test_paths_with_reported_cases=summary["selected_test_paths_with_reported_cases"],
                        selected_test_paths_without_reported_cases=summary["selected_test_paths_without_reported_cases"])
         rows.append(row)
     return rows, paths
-
 
 def capture(directory, plan, plan_pin, ci_plan, roster, tree_export, tree_proof, *, authorized=False):
     gate.require(authorized is True, "explicit private checkout tree receipt authorization required")
