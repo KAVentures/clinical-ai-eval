@@ -60,6 +60,59 @@ class BuyerPlanTests(unittest.TestCase):
         with self.assertRaises(buyer.BuyerError):
             planning.preview(self.root, self.spec)
 
+    def save_rehashed(self,record):
+        obj={k:v for k,v in record.items() if k!="plan_id"}
+        ident=planning._digest(obj)
+        obj["plan_id"]=ident
+        (self.root/"plans"/(ident+".json")).write_text(json.dumps(obj))
+        return ident
+
+    def test_rehashed_authority_and_missing_family_bindings_are_refused(self):
+        record=planning.preview(self.root,self.spec)
+        for changes in ({"execution_authorized":True},{"decision_grade":0},
+                        {"network_calls":False},{"status":"approved"},
+                        {"family_definition_hashes":{}},{"selection_rules_hash":"invalid"}):
+            with self.subTest(changes=changes):
+                ident=self.save_rehashed({**record,**changes})
+                with self.assertRaises(buyer.BuyerError):
+                    planning.load(self.root,ident,include_freshness=False)
+
+    def test_rehashed_selection_cannot_omit_canonical_required_family(self):
+        record=planning.preview(self.root,self.spec)
+        selection=record["plan"]["selection"]
+        suite=selection["required_suites"][0]["suite"]
+        selection["required_suites"]=[x for x in selection["required_suites"] if x["suite"]!=suite]
+        selection["runnable_suites"]=[x for x in selection["runnable_suites"] if x!=suite]
+        selection["required_but_not_run"]=[x for x in selection["required_but_not_run"] if x["suite"]!=suite]
+        del record["family_definition_hashes"][suite]
+        ident=self.save_rehashed(record)
+        with self.assertRaisesRegex(buyer.BuyerError,"canonical current selection"):
+            planning.load(self.root,ident)
+        with patch.object(planning,"_rules_hash",return_value="new-rules"):
+            self.assertFalse(planning.load(self.root,ident)["definitions_current"])
+
+    def test_duplicate_snapshot_and_preview_fields_fail_before_use(self):
+        record=planning.preview(self.root,self.spec)
+        path=self.root/"plans"/(record["plan_id"]+".json")
+        original=path.read_text()
+        duplicate=original.replace('"execution_authorized": false',
+                                   '"execution_authorized": false,"execution_authorized": false')
+        self.assertNotEqual(duplicate,original)
+        path.write_text(duplicate)
+        with self.assertRaises(buyer.BuyerError):
+            planning.load(self.root,record["plan_id"])
+        path.write_text(original)
+        incoming=self.root/"draft.json"
+        incoming.write_text(json.dumps(self.spec).replace('"vendor_id": "candidate"',
+                            '"vendor_id": "candidate","vendor_id": "candidate"'))
+        with self.assertRaises(buyer.BuyerError):
+            planning.preview_file(self.root,incoming)
+        incoming.write_text(json.dumps(self.spec))
+        self.assertEqual(planning.preview_file(self.root,incoming),record)
+        with patch.object(planning,"MAX_INPUT",1):
+            with self.assertRaises(buyer.BuyerError):
+                planning.preview_file(self.root,incoming)
+
     def test_definition_drift_is_visible(self):
         record = planning.preview(self.root, self.spec)
         with patch.object(planning, "_rules_hash", return_value="new-rules"):
