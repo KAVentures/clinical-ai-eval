@@ -14,6 +14,7 @@ SCHEMA="institution-retention-policy/1"
 EVENT="retention-policy-approved"
 MAX_POLICIES=200
 MAX_HOLDS=200
+MAX_POLICY_BYTES=32768
 LIMITATIONS=[
     "Clinical evidence, vendor records, clinical review, committee snapshots and audit are protected from automated deletion.",
     "Only expired authentication records and eligible synthetic rehearsals can be removed by this maintenance tool.",
@@ -70,23 +71,71 @@ def _material(spec,actor,previous):
         "limitations":LIMITATIONS[:]}
 
 
+def _policy_record(raw):
+    """Decode only bounded canonical policy bytes; reject ambiguous history."""
+    if not isinstance(raw,bytes) or not 1<=len(raw)<=MAX_POLICY_BYTES:
+        _fail("invalid retention policy storage")
+    try:
+        # All existing version-1 policy writers use buyer_plan._canonical.
+        # An exact re-encoding check rejects duplicate fields, alternate
+        # representations, nonfinite values and malformed Unicode.
+        doc=json.loads(raw.decode("utf-8"))
+        if not isinstance(doc,dict) or buyer_plan._canonical(doc)!=raw:
+            _fail("noncanonical retention policy storage")
+        return doc
+    except (ValueError,TypeError,RecursionError) as exc:
+        raise access.AccessDenied("invalid retention policy storage") from exc
+
+
+def _policy_identifier(raw,*,digest=False):
+    if not isinstance(raw,bytes):
+        _fail("invalid retention policy identity storage")
+    try:
+        return manual._identifier(raw.decode("ascii"),digest=digest)
+    except (ValueError,TypeError) as exc:
+        raise access.AccessDenied("invalid retention policy identity storage") from exc
+
+
 def _policies(conn):
-    rows=conn.execute("SELECT * FROM retention_policies ORDER BY audit_seq").fetchall()
-    audits=conn.execute("SELECT seq,actor,object_id FROM audit WHERE action=? AND outcome='ok' ORDER BY seq",(EVENT,)).fetchall()
+    # Bound SQL projection before crossing the driver boundary, including
+    # corrupt TEXT affinity values and invalid UTF-8. Never fetch an entire
+    # surplus policy/audit history just to discover that it exceeds its cap.
+    rows=conn.execute(
+        "SELECT CASE WHEN typeof(id)='text' AND length(CAST(id AS BLOB))=64"
+        " THEN CAST(id AS BLOB) END AS id,"
+        " CASE WHEN typeof(payload)='text' AND length(CAST(payload AS BLOB)) BETWEEN 1 AND ?"
+        " THEN CAST(payload AS BLOB) END AS payload,"
+        " CASE WHEN typeof(audit_seq)='integer' THEN audit_seq END AS audit_seq"
+        " FROM retention_policies ORDER BY audit_seq LIMIT ?",
+        (MAX_POLICY_BYTES,MAX_POLICIES+1)).fetchall()
+    audits=conn.execute(
+        "SELECT seq,"
+        " CASE WHEN typeof(actor)='text' AND length(CAST(actor AS BLOB)) BETWEEN 1 AND 64"
+        " THEN CAST(actor AS BLOB) END AS actor,"
+        " CASE WHEN typeof(object_id)='text' AND length(CAST(object_id AS BLOB))=64"
+        " THEN CAST(object_id AS BLOB) END AS object_id"
+        " FROM audit WHERE action=? AND outcome='ok' ORDER BY seq LIMIT ?",
+        (EVENT,MAX_POLICIES+1)).fetchall()
     if len(rows)!=len(audits) or len(rows)>MAX_POLICIES:
         _fail("retention policy inventory differs from audit")
     previous=None
     result=[]
     for row,ev in zip(rows,audits):
-        doc=json.loads(row["payload"])
-        spec={k:doc[k] for k in ("expired_session_grace_days","failure_retention_days",
-                "synthetic_fhir_retention_days","hold_all","synthetic_holds","rationale")}
-        if (doc!=_material(spec,doc["approved_by"],previous) or
-                buyer_plan._digest(doc)!=row["id"] or ev["seq"]!=row["audit_seq"] or
-                ev["actor"]!=doc["approved_by"] or ev["object_id"]!=row["id"]):
-            _fail("retention policy history integrity mismatch")
-        result.append({"id":row["id"],"policy":doc})
-        previous=row["id"]
+        ident=_policy_identifier(row["id"],digest=True)
+        actor=_policy_identifier(ev["actor"])
+        object_id=_policy_identifier(ev["object_id"],digest=True)
+        doc=_policy_record(row["payload"])
+        try:
+            spec={k:doc[k] for k in ("expired_session_grace_days","failure_retention_days",
+                    "synthetic_fhir_retention_days","hold_all","synthetic_holds","rationale")}
+            if (doc!=_material(spec,actor,previous) or
+                    buyer_plan._digest(doc)!=ident or ev["seq"]!=row["audit_seq"] or
+                    object_id!=ident):
+                _fail("retention policy history integrity mismatch")
+        except (ValueError,TypeError,KeyError,RecursionError) as exc:
+            raise access.AccessDenied("retention policy history integrity mismatch") from exc
+        result.append({"id":ident,"policy":doc})
+        previous=ident
     return result
 
 
@@ -105,11 +154,14 @@ def approve(directory,actor,spec,previous,*,confirmed=False):
         for ident in doc["synthetic_holds"]:
             if not conn.execute("SELECT 1 FROM synthetic_fhir_reports WHERE id=?",(ident,)).fetchone():
                 _fail("hold must name an existing synthetic rehearsal")
+        encoded=buyer_plan._canonical(doc)
+        if len(encoded)>MAX_POLICY_BYTES:
+            _fail("retention policy exceeds storage limit")
         ident=buyer_plan._digest(doc)
         access._audit(conn,actor["user_id"],EVENT,ident)
         seq=conn.execute("SELECT last_insert_rowid()").fetchone()[0]
         conn.execute("INSERT INTO retention_policies VALUES(?,?,?)",
-            (ident,buyer_plan._canonical(doc).decode("utf-8"),seq))
+            (ident,encoded.decode("utf-8"),seq))
         return ident
 
 

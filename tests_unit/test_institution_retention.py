@@ -200,5 +200,66 @@ class TransactionalRetentionTests(unittest.TestCase):
             self.assertEqual(conn.execute("SELECT count(*) FROM synthetic_fhir_reports WHERE id=?",(ident,)).fetchone()[0],1)
 
 
+class PolicyStorageTests(unittest.TestCase):
+    setUp=RetentionTests.setUp
+    fixture=RetentionTests.fixture
+    spec=RetentionTests.spec
+    approve=RetentionTests.approve
+    preview=RetentionTests.preview
+    request=RetentionTests.request
+    post=RetentionTests.post
+
+    def test_policy_replay_preserves_canonical_history_and_rejects_duplicate_keys(self):
+        self.fixture()
+        self.approve(rationale="Fictional ü policy")
+        with access.db(self.root) as conn:
+            original=conn.execute("SELECT payload FROM retention_policies").fetchone()[0]
+            self.assertEqual(len(retention._policies(conn)),1)
+            duplicate=original.replace('"hold_all":false','"hold_all":false,"hold_all":false')
+            self.assertNotEqual(original,duplicate)
+            self.assertEqual(json.loads(original),json.loads(duplicate))
+            conn.execute("UPDATE retention_policies SET payload=?",(duplicate,))
+        with self.assertRaises(access.AccessDenied):
+            self.preview()
+        with access.db(self.root) as conn:
+            conn.execute("UPDATE retention_policies SET payload=?",(original,))
+        self.assertEqual(len(retention.view(self.root,self.actors["admin"])["history"]),1)
+
+    def test_invalid_storage_affinities_and_encoding_fail_closed(self):
+        self.fixture()
+        self.approve()
+        with access.db(self.root) as conn:
+            original=conn.execute("SELECT payload FROM retention_policies").fetchone()[0]
+            for expression in ("X'FF'", "CAST(X'FF' AS TEXT)", "''", "'{'",
+                               "CAST(zeroblob(40000) AS TEXT)"):
+                conn.execute("UPDATE retention_policies SET payload="+expression)
+                with self.assertRaises(access.AccessDenied):
+                    retention._policies(conn)
+            conn.execute("UPDATE retention_policies SET payload=?",(original,))
+            self.assertEqual(len(retention._policies(conn)),1)
+
+    def test_policy_replay_bounds_roster_before_decoding(self):
+        self.fixture()
+        self.approve()
+        with access.db(self.root) as conn:
+            for n in range(3):
+                conn.execute("INSERT INTO retention_policies VALUES(?,?,?)",
+                             ("x"+str(n),"bad",1000+n))
+            with patch.object(retention,"MAX_POLICIES",2), patch.object(
+                    retention,"_policy_record",side_effect=AssertionError("unexpected decode")):
+                with self.assertRaisesRegex(access.AccessDenied,"inventory differs"):
+                    retention._policies(conn)
+
+    def test_new_policy_over_byte_limit_does_not_append_audit(self):
+        self.fixture()
+        with patch.object(retention,"MAX_POLICY_BYTES",10):
+            with self.assertRaisesRegex(access.AccessDenied,"storage limit"):
+                self.approve()
+        with access.db(self.root) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM retention_policies").fetchone()[0],0)
+            self.assertEqual(conn.execute("SELECT count(*) FROM audit WHERE action=?",
+                                          (retention.EVENT,)).fetchone()[0],0)
+
+
 if __name__=="__main__":
     unittest.main()
