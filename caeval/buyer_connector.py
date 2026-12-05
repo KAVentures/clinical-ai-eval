@@ -20,7 +20,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from . import adapters, buyer_agent as buyer, buyer_manual as manual, buyer_plan, candidate_protocol, citation_trace_protocol, interoperability_protocol, image_text_readiness
-from . import buyer_queue_transition
+from . import buyer_queue_transition, buyer_research
 
 MAX_CONNECTOR_BYTES = 65536
 MAX_REPLY_BYTES = 256 * 1024
@@ -86,13 +86,7 @@ def _config(directory, connector_id):
     manual._identifier(connector_id)
     base = manual._directory(directory, "approved-connectors")
     path = base / (connector_id + ".json")
-    if path.is_symlink() or not path.is_file():
-        raise buyer.BuyerError("select an administrator-staged connector")
-    with path.open("rb") as f:
-        raw = f.read(MAX_CONNECTOR_BYTES+1)
-    if len(raw)>MAX_CONNECTOR_BYTES:
-        raise buyer.BuyerError("connector configuration exceeds limit")
-    config=manual._parse(raw)
+    config=manual._parse(buyer_research._bounded_read(path,max_bytes=MAX_CONNECTOR_BYTES))
     common={"vendor_id","target_name","target_version","url","headers","timeout_seconds"}
     if not isinstance(config,dict) or set(config) not in (common|{"prompt_field","answer_path"},common|{"protocol"}):
         raise buyer.BuyerError("invalid connector configuration fields")
@@ -204,18 +198,50 @@ def _row(conn,identifier):
     return value
 
 
+def _verify_receipt(directory,binding,binding_hash,receipt,*,state=None):
+    """Check the exact terminal receipt and its canonical manual submission.
+
+    A digest is an integrity identifier, not evidence that the counters or
+    authority flags are scientifically meaningful or independently attested.
+    """
+    fields={"schema","binding_hash","submission_id","operator","n_expected","n_provided",
+            "n_attempted","n_failed","source","decision_grade","receipt_hash"}
+    if (not isinstance(receipt,dict) or set(receipt)!=fields
+            or receipt["schema"]!="local-candidate-receipt/1"
+            or receipt["source"]!="operator_authorized_local_http_collection"
+            or receipt["decision_grade"] is not False
+            or receipt["binding_hash"]!=binding_hash
+            or not isinstance(receipt["operator"],str) or not receipt["operator"].strip()
+            or receipt["operator"]!=receipt["operator"].strip() or len(receipt["operator"])>200):
+        raise buyer.BuyerError("invalid collection receipt authority or schema")
+    manual._identifier(receipt["submission_id"],digest=True)
+    manual._identifier(receipt["receipt_hash"],digest=True)
+    if buyer_plan._digest({k:v for k,v in receipt.items() if k!="receipt_hash"})!=receipt["receipt_hash"]:
+        raise buyer.BuyerError("collection receipt changed")
+    if (any(type(receipt[k]) is not int for k in ("n_expected","n_provided","n_attempted","n_failed"))
+            or type(binding.get("n_expected")) is not int
+            or not 1<=receipt["n_expected"]<=MAX_CALLS
+            or receipt["n_expected"]!=binding["n_expected"]
+            or not 0<=receipt["n_provided"]<=receipt["n_attempted"]<=receipt["n_expected"]
+            or not 0<=receipt["n_failed"]<=receipt["n_attempted"]
+            or receipt["n_attempted"]!=receipt["n_provided"]+receipt["n_failed"]):
+        raise buyer.BuyerError("collection receipt inventory mismatch")
+    expected_state="complete_unscored" if receipt["n_provided"]==receipt["n_expected"] else "incomplete"
+    sub=manual._submission(directory,receipt["submission_id"])
+    if (sub["exchange_id"]!=binding["exchange_id"]
+            or sub["n_expected"]!=receipt["n_expected"] or sub["n_provided"]!=receipt["n_provided"]
+            or sub["status"]!=expected_state or (state is not None and state!=expected_state)
+            or sub["submission"]["operator"]!=receipt["operator"]):
+        raise buyer.BuyerError("collection response mismatch")
+    return expected_state
+
+
 def status(directory,identifier):
     with _db(directory) as conn:
         row=_row(conn,identifier)
     if row["state"] in ("complete_unscored","incomplete"):
         try:
-            receipt=row["receipt"]
-            if (receipt["binding_hash"]!=row["binding_hash"]
-                    or buyer_plan._digest({k:v for k,v in receipt.items() if k!="receipt_hash"})!=receipt["receipt_hash"]):
-                raise buyer.BuyerError("collection receipt changed")
-            sub=manual.submission_status(directory,receipt["submission_id"])
-            if sub["exchange_id"]!=row["binding"]["exchange_id"] or sub["n_provided"]!=receipt["n_provided"] or sub["status"]!=row["state"]:
-                raise buyer.BuyerError("collection response mismatch")
+            _verify_receipt(directory,row["binding"],row["binding_hash"],row["receipt"],state=row["state"])
         except (OSError,ValueError,RuntimeError,KeyError,TypeError):
             row["state"]="invalid"
             row["receipt"]={"reason":"receipt, submission or source exchange no longer verifies"}
@@ -266,7 +292,9 @@ def _call(cfg,prompt,headers):
             raise adapters.AdapterError("candidate explicitly unavailable")
         value=parsed["answer"]
     else:
-        value=adapters.resolve_answer_path(json.loads(raw.decode("utf-8")),cfg["answer_path"])
+        # Reject duplicate fields and exponent overflow before resolving the
+        # response path, including in the custom JSON compatibility transport.
+        value=adapters.resolve_answer_path(manual._parse(raw),cfg["answer_path"])
     if not isinstance(value,str) or not value.strip() or len(value.encode("utf-8"))>MAX_ANSWER_BYTES:
         raise adapters.AdapterError("empty or oversized candidate response")
     return value

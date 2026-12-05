@@ -202,6 +202,43 @@ class ConnectorTests(unittest.TestCase):
         with self.assertRaises(buyer.BuyerError):
             self.queue()
 
+    def test_rehashed_receipt_cannot_change_counts_or_authority(self):
+        from caeval import buyer_plan
+        row=self.queue()
+        with patch.object(connector,"_call",return_value="Answer"):
+            completed=connector.execute(self.root,row["id"],row["binding_hash"],"operator")
+        original=completed["receipt"]
+        for changes in ({"n_expected":3},{"n_provided":2.0},{"n_attempted":3},
+                        {"n_failed":-1},{"n_failed":1},{"n_failed":False},
+                        {"decision_grade":0},{"decision_grade":True},
+                        {"operator":"different"},{"source":"independent_validation"},
+                        {"schema":"unknown"},{"extra":"unexpected"}):
+            with self.subTest(changes=changes):
+                receipt={**original,**changes}
+                receipt.pop("receipt_hash")
+                receipt["receipt_hash"]=buyer_plan._digest(receipt)
+                with connector._db(self.root) as db:
+                    db.execute("UPDATE collections SET receipt=? WHERE id=?",
+                               (json.dumps(receipt),row["id"]))
+                self.assertEqual(connector.status(self.root,row["id"])["state"],"invalid")
+        with connector._db(self.root) as db:
+            db.execute("UPDATE collections SET receipt=? WHERE id=?",(json.dumps(original),row["id"]))
+        self.assertEqual(connector.status(self.root,row["id"]),completed)
+
+    def test_custom_json_reply_rejects_duplicate_fields_and_nonfinite_numbers(self):
+        from unittest.mock import MagicMock
+        reply=MagicMock()
+        response=reply.__enter__.return_value
+        with patch.object(connector.urllib.request,"build_opener") as build:
+            build.return_value.open.return_value=reply
+            for raw in (b'{"answer":"one","answer":"two"}',
+                        b'{"answer":"one","unused":1e999}'):
+                response.read.return_value=raw
+                with self.assertRaises(buyer.BuyerError):
+                    connector._call(self.cfg,"Synthetic case",{})
+            response.read.return_value=b'{"answer":"one"}'
+            self.assertEqual(connector._call(self.cfg,"Synthetic case",{}),"one")
+
     def test_redirect_refused_and_receipt_tamper_detected(self):
         with self.assertRaises(adapters.AdapterError):
             connector._NoRedirect().redirect_request(None,None,302,"",{},"https://example.org/")

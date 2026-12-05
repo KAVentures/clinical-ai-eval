@@ -271,16 +271,11 @@ def seal_collection(directory,identifier,receipt):
         row=_collection_status(directory,c,d)
         if not row or row["state"]!="running":
             raise access.AccessDenied("running reserved collection required")
-        sub=manual.submission_status(directory,receipt["submission_id"])
-        n=d["collection_binding"]["n_expected"]
-        if (sub["exchange_id"]!=d["exchange_id"] or sub["n_expected"]!=n
-                or sub["n_provided"]!=receipt["n_provided"] or receipt["n_expected"]!=n
-                or any(type(receipt[k]) is not int for k in ("n_expected","n_provided","n_attempted","n_failed"))
-                or not 0<=receipt["n_provided"]<=receipt["n_attempted"]<=n
-                or receipt["n_attempted"]!=receipt["n_provided"]+receipt["n_failed"]):
-            raise access.AccessDenied("collection receipt inventory mismatch")
-        if (_collection_event(c,d,START)!=approved or receipt["binding_hash"]!=approved
-                or plans._digest({k:v for k,v in receipt.items() if k!="receipt_hash"})!=receipt["receipt_hash"]):
+        try:
+            connector._verify_receipt(directory,d["collection_binding"],approved,receipt)
+        except (ValueError,TypeError,KeyError,RuntimeError,OSError) as exc:
+            raise access.AccessDenied("collection receipt inventory or binding mismatch") from exc
+        if _collection_event(c,d,START)!=approved:
             raise access.AccessDenied("receipt differs from reserved attempt")
         if _collection_event(c,d,SEALED,required=False) is not None:
             raise access.AccessDenied("receipt already sealed")
