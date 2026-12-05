@@ -6,7 +6,7 @@ different content. This is a separate exploratory research lane.
 """
 import json
 from . import diagnostic_imaging as imaging, institution_access as access
-from . import institution_worker_write as writes
+from . import institution_worker_write as writes, institution_native_storage as native
 
 FROZEN = "diagnostic-imaging-study-frozen"
 SUBMITTED = "diagnostic-imaging-predictions-locked"
@@ -59,70 +59,16 @@ _INSERTS={
 }
 
 
-def _insert(conn,table,values):
-    """Check one exact native record; table and column names are fixed."""
-    columns=_INSERTS[table]
-    expected=tuple(values)
-    if "payload" in columns:
-        raw=expected[columns.index("payload")]
-        if not isinstance(raw,str) or not 1<=len(raw.encode("utf-8"))<=imaging.MAX_FILE:
-            raise access.AccessDenied("imaging payload exceeds storage limit")
-    def verify():
-        row=conn.execute("SELECT "+",".join(columns)+" FROM "+table+" WHERE audit_seq=?",
-                         (expected[-1],)).fetchone()
-        return row is not None and tuple(row)==expected
-    writes.one(conn,"INSERT INTO "+table+"("+",".join(columns)+") VALUES("+",".join("?" for _ in columns)+")",
-               expected,verify,label="imaging record "+table)
-
-
-_PAYLOAD="""CASE WHEN typeof(payload)='text'
-    AND length(CAST(payload AS BLOB)) BETWEEN 1 AND ?
-    THEN CAST(payload AS BLOB) END AS payload"""
+_LEDGER=native.Ledger(_INSERTS,"imaging")
+_insert=_LEDGER.insert
+_payload=_LEDGER.payload
+_audit_inventory=_LEDGER.inventory
 
 
 def _payload_rows(conn,table,key,value,*,maximum_rows):
-    """Fixed native schema projection; never materialize unchecked payloads."""
-    cols=_INSERTS[table]
-    if "payload" not in cols or key!=cols[0]:
+    if key!=_INSERTS[table][0]:
         raise access.AccessDenied("invalid imaging storage projection")
-    projection=",".join(_PAYLOAD if col=="payload" else col for col in cols)
-    rows=conn.execute("SELECT "+projection+" FROM "+table+" WHERE "+key+"=? ORDER BY audit_seq LIMIT ?",
-                      (imaging.MAX_FILE,value,maximum_rows+1)).fetchall()
-    if len(rows)>maximum_rows:
-        raise access.AccessDenied("imaging record inventory exceeds limit")
-    return rows
-
-
-def _payload(raw):
-    try:
-        value=imaging._decode(raw)
-        if not isinstance(value,dict):
-            raise ValueError("invalid native imaging payload")
-        return value
-    except (ValueError,TypeError,RecursionError) as exc:
-        raise access.AccessDenied("invalid or oversized imaging payload") from exc
-
-
-def _audit_inventory(conn,table,action,cols,maximum):
-    if table not in _INSERTS or any(k not in _INSERTS[table] for k in cols):
-        raise access.AccessDenied("invalid imaging audit projection")
-    fields=",".join(dict.fromkeys(("audit_seq","actor",*cols)))
-    rows=conn.execute("SELECT "+fields+" FROM "+table+" LIMIT ?",(maximum+1,)).fetchall()
-    events=conn.execute("SELECT seq,actor,object_id FROM audit WHERE action=? AND outcome='ok' LIMIT ?",
-                        (action,maximum+1)).fetchall()
-    if len(rows)>maximum or len(events)>maximum:
-        raise access.AccessDenied("imaging audit inventory exceeds limit")
-    try:
-        if any(type(r["audit_seq"]) is not int or r["audit_seq"]<=0
-               or not isinstance(r["actor"],str)
-               or any(not isinstance(r[k],str) for k in cols) for r in rows):
-            raise ValueError("invalid imaging audit fields")
-        expected={(r["audit_seq"],r["actor"],":".join(r[k] for k in cols)) for r in rows}
-        actual={(r["seq"],r["actor"],r["object_id"]) for r in events}
-    except (TypeError,ValueError) as exc:
-        raise access.AccessDenied("imaging audit inventory malformed") from exc
-    if len(expected)!=len(rows) or len(actual)!=len(events) or expected!=actual:
-        raise access.AccessDenied("imaging audit inventory mismatch")
+    return _LEDGER.rows(conn,table,maximum_rows,value=value)
 
 
 def _inventory(conn):

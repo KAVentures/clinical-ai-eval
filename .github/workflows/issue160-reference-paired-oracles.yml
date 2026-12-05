@@ -39,6 +39,8 @@ on:
       - caeval/institution_committee.py
       - caeval/institution_imaging.py
       - caeval/institution_rag_storage.py
+      - caeval/institution_native_storage.py
+      - tests_unit/test_issue160_native_storage.py
       - caeval/institution_governance_storage.py
       - caeval/institution_matched_regression.py
       - caeval/institution_hospital_referral.py
@@ -177,6 +179,7 @@ jobs:
             tests_unit/test_rag_collection.py \
             tests_unit/test_matched_version_regression.py \
             tests_unit/test_hospital_referral.py \
+            tests_unit/test_issue160_native_storage.py \
             tests_unit/test_diagnostic_imaging.py \
             tests_unit/test_imaging_reference.py \
             tests_unit/test_imaging_transport.py \
