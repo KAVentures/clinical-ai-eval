@@ -40,3 +40,25 @@ tests on each focused Python interpreter, and exact dossier run
 The frozen native requirement handoff and source dossier both passed.
 Ordinary full CI remained in progress at the last observation.
 Those results are not transferred to this new regression head.
+
+## Coherent synthetic chronology and credential rotation
+
+Older focused run 47543671299 (Python 3.12 job 145747366624) reported
+three failures after successful ingestion writes. The native monitor
+compared real December 2026 audit timestamps against an artificially
+frozen January 2020 monitor date. Future audit event refusal is
+intentional; production authorization, time and replay rules must not
+be changed to pass a synthetic test.
+
+The corrected fixture uses an explicit synthetic UTC clock local to
+the institution-access and ingestion modules, starting before account
+creation. The monitor date aligns with this clock. HTTP and relay time
+and the worker-health fixture remain separate. Advancing a week
+reauthenticates expired administrative sessions, verifies expiry of
+original grants and issues scoped replacements; it never extends old
+grant lifetimes. A new negative test deliberately moves the monitor
+date behind a committed audit event while retaining the credential.
+It checks source refusal, unchanged checkpoint and relay inbox, and
+the genuine transition after correcting the source date. No production
+code is changed. The older run reported 166 passing, three failing,
+three skipped tests. Corrected-run outcomes remain to be observed.

@@ -11,6 +11,8 @@ import json
 import os
 import threading
 import unittest
+from datetime import datetime, timezone
+from types import SimpleNamespace
 from unittest.mock import patch
 from wsgiref.simple_server import make_server
 
@@ -61,22 +63,64 @@ def transition_oracle(previous, current):
 
 
 class NativeMonitorDeliveryTests(unittest.TestCase):
-    setUp = UnifiedAssessmentTests.setUp
     plan = UnifiedAssessmentTests.plan
     freeze = UnifiedAssessmentTests.freeze
 
-    def initialize(self):
-        self.admin = self.actors["admin"]
-        self.operator = self.actors["operator"]
-        self.observer = self.actors["observer"]
+    def audit_time(self):
+        return int(datetime.fromisoformat(self.day).replace(
+            hour=12, tzinfo=timezone.utc).timestamp())
+
+    def setUp(self):
         self.day = "2020-01-08"
         self.clock = 1000
+        # The monitor reconstructs each persisted event at its actual
+        # audit timestamp. Keep synthetic audit and grant clocks aligned
+        # with the monitor date, including initial account creation.
+        # Do not patch process-global time.time: HTTP and relay timing
+        # and the test runner should remain real.
+        clock = SimpleNamespace(time=self.audit_time)
+        for module in (access, ingestion):
+            patcher = patch.object(module, "time", clock)
+            patcher.start()
+            self.addCleanup(patcher.stop)
         patcher = patch.object(monitor, "_today", side_effect=lambda: self.day)
         patcher.start()
         self.addCleanup(patcher.stop)
         patcher = patch.object(health, "_now", side_effect=lambda: self.clock)
         patcher.start()
         self.addCleanup(patcher.stop)
+        UnifiedAssessmentTests.setUp(self)
+
+    def advance_day(self, day):
+        # A weekly schedule is longer than ten-minute source grants.
+        # Do not silently extend expired credentials or sessions.
+        prior = {k: v["grant"] for k, v in self.pipelines.items()}
+        self.assertGreater(day, self.day)
+        self.day = day
+        for role in ("admin", "operator", "observer"):
+            with self.assertRaises(access.AccessDenied):
+                access.session(self.root, self.tokens[role])
+            self.tokens[role] = access.login(self.root, role, self.password)
+            self.actors[role] = access.session(self.root, self.tokens[role])
+        self.admin = self.actors["admin"]
+        self.operator = self.actors["operator"]
+        self.observer = self.actors["observer"]
+        for vendor, pipe in self.pipelines.items():
+            previous = prior[vendor]
+            self.assertGreaterEqual(self.audit_time(), previous["expires"])
+            with self.assertRaises(access.AccessDenied):
+                ingestion.check(self.root, previous["bearer_token"])
+            pipe["grant"] = self.grant(pipe["id"])
+            self.assertNotEqual(pipe["grant"]["grant_id"], previous["grant_id"])
+            pipe["source_secret"].write_text(
+                pipe["grant"]["bearer_token"] + "\n", encoding="ascii")
+            with self.assertRaises(access.AccessDenied):
+                ingestion.check(self.root, previous["bearer_token"])
+
+    def initialize(self):
+        self.admin = self.actors["admin"]
+        self.operator = self.actors["operator"]
+        self.observer = self.actors["observer"]
         a = self.plan(vid="a", version="v1")
         b = self.plan(vid="b", version="v1")
         self.programme = self.freeze({
@@ -255,7 +299,7 @@ class NativeMonitorDeliveryTests(unittest.TestCase):
         self.delivered(a, self.cycle(a), initial_a, {}, self.feed(a, {}))
         self.assertEqual(store.status(b["store"]), before_b)
         self.feed(b, initial_b)
-        self.day = "2020-01-15"
+        self.advance_day("2020-01-15")
         # Candidate b still missing the first window. Candidate a has a
         # boundary-equal threshold and an externally recorded incident.
         self.submit(a, "second-window-a", ("report", report(a["plan"], 1, n=1)),
@@ -308,7 +352,7 @@ class NativeMonitorDeliveryTests(unittest.TestCase):
         # A genuinely changed coverage date and completed window roster
         # makes the frozen committee evidence stale. This is separate
         # from review of a relay delivery or an incident action.
-        self.day = "2020-01-22"
+        self.advance_day("2020-01-22")
         ended_a = dict(threshold_only)
         ended_a.update(expected_alerts(a["plan"], [
             ("missing_window:2", "missing_window", "moderate"),
@@ -404,6 +448,40 @@ class NativeMonitorDeliveryTests(unittest.TestCase):
         self.assertIn("success_overdue", health.status(b["health"])["issues"])
         self.delivered(b, self.cycle(b), second, second, self.feed(b, second))
         self.assertIn("success_overdue", health.status(a["health"])["issues"])
+
+    def test_clock_mismatch_refuses_future_audit_event_without_clearing_outbox(self):
+        self.initialize()
+        a = self.pipelines["a"]
+        first = expected_alerts(a["plan"], [
+            ("missing_window:0", "missing_window", "moderate")])
+        self.delivered(a, self.cycle(a), {}, first, self.feed(a, first))
+        checkpoint = store.status(a["store"])
+        delivery = relay.inbox(a["relay"])
+        receipt = self.submit(a, "valid-audit-date", ("report", report(a["plan"], n=0)))
+        self.assertEqual(len(receipt["event_digests"]), 1)
+        # Inspect the actual stored event audit date.
+        with access.db(self.root) as conn:
+            audit_row = conn.execute(
+                "SELECT a.at FROM lifecycle_monitor_events e "
+                "JOIN audit a ON a.seq=e.audit_seq WHERE e.monitor=? AND e.digest=?",
+                (a["id"], receipt["event_digests"][0])).fetchone()
+        self.assertIsNotNone(audit_row)
+        self.assertEqual(datetime.fromtimestamp(
+            audit_row["at"], timezone.utc).date().isoformat(), self.day)
+
+        # A future-dated audit record must not become an empty feed.
+        # Failure must not acknowledge or clear the previous alerts.
+        with patch.object(monitor, "_today", return_value="2020-01-07"):
+            with self.assertRaises(access.AccessDenied):
+                ingestion.check(self.root, a["grant"]["bearer_token"])
+            with self.assertRaises(ValueError):
+                self.cycle(a)
+        self.assertEqual(store.status(a["store"]), checkpoint)
+        self.assertEqual(relay.inbox(a["relay"]), delivery)
+        self.assertIn("last_cycle_failed", health.status(a["health"])["issues"])
+        # Correcting the source clock permits the genuine transition.
+        self.delivered(a, self.cycle(a), first, {}, self.feed(a, {}))
+        self.assertEqual(relay.inbox(a["relay"])["pending_count"], 2)
 
     def test_native_version_incident_cannot_be_cleared_by_delivery_review(self):
         self.initialize()
