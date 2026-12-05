@@ -1,0 +1,189 @@
+"""Synthetic regression at the stopped-workspace backup stream boundary."""
+import hashlib
+import os
+import stat
+
+import pytest
+
+from caeval import buyer_agent as buyer
+from caeval import institution_backup as backup
+
+
+@pytest.fixture
+def source(tmp_path):
+    p = tmp_path / "source.bin"
+    p.write_bytes(bytes(range(256)) * 8193)
+    return p
+
+
+def expected(path):
+    info = path.stat()
+    return info.st_size, info.st_mtime_ns, info.st_ino
+
+
+@pytest.mark.parametrize("data", [b"", b"fixture", bytes(range(256)) * 8193])
+def test_hash_and_exclusive_copy_reproduce_exact_bytes(tmp_path, data):
+    source = tmp_path / "source.bin"
+    source.write_bytes(data)
+    target = tmp_path / "target.bin"
+    receipt = {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+    assert backup._read_file(source, expected(source)) == receipt
+    assert backup._read_file(source, expected(source), target) == receipt
+    assert target.read_bytes() == data
+    if os.name == "posix":
+        assert stat.S_IMODE(target.stat().st_mode) & 0o077 == 0
+    with pytest.raises(FileExistsError):
+        backup._read_file(source, expected(source), target)
+    assert target.read_bytes() == data
+
+
+@pytest.mark.parametrize("mode", ["rb", "wb"])
+def test_failed_stream_construction_closes_actual_descriptor(source, tmp_path, monkeypatch, mode):
+    target = tmp_path / "target.bin"
+    descriptors = []
+    real = os.fdopen
+
+    def fail(fd, requested):
+        if requested == mode:
+            os.fstat(fd)
+            descriptors.append(fd)
+            raise OSError("synthetic stream construction fault")
+        return real(fd, requested)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(backup.os, "fdopen", fail)
+        with pytest.raises(OSError, match="synthetic stream construction fault"):
+            backup._read_file(source, expected(source), target)
+    assert len(descriptors) == 1
+    with pytest.raises(OSError):
+        os.fstat(descriptors[0])
+    # Low-level copy does not delete a caller-owned staging file.
+    if mode == "rb":
+        assert not target.exists()
+    else:
+        assert target.read_bytes() == b""
+
+
+def test_short_write_is_not_reported_as_success(source, tmp_path, monkeypatch):
+    target = tmp_path / "target.bin"
+    real = os.fdopen
+
+    class ShortWriter:
+        def __init__(self, stream):
+            self.stream = stream
+
+        def write(self, data):
+            return self.stream.write(data[:-1])
+
+        def close(self):
+            self.stream.close()
+
+    def wrap(fd, mode):
+        stream = real(fd, mode)
+        return ShortWriter(stream) if mode == "wb" else stream
+
+    monkeypatch.setattr(backup.os, "fdopen", wrap)
+    with pytest.raises(buyer.BuyerError, match="incomplete backup file write"):
+        backup._read_file(source, expected(source), target)
+    assert target.stat().st_size < source.stat().st_size
+
+
+def test_false_full_write_count_still_requires_exact_destination_size(source, tmp_path, monkeypatch):
+    target = tmp_path / "target.bin"
+    real = os.fdopen
+
+    class MisreportingWriter:
+        def __init__(self, stream):
+            self.stream = stream
+
+        def write(self, data):
+            self.stream.write(data[:-1])
+            return len(data)
+
+        def __getattr__(self, name):
+            return getattr(self.stream, name)
+
+    def wrap(fd, mode):
+        stream = real(fd, mode)
+        return MisreportingWriter(stream) if mode == "wb" else stream
+
+    monkeypatch.setattr(backup.os, "fdopen", wrap)
+    with pytest.raises(buyer.BuyerError, match="destination size differs"):
+        backup._read_file(source, expected(source), target)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX link semantics")
+def test_hardlinked_source_refused_before_copy(source, tmp_path):
+    alias = tmp_path / "alias"
+    os.link(source, alias)
+    with pytest.raises(buyer.BuyerError, match="source changed"):
+        backup._read_file(source, expected(source), tmp_path / "target")
+    assert not (tmp_path / "target").exists()
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="POSIX FIFO")
+def test_regular_file_replaced_by_fifo_does_not_block(source, tmp_path):
+    pin = expected(source)
+    source.unlink()
+    os.mkfifo(source)
+    # O_NONBLOCK prevents waiting indefinitely for a FIFO writer.
+    with pytest.raises(buyer.BuyerError, match="source changed"):
+        backup._read_file(source, pin, tmp_path / "target")
+    assert not (tmp_path / "target").exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX rename and open descriptor semantics")
+def test_source_name_replaced_while_destination_syncs(source, tmp_path, monkeypatch):
+    target = tmp_path / "target.bin"
+    original = source.read_bytes()
+    pin = expected(source)
+    real_sync = os.fsync
+    replaced = []
+
+    def swap(fd):
+        real_sync(fd)
+        if not replaced:
+            source.rename(tmp_path / "original.bin")
+            source.write_bytes(original)
+            os.utime(source, ns=(source.stat().st_atime_ns, pin[1]))
+            replaced.append(True)
+
+    monkeypatch.setattr(backup.os, "fsync", swap)
+    with pytest.raises(buyer.BuyerError, match="source changed"):
+        backup._read_file(source, pin, target)
+    assert replaced
+    assert target.read_bytes() == original
+    assert source.read_bytes() == original
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX metadata semantics")
+def test_source_permissions_change_during_copy_is_detected(source, tmp_path, monkeypatch):
+    target = tmp_path / "target.bin"
+    pin = expected(source)
+    original_mode = stat.S_IMODE(source.stat().st_mode)
+    real_sync = os.fsync
+
+    def change(fd):
+        real_sync(fd)
+        source.chmod(original_mode ^ stat.S_IXUSR)
+
+    monkeypatch.setattr(backup.os, "fsync", change)
+    with pytest.raises(buyer.BuyerError, match="source changed"):
+        backup._read_file(source, pin, target)
+    assert stat.S_IMODE(source.stat().st_mode) != original_mode
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX symlink semantics")
+@pytest.mark.parametrize("existing", [True, False])
+def test_destination_symlink_is_never_followed(source, tmp_path, existing):
+    outside = tmp_path / "outside"
+    if existing:
+        outside.write_bytes(b"untouched")
+    target = tmp_path / "target"
+    target.symlink_to(outside)
+    with pytest.raises(FileExistsError):
+        backup._read_file(source, expected(source), target)
+    assert target.is_symlink()
+    assert outside.exists() is existing
+    if existing:
+        assert outside.read_bytes() == b"untouched"

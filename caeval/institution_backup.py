@@ -85,36 +85,64 @@ def _inventory(root):
     return sorted(dirs),files
 
 
+def _open_stream(path, flags, mode, permissions=0o600):
+    """Transfer descriptor ownership only after stream construction succeeds."""
+    fd=os.open(str(path),flags,permissions)
+    try:
+        return os.fdopen(fd,mode)
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def _source_identity(info):
+    return (info.st_dev,info.st_ino,info.st_mode,info.st_nlink,
+            info.st_size,info.st_mtime_ns,info.st_ctime_ns)
+
+
 def _read_file(source, expected, target=None):
+    """Hash a bounded, single-link file and optionally copy it exclusively.
+
+    Callers own the enclosing private staging directory and cleanup.
+    This is not a sandbox against a hostile filesystem administrator.
+    """
     if source.is_symlink():
         raise buyer.BuyerError("linked source file refused")
-    flags=os.O_RDONLY|getattr(os,"O_BINARY",0)|getattr(os,"O_NOFOLLOW",0)
-    fd=os.open(str(source),flags)
+    flags=(os.O_RDONLY|getattr(os,"O_BINARY",0)|getattr(os,"O_NOFOLLOW",0)
+           |getattr(os,"O_NONBLOCK",0))
     digest=hashlib.sha256()
     total=0
     out=None
     try:
-        with os.fdopen(fd,"rb") as inp:
+        with _open_stream(source,flags,"rb") as inp:
             before=os.fstat(inp.fileno())
             if (not stat.S_ISREG(before.st_mode) or before.st_nlink!=1
                     or (before.st_size,before.st_mtime_ns,before.st_ino)!=expected):
                 raise buyer.BuyerError("source changed during backup")
             if target is not None:
-                ofd=os.open(str(target),os.O_WRONLY|os.O_CREAT|os.O_EXCL|getattr(os,"O_BINARY",0),0o600)
-                out=os.fdopen(ofd,"wb")
+                out=_open_stream(target,os.O_WRONLY|os.O_CREAT|os.O_EXCL
+                                 |getattr(os,"O_BINARY",0),"wb")
             for block in iter(lambda: inp.read(1024*1024),b""):
                 total+=len(block)
                 if total>expected[0]:
                     raise buyer.BuyerError("source grew during backup")
                 digest.update(block)
-                if out is not None:
-                    out.write(block)
-            after=os.fstat(inp.fileno())
-            if (total!=expected[0] or (after.st_size,after.st_mtime_ns,after.st_ino)!=expected):
-                raise buyer.BuyerError("source changed during backup")
+                if out is not None and out.write(block)!=len(block):
+                    raise buyer.BuyerError("incomplete backup file write")
             if out is not None:
                 out.flush()
+                if os.fstat(out.fileno()).st_size!=total:
+                    raise buyer.BuyerError("backup destination size differs")
                 os.fsync(out.fileno())
+            after=os.fstat(inp.fileno())
+            if (total!=expected[0]
+                    or _source_identity(after)!=_source_identity(before)):
+                raise buyer.BuyerError("source changed during backup")
+            # A replaced name must not be silently accepted just because
+            # the already opened descriptor still refers to intact bytes.
+            current=source.lstat()
+            if _source_identity(current)!=_source_identity(after):
+                raise buyer.BuyerError("source changed during backup")
     finally:
         if out is not None:
             out.close()
