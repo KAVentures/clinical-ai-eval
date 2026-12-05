@@ -111,7 +111,14 @@ def _inspect_snapshot(conn):
     previous=conn.row_factory
     conn.row_factory=sqlite3.Row
     try:
-        existing={row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        # Only known inventory table names are relevant to this projection.
+        # Avoid materializing unrelated schema names or arbitrary SQL text.
+        expected = sorted({"users", "audit", "sessions"} |
+                          {table for _, tables, _, _ in GROUPS for table in tables})
+        placeholders = ",".join("?" for _ in expected)
+        existing = {row[0] for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name IN (" +
+            placeholders + ")", expected)}
         audit._require({"users","audit","sessions"}<=existing,"native access schema incomplete")
         inspectors=_inspectors()
         audit._require(len(inspectors)==len(GROUPS),"incomplete protected inventory verifier roster")

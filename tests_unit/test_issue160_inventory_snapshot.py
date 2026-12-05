@@ -158,3 +158,54 @@ def test_combined_inventory_releases_owned_snapshot_after_component_failure(
         combined.inspect_connection(reader)
     assert reader.row_factory is None
     assert not reader.in_transaction
+
+
+def test_combined_catalog_projects_only_fixed_table_names(database, monkeypatch):
+    _, reader, _ = database
+    # Unrelated application tables are outside the inventory contract.
+    # Their existence must not leak into the bounded table projection.
+    for i in range(80):
+        reader.execute("CREATE TABLE unrelated_" + str(i) + "(value TEXT)")
+    statements = []
+    observed_existing = []
+    original_row = combined._row
+
+    def observe(name, tables, schema, fields, existing, envelope):
+        observed_existing.append(set(existing))
+        return original_row(name, tables, schema, fields, existing, envelope)
+
+    def fake(group):
+        _, _, schema, fields = group
+        return lambda conn: audit._seal(
+            schema, {**{field: 0 for field in fields},
+                     **{flag: False for flag in combined.FLAGS}})
+
+    monkeypatch.setattr(combined, "_row", observe)
+    monkeypatch.setattr(combined, "_inspectors",
+                        lambda: tuple(fake(group) for group in combined.GROUPS))
+    reader.set_trace_callback(statements.append)
+    try:
+        combined.inspect_connection(reader)
+    finally:
+        reader.set_trace_callback(None)
+    assert observed_existing == [{"users", "audit", "sessions"}] * len(combined.GROUPS)
+    catalog = [sql for sql in statements if "sqlite_master" in sql]
+    assert len(catalog) == 1
+    assert "name IN (" in catalog[0]
+    assert "unrelated_" not in catalog[0]
+    assert all(table in catalog[0] for _, tables, _, _ in combined.GROUPS for table in tables)
+
+
+def test_combined_catalog_missing_native_access_table_refused_before_inspectors(
+        database, monkeypatch):
+    _, reader, _ = database
+    reader.execute("DROP TABLE sessions")
+
+    def forbidden():
+        raise AssertionError("incomplete access schema reached component inspectors")
+
+    monkeypatch.setattr(combined, "_inspectors", forbidden)
+    with pytest.raises(audit.AuditError, match="native access schema incomplete"):
+        combined.inspect_connection(reader)
+    assert not reader.in_transaction
+    assert reader.row_factory is None
