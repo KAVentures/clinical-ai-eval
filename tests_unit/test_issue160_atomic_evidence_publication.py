@@ -8,6 +8,8 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import stat
+import subprocess
+import sys
 import threading
 
 import pytest
@@ -212,3 +214,131 @@ def test_cli_refusal_after_prepublication_failure_does_not_leak_path(private, ca
     assert not captured.out and "private-output" not in captured.err
     assert not output.exists()
     assert set(private.iterdir()) == {seed}
+
+
+# The child deliberately exits without running Python finally blocks.
+# This exercises actual process interruption, not just a caught error.
+# Input is fictional JSON on stdin, not a credential or real clinical case.
+INTERRUPT_CHILD = r"""
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+from caeval import oversight_atomic_publish as publication
+from caeval import oversight_audit_cli as legacy
+from caeval import oversight_replay_io as restricted
+
+writer = legacy._write if sys.argv[1] == "legacy" else restricted.write
+stage = sys.argv[2]
+target = Path(sys.argv[3])
+value = json.load(sys.stdin)
+real_link = os.link
+real_sync = os.fsync
+
+def link(source, destination):
+    if stage == "before-link":
+        os._exit(91)
+    real_link(source, destination)
+    if stage == "after-link":
+        os._exit(91)
+
+def sync(fd):
+    if stage == "before-directory-sync" and stat.S_ISDIR(os.fstat(fd).st_mode):
+        os._exit(91)
+    return real_sync(fd)
+
+publication.os.link = link
+publication.os.fsync = sync
+writer(target, value)
+raise AssertionError("interruption hook did not execute")
+"""
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX link and directory-sync process recovery")
+@pytest.mark.parametrize("writer", WRITERS)
+@pytest.mark.parametrize("stage", ["before-link", "after-link", "before-directory-sync"])
+def test_hard_process_interruption_does_not_expose_partial_final_bytes(private, writer, stage):
+    out = private / "interrupted.json"
+    report = audit._seal("synthetic-publication-receipt/1", VALUE)
+    expected = expected_bytes(writer, report)
+    name = "legacy" if writer is legacy._write else "restricted"
+    result = subprocess.run(
+        [sys.executable, "-c", INTERRUPT_CHILD, name, stage, str(out)],
+        input=json.dumps(report).encode("ascii"), capture_output=True,
+        timeout=20, check=False,
+    )
+    assert result.returncode == 91, result.stderr.decode("utf-8", errors="replace")
+    assert result.stdout == b"" and result.stderr == b""
+    prefix = ".audit-unpublished-" if name == "legacy" else ".replay-unpublished-"
+    remnants = list(private.glob(prefix + "*"))
+    if stage == "before-link":
+        assert not out.exists()
+        assert len(remnants) == 1
+        remnant = remnants[0]
+        assert_private_complete(remnant, expected)
+        # A stopped writer's remnant is not a published receipt. An
+        # explicit fresh operation may publish the intended destination;
+        # it cannot silently adopt or delete the independent remnant.
+        writer(out, report)
+        assert_private_complete(out, expected)
+        assert remnant.exists()
+        assert remnant.stat().st_ino != out.stat().st_ino
+        assert audit._open(restricted.read(out), report["schema"], report["sha256"]) == VALUE
+        remnant.unlink()
+    elif stage == "after-link":
+        assert out.exists() and out.read_bytes() == expected
+        assert len(remnants) == 1
+        remnant = remnants[0]
+        assert remnant.read_bytes() == expected
+        assert os.path.samefile(remnant, out)
+        assert out.stat().st_nlink == 2
+        # Restricted custody intentionally rejects multiple hardlinks.
+        # Neither an apparently complete file nor its name substitutes
+        # for independent exact-byte/report verification.
+        with pytest.raises(audit.AuditError, match="restricted replay file"):
+            restricted.read(out)
+        with pytest.raises(FileExistsError):
+            writer(out, {"other": "report"})
+        assert out.read_bytes() == expected
+        # This is explicit *test-only* cleanup of the known synthetic
+        # remnant after the child has exited; no automatic recovery
+        # procedure is introduced into production. Verify both names.
+        assert os.path.samefile(remnant, out)
+        assert json.loads(out.read_bytes()) == report
+        audit._open(report, report["schema"], report["sha256"])
+        remnant.unlink()
+        assert_private_complete(out, expected)
+    else:
+        assert remnants == []
+        assert_private_complete(out, expected)
+    assert set(private.iterdir()) == {out}
+    assert restricted.read(out) == report
+    assert audit._open(restricted.read(out), report["schema"], report["sha256"]) == VALUE
+    with pytest.raises(FileExistsError):
+        writer(out, {"wrong": True})
+    assert_private_complete(out, expected)
+
+
+def test_atomic_writer_rejects_short_write_without_final_publication(private, monkeypatch):
+    out = private / "short-write.json"
+    real_open = publication.os.fdopen
+
+    class ShortWriter:
+        def __init__(self, fd, mode):
+            self.stream = real_open(fd, mode)
+
+        def __enter__(self):
+            self.stream.__enter__()
+            return self
+
+        def __exit__(self, *exc):
+            return self.stream.__exit__(*exc)
+
+        def write(self, data):
+            return self.stream.write(data[:-1])
+
+    monkeypatch.setattr(publication.os, "fdopen", ShortWriter)
+    with pytest.raises(OSError, match="incomplete evidence write"):
+        publication.publish_bytes(out, b"complete evidence", prefix=".audit-unpublished-")
+    assert not list(private.iterdir())

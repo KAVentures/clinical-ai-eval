@@ -25,3 +25,18 @@ temporary file; this does not authenticate the filesystem or establish
 clinical validity.
 
     python -m pytest -q tests_unit/test_issue160_atomic_evidence_publication.py
+
+## Hard interruption and explicit custody recovery boundary
+
+A real child process exits without executing cleanup just before the
+exclusive link, just after the link, or after temporary-name cleanup
+before directory fsync. Both writers are exercised. Before publication
+only a private remnant exists; it is not an output receipt. After link
+both names can refer to the same complete inode. The restricted reader
+correctly rejects the multi-link state. After the writer is stopped,
+an explicitly identified synthetic remnant can be removed in the test
+and the exact independently pinned report reverified. Production does
+not auto-adopt or delete such files. After cleanup but before directory
+sync the final name contains complete bytes, not a partial report.
+This models process interruption, not filesystem power-loss durability.
+A short buffered write is also refused before publication.
