@@ -12,6 +12,7 @@ import os
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -936,6 +937,169 @@ class NativeMonitorDeliveryTests(unittest.TestCase):
         self.delivered(a, self.cycle(a), {}, a_alerts, self.feed(a, a_alerts))
         self.assertEqual(self.native_history(a), history)
         self.assertFalse(monitor.detail(self.root, self.admin, a["id"])["status"]["deployment_authorized"])
+
+    @contextmanager
+    def replace_one_cell(self, table, column, predicate, parameters, replacement):
+        """Temporary targeted corruption in this disposable synthetic database.
+
+        The helper only uses the explicitly enumerated test tables and
+        columns below, never accepts externally provided SQL. A test
+        failure still restores the original cell before fixture cleanup.
+        """
+        permitted = {
+            "lifecycle_ingestion_grants": {"expires", "scopes", "owner", "max_uses"},
+            "lifecycle_ingestion_requests": {"request_digest", "digest", "payload"},
+            "lifecycle_monitor_events": {"payload", "digest"},
+            "audit": {"object_id", "at", "outcome"},
+        }
+        self.assertIn(table, permitted)
+        self.assertIn(column, permitted[table])
+        self.assertIn(predicate, ("id=?", "grant_id=? AND request_id=?",
+                                  "monitor=? AND kind=? AND item=?", "seq=?"))
+        select = "SELECT " + column + " FROM " + table + " WHERE " + predicate
+        update = "UPDATE " + table + " SET " + column + "=? WHERE " + predicate
+        with access.db(self.root) as conn:
+            rows = conn.execute(select, parameters).fetchall()
+            self.assertEqual(len(rows), 1)
+            original = rows[0][0]
+            self.assertNotEqual(original, replacement)
+            self.assertEqual(conn.execute(update, (replacement, *parameters)).rowcount, 1)
+        try:
+            yield
+        finally:
+            with access.db(self.root) as conn:
+                self.assertEqual(conn.execute(update, (original, *parameters)).rowcount, 1)
+                self.assertEqual(conn.execute(select, parameters).fetchone()[0], original)
+
+    def rejected_poll_preserves_delivery(self, pipe, expected_state, expected_inbox):
+        # A failed source integrity check must never create a new
+        # empty checkpoint, deliver a disappearance or clear a pending
+        # acknowledgement. The worker's durable health is independent.
+        source_count = len(self.source_calls)
+        sink_count = len(pipe["requests"])
+        with self.assertRaises(ValueError):
+            self.cycle(pipe)
+        self.assertEqual(len(self.source_calls), source_count + 1)
+        self.assertEqual(len(pipe["requests"]), sink_count)
+        self.assertEqual(store.status(pipe["store"]), expected_state)
+        self.assertEqual(relay.inbox(pipe["relay"]), expected_inbox)
+        status = health.status(pipe["health"])
+        self.assertTrue(status["attention_required"])
+        self.assertIn("last_cycle_failed", status["issues"])
+
+    def test_native_source_partial_corruption_does_not_create_alert_disappearance(self):
+        self.initialize()
+        a, b = self.pipelines["a"], self.pipelines["b"]
+        writer = self.scoped_grant(a, ("report", "incident"), max_uses=4)
+        other = self.scoped_grant(b, ("report", "incident"), max_uses=4)
+        a_missing = expected_alerts(a["plan"], [
+            ("missing_window:0", "missing_window", "moderate")])
+        b_missing = expected_alerts(b["plan"], [
+            ("missing_window:0", "missing_window", "moderate")])
+        for pipe, expected in ((a, a_missing), (b, b_missing)):
+            self.delivered(pipe, self.cycle(pipe), {}, expected, self.feed(pipe, expected))
+        first = self.request_document(
+            "initial-report", ("report", report(a["plan"], n=1)))
+        second = self.request_document(
+            "initial-report", ("report", report(b["plan"], n=0)))
+        self.assertTrue(ingestion.submit(self.root, writer["bearer_token"], first))
+        self.assertTrue(ingestion.submit(self.root, other["bearer_token"], second))
+        a_thresholds = expected_alerts(a["plan"], [
+            ("threshold:0:adverse", "threshold", "serious"),
+            ("threshold:0:success", "threshold", "serious")])
+        self.delivered(a, self.cycle(a), a_missing, a_thresholds, self.feed(a, a_thresholds))
+        self.delivered(b, self.cycle(b), b_missing, {}, self.feed(b, {}))
+        history_a = self.verify_receipt_rows(a, (writer,))
+        history_b = self.verify_receipt_rows(b, (other,))
+        baseline = {pipe["id"]: (store.status(pipe["store"]), relay.inbox(pipe["relay"]))
+                    for pipe in (a, b)}
+        event = history_a["events"][0]
+        request = history_a["requests"][0]
+        request_identity = (writer["grant_id"], request["request_id"])
+        event_identity = (a["id"], event["kind"], event["item"])
+        with access.db(self.root) as conn:
+            grant_row = dict(conn.execute(
+                "SELECT * FROM lifecycle_ingestion_grants WHERE id=?",
+                (writer["grant_id"],)).fetchone())
+            audit_row = dict(conn.execute(
+                "SELECT * FROM audit WHERE seq=?", (request["audit_seq"],)).fetchone())
+            raw = conn.execute(
+                "SELECT payload FROM lifecycle_monitor_events WHERE monitor=? AND kind=? AND item=?",
+                event_identity).fetchone()[0]
+        receipt = json.loads(request["payload"])
+        original_report = json.loads(raw)
+        forged_scope = dict(receipt, monitor_id=b["id"])
+        forged_count = copy.deepcopy(original_report)
+        forged_count["report"]["metrics"][0]["numerator"] = 0
+        forged_claim = dict(receipt, decision_grade=True)
+        for description, table, column, predicate, parameters, replacement, global_refusal in (
+            ("modified grant lifetime", "lifecycle_ingestion_grants", "expires",
+             "id=?", (writer["grant_id"],), grant_row["expires"] + 1, True),
+            ("modified grant scope", "lifecycle_ingestion_grants", "scopes",
+             "id=?", (writer["grant_id"],), json.dumps(["check"]), True),
+            ("modified grant use limit", "lifecycle_ingestion_grants", "max_uses",
+             "id=?", (writer["grant_id"],), grant_row["max_uses"] + 1, True),
+            ("modified request commitment", "lifecycle_ingestion_requests", "request_digest",
+             "grant_id=? AND request_id=?", request_identity, pin("changed-request"), True),
+            ("modified receipt commitment", "lifecycle_ingestion_requests", "digest",
+             "grant_id=? AND request_id=?", request_identity, pin("changed-receipt"), True),
+            ("foreign receipt scope", "lifecycle_ingestion_requests", "payload",
+             "grant_id=? AND request_id=?", request_identity, json.dumps(forged_scope), True),
+            ("invented receipt authority", "lifecycle_ingestion_requests", "payload",
+             "grant_id=? AND request_id=?", request_identity, json.dumps(forged_claim), True),
+            ("modified event commitment", "lifecycle_monitor_events", "digest",
+             "monitor=? AND kind=? AND item=?", event_identity, pin("changed-event"), True),
+            ("modified receipt audit identity", "audit", "object_id",
+             "seq=?", (request["audit_seq"],), audit_row["object_id"] + ":altered", True),
+            ("receipt at exclusive expiry", "audit", "at",
+             "seq=?", (request["audit_seq"],), writer["expires"], True),
+            ("modified receipt audit outcome", "audit", "outcome",
+             "seq=?", (request["audit_seq"],), "failed", True),
+            ("altered candidate metric", "lifecycle_monitor_events", "payload",
+             "monitor=? AND kind=? AND item=?", event_identity, json.dumps(forged_count), False),
+            ("future candidate event", "audit", "at",
+             "seq=?", (event["audit_seq"],), event["at"] + 86400, False),
+        ):
+            with self.subTest(corruption=description):
+                with self.replace_one_cell(table, column, predicate, parameters, replacement):
+                    # Some mutations invalidate the global structural
+                    # inventory. Others invalidate only the selected
+                    # candidate's replay; do not infer global health
+                    # merely because candidate b remains readable.
+                    with self.assertRaises(ValueError):
+                        ingestion.check(self.root, a["grant"]["bearer_token"])
+                    self.rejected_poll_preserves_delivery(a, *baseline[a["id"]])
+                    if global_refusal:
+                        with self.assertRaises(ValueError):
+                            ingestion.check(self.root, b["grant"]["bearer_token"])
+                        self.rejected_poll_preserves_delivery(b, *baseline[b["id"]])
+                    else:
+                        self.assertEqual(self.feed(b, {})["alerts"], [])
+                        self.assertEqual(store.status(b["store"]), baseline[b["id"]][0])
+                        self.assertEqual(relay.inbox(b["relay"]), baseline[b["id"]][1])
+                # Recovery means the originally committed rows are
+                # restored, not silently rebuilt or auto-accepted.
+                self.assertEqual(self.native_history(a), history_a)
+                self.assertEqual(self.native_history(b), history_b)
+                self.feed(a, a_thresholds)
+                self.feed(b, {})
+                for pipe in (a, b):
+                    self.assertEqual(store.status(pipe["store"]), baseline[pipe["id"]][0])
+                    self.assertEqual(relay.inbox(pipe["relay"]), baseline[pipe["id"]][1])
+
+        # An authorized poll after restoring every original cell
+        # reuses the actual unchanged source facts. Recovery cannot
+        # manufacture a new delivery or attest clinical resolution.
+        for pipe, expected in ((a, a_thresholds), (b, {})):
+            prior = len(pipe["requests"])
+            self.delivered(pipe, self.cycle(pipe), expected, expected, self.feed(pipe, expected))
+            self.assertEqual(len(pipe["requests"]), prior)
+            self.assertEqual(relay.inbox(pipe["relay"]), baseline[pipe["id"]][1])
+            self.assertFalse(health.status(pipe["health"])["attention_required"])
+        self.assertEqual(self.native_history(a), history_a)
+        self.assertEqual(self.native_history(b), history_b)
+        self.assertEqual(self.usage(writer)["used"], 1)
+        self.assertEqual(self.usage(other)["used"], 1)
 
     def test_clock_mismatch_refuses_future_audit_event_without_clearing_outbox(self):
         self.initialize()

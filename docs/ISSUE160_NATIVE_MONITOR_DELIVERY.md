@@ -126,3 +126,27 @@ failures as refusals; unexpected exceptions and SQLite lock errors
 are failures. No production authorization or transaction semantics
 are modified. The new tests are synthetic and do not establish
 clinical outcomes, operational safety or institutional approval.
+
+## Native partial-corruption refusal through the actual worker
+
+Thirteen targeted single-cell mutations in the disposable SQLite
+fixture challenge grant scope/lifetime/capacity, request and receipt
+commitments, foreign or overclaiming receipt payloads, event identity,
+receipt audit identity/outcome/lifetime, a changed candidate metric
+and a future-dated candidate event. Eleven affect the shared structural
+inventory; two affect the selected candidate's exact replay. The
+test preserves that distinction instead of assuming every fault is
+isolated or every readable candidate proves global inventory health.
+
+The actual HTTP poll must refuse rather than emit an empty feed.
+The outbox sequence, last acknowledgement, pending state, relay
+inbox and sink-call count must remain unchanged, while durable
+operational health records the failed cycle. Restoration of each
+original cell is followed by exact history and source-feed comparison.
+A final valid poll may recover worker health but cannot invent a
+delivery transition, attest clinical resolution, or alter the
+historical native receipts.
+
+This is single-field consistency testing, not cryptographic
+authentication of the SQLite database or proof against an adversary
+who can rewrite all related records. It uses no real patient data.
