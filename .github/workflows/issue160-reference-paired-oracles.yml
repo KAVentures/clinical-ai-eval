@@ -26,6 +26,13 @@ on:
       - tests_unit/test_institution_retention.py
       - tests_unit/test_fhir_readiness.py
       - caeval/institution_fhir.py
+      - caeval/institution_synthetic_storage.py
+      - caeval/institution_hl7.py
+      - caeval/institution_image_text.py
+      - tests_unit/test_hl7_readiness.py
+      - tests_unit/test_image_text_readiness.py
+      - tests_unit/test_unified_assessment.py
+      - tests_unit/test_issue160_shared_synthetic_storage.py
       - caeval/unified_assessment.py
       - caeval/institution_retention.py
       - caeval/institution_backup.py
@@ -86,6 +93,10 @@ jobs:
             tests_unit/test_institution_backup.py \
             tests_unit/test_institution_retention.py \
             tests_unit/test_fhir_readiness.py \
+            tests_unit/test_hl7_readiness.py \
+            tests_unit/test_image_text_readiness.py \
+            tests_unit/test_unified_assessment.py \
+            tests_unit/test_issue160_shared_synthetic_storage.py \
             tests_unit/test_issue160_inventory_snapshot.py \
             tests_unit/test_issue160_protected_json_ingress.py \
             tests_unit/test_issue160_atomic_evidence_publication.py \
