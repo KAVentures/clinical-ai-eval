@@ -11,10 +11,12 @@ on:
       - tests_unit/test_issue160_allocation_power_handoff_oracle.py
       - tests_unit/test_issue160_ledger_schema_recovery.py
       - tests_unit/test_issue160_native_event_storage_bounds.py
+      - tests_unit/test_issue160_shared_event_storage.py
       - tests_unit/test_issue160_native_study_projection_bounds.py
       - tests_unit/test_oversight_study_ledger.py
       - tests_unit/test_oversight_native_audit.py
       - caeval/oversight_native_audit.py
+      - caeval/oversight_event_storage.py
       - caeval/oversight_native_audit_inventory.py
       - caeval/oversight_allocation.py
       - caeval/oversight_stratified_power.py
@@ -64,6 +66,7 @@ jobs:
             tests_unit/test_issue160_allocation_power_handoff_oracle.py \
             tests_unit/test_issue160_ledger_schema_recovery.py \
             tests_unit/test_issue160_native_event_storage_bounds.py \
+            tests_unit/test_issue160_shared_event_storage.py \
             tests_unit/test_issue160_native_study_projection_bounds.py \
             tests_unit/test_oversight_study_ledger.py \
             tests_unit/test_oversight_native_audit.py \
