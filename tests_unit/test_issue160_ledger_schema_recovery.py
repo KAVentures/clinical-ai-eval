@@ -215,3 +215,34 @@ def test_schema_and_history_validation_share_transaction_snapshot(tmp_path, monk
         assert conn.execute("SELECT name FROM sqlite_master WHERE name='sqliteXrace'").fetchall() == []
     monkeypatch.setattr(ledger, "_validate_schema", actual)
     assert ledger.inspect(path, current)["phase"] == ("frozen" if operation == "read" else "review")
+
+
+def test_foreign_schema_sql_is_never_materialized_during_validation(tmp_path):
+    path, _, current = start(tmp_path)
+    with sqlite3.connect(path) as conn:
+        conn.execute("CREATE VIEW sqliteXlong AS SELECT '" + "x" * 1000000 + "'")
+        observed = []
+
+        class InspectProjection:
+            def execute(self, query, parameters=()):
+                cursor = conn.execute(query, parameters)
+                if "FROM sqlite_master" in query:
+                    rows = cursor.fetchall()
+                    observed.append(rows)
+                    assert len(rows) == 2
+                    assert all(len(row) == 2 and
+                               all(type(value) is int for value in row)
+                               for row in rows)
+
+                    class Result:
+                        def fetchall(self):
+                            return rows
+
+                    return Result()
+                return cursor
+
+        with pytest.raises(ledger.LedgerError, match="schema objects"):
+            ledger._validate_schema(InspectProjection())
+        assert len(observed) == 1
+        assert set(observed[0]) == {(1, 1), (0, 0)}
+    check_read_write_rejection(path, current, "schema objects")
