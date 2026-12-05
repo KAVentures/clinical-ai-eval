@@ -167,6 +167,39 @@ class AnalysisTests(unittest.TestCase):
                 with access.db(self.root) as conn:
                     conn.execute("UPDATE submissions SET payload=?,digest=? WHERE reviewer='doc-a'",tuple(old))
 
+    def test_overview_rejects_mismatched_submission_assignment(self):
+        with access.db(self.root) as conn:
+            conn.execute("UPDATE assignments SET manifest=? WHERE reviewer='doc-a'",("d"*64,))
+        with patch.object(analysis.jobs,"list_jobs") as list_jobs:
+            with self.assertRaisesRegex(access.AccessDenied,"inventory differs"):
+                analysis.overview(self.root,self.admin)
+            list_jobs.assert_not_called()
+
+    def test_overview_requires_unchanged_review_counts_and_active_account(self):
+        def change(_directory):
+            with access.db(self.root) as conn:
+                conn.execute("DELETE FROM submissions WHERE reviewer='doc-b'")
+            return []
+        with patch.object(analysis.jobs,"list_jobs",side_effect=change):
+            with self.assertRaisesRegex(access.AccessDenied,"inventory changed"):
+                analysis.overview(self.root,self.admin)
+        with access.db(self.root) as conn:
+            conn.execute("""CREATE TRIGGER fixture_fault BEFORE INSERT ON audit
+              WHEN NEW.action='institution-evidence-overview' BEGIN SELECT RAISE(IGNORE); END""")
+        with patch.object(analysis.jobs,"list_jobs",return_value=[]):
+            with self.assertRaisesRegex(access.AccessDenied,"audit append differs"):
+                analysis.overview(self.root,self.admin)
+        with access.db(self.root) as conn:
+            conn.execute("DROP TRIGGER fixture_fault")
+        def revoke(_directory):
+            access.disable(self.root,"admin")
+            return []
+        with patch.object(analysis.jobs,"list_jobs",side_effect=revoke):
+            with self.assertRaises(access.AccessDenied):
+                analysis.overview(self.root,self.admin)
+        with access.db(self.root) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM audit WHERE action='institution-evidence-overview'").fetchone()[0],0)
+
     def test_insufficient_reviews_refused(self):
         with access.db(self.root) as conn:
             conn.execute("DELETE FROM submissions WHERE reviewer='doc-b'")

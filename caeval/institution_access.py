@@ -244,6 +244,14 @@ def require(actor, *roles):
         raise AccessDenied("role not permitted")
 
 
+def _active_account(conn,actor,*roles):
+    """Check local authority again at the actual metadata release boundary."""
+    require(actor,*roles)
+    user=conn.execute("SELECT role,enabled FROM users WHERE id=?",(actor["user_id"],)).fetchone()
+    if not user or user["enabled"]!=1 or user["role"]!=actor["role"]:
+        raise AccessDenied("active authorised account required")
+
+
 def assign(directory, reviewer_id, job_id, family):
     """Trusted local administrator assigns one immutable package to a reviewer."""
     from . import institution_worker_write as writes
@@ -274,6 +282,8 @@ def assign(directory, reviewer_id, job_id, family):
 def assignments(directory, actor):
     require(actor, "reviewer")
     with db(directory) as conn:
+        conn.execute("BEGIN")
+        _active_account(conn,actor,"reviewer")
         rows = conn.execute("""SELECT a.job,a.family,a.manifest,
           CASE WHEN s.digest IS NULL THEN 0 ELSE 1 END AS submitted
           FROM assignments a LEFT JOIN submissions s ON a.reviewer=s.reviewer
@@ -363,11 +373,15 @@ def submit(directory, actor, job_id, family, manifest_hash, verdicts):
 def audit(directory, actor):
     require(actor,"admin")
     with db(directory) as conn:
+        conn.execute("BEGIN")
+        _active_account(conn,actor,"admin")
         return [dict(r) for r in conn.execute("SELECT * FROM audit ORDER BY seq DESC LIMIT 200")]
 
 
 def summary(directory, actor):
-    require(actor,"admin","operator","observer")
+    from . import institution_worker_write as writes
+    with db(directory) as conn:
+        _active_account(conn,actor,"admin","operator","observer")
     # Deliberately omit raw responses, model credentials, case text, reviewer
     # identities, individual verdicts and supplier-sensitive reports.
     result=[]
@@ -375,5 +389,8 @@ def summary(directory, actor):
         row=jobs.status(directory,stored["id"])
         result.append({"job":row["id"],"status":row["status"],"mode":row["mode"],
                        "n_packages":len(row["result"].get("packages",[]))})
-    event(directory,actor["user_id"],"job-summary-opened")
+    with db(directory) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _active_account(conn,actor,"admin","operator","observer")
+        writes.audit(conn,actor["user_id"],"job-summary-opened","")
     return result

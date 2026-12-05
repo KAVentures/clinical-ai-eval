@@ -20,10 +20,7 @@ MAX_REVIEWERS = 30
 
 
 def _authorise(conn, actor):
-    access.require(actor, "admin", "operator")
-    user = conn.execute("SELECT role,enabled FROM users WHERE id=?", (actor["user_id"],)).fetchone()
-    if not user or not user["enabled"] or user["role"] != actor["role"]:
-        raise access.AccessDenied("active authorised account required")
+    access._active_account(conn,actor,"admin","operator")
 
 
 def _snapshot(directory, actor, job_id, family, digest, slots):
@@ -136,18 +133,27 @@ def analyze(directory, actor, job_id, family):
     return result
 
 
+def _overview_counts(conn):
+    # A submission can be counted only against the exact assigned package.
+    # Do not silently include orphaned or mismatched historical rows.
+    if conn.execute("""SELECT 1 FROM submissions s LEFT JOIN assignments a
+        ON a.reviewer=s.reviewer AND a.job=s.job AND a.family=s.family
+        AND a.manifest=s.manifest WHERE a.reviewer IS NULL LIMIT 1""").fetchone():
+        raise access.AccessDenied("review submission inventory differs from assignment inventory")
+    counts={(r["job"],r["family"],r["manifest"]):int(r["n"])
+            for r in conn.execute("""SELECT job,family,manifest,count(*) AS n
+                FROM assignments GROUP BY job,family,manifest""")}
+    submissions={(r["job"],r["family"],r["manifest"]):int(r["n"])
+                 for r in conn.execute("""SELECT job,family,manifest,count(*) AS n
+                    FROM submissions GROUP BY job,family,manifest""")}
+    return counts,submissions
+
+
 def overview(directory,actor):
-    access.require(actor,"admin","operator","observer")
     with access.db(directory) as conn:
-        user=conn.execute("SELECT role,enabled FROM users WHERE id=?",(actor["user_id"],)).fetchone()
-        if not user or not user["enabled"] or user["role"]!=actor["role"]:
-            raise access.AccessDenied("active account required")
-        counts={(r["job"],r["family"],r["manifest"]):int(r["n"])
-                for r in conn.execute("""SELECT job,family,manifest,count(*) AS n
-                    FROM assignments GROUP BY job,family,manifest""")}
-        submissions={(r["job"],r["family"],r["manifest"]):int(r["n"])
-                     for r in conn.execute("""SELECT job,family,manifest,count(*) AS n
-                        FROM submissions GROUP BY job,family,manifest""")}
+        conn.execute("BEGIN")
+        access._active_account(conn,actor,"admin","operator","observer")
+        counts,submissions=_overview_counts(conn)
     rows=[]
     for stored in jobs.list_jobs(directory):
         row=jobs.status(directory,stored["id"])
@@ -160,5 +166,10 @@ def overview(directory,actor):
                     "assigned_accounts":counts.get(key,0),
                     "submitted_accounts":submissions.get(key,0)})
         rows.append(entry)
-    access.event(directory,actor["user_id"],"institution-evidence-overview")
+    with access.db(directory) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        access._active_account(conn,actor,"admin","operator","observer")
+        if _overview_counts(conn)!=(counts,submissions):
+            raise access.AccessDenied("review inventory changed; retry overview")
+        writes.audit(conn,actor["user_id"],"institution-evidence-overview","")
     return {"jobs":rows,"decision_grade":False}

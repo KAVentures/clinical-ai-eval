@@ -245,6 +245,37 @@ class InstitutionTests(unittest.TestCase):
             conn.execute("UPDATE submissions SET payload=?",(original,))
         self.assertEqual(access.submit(*args),first)
 
+    def test_stale_local_roles_cannot_read_assignment_or_audit_metadata(self):
+        doc=access.session(self.root,self.login("doc-a"))
+        admin=access.session(self.root,self.login("admin"))
+        self.assertEqual(len(access.assignments(self.root,doc)),1)
+        self.assertTrue(access.audit(self.root,admin))
+        access.disable(self.root,"doc-a")
+        access.disable(self.root,"admin")
+        with self.assertRaises(access.AccessDenied):
+            access.assignments(self.root,doc)
+        with self.assertRaises(access.AccessDenied):
+            access.audit(self.root,admin)
+
+    def test_job_summary_rechecks_account_and_read_audit(self):
+        actor=access.session(self.root,self.login("observer"))
+        with access.db(self.root) as conn:
+            conn.execute("""CREATE TRIGGER fixture_fault BEFORE INSERT ON audit
+              WHEN NEW.action='job-summary-opened' BEGIN SELECT RAISE(IGNORE); END""")
+        with patch.object(access.jobs,"list_jobs",return_value=[]):
+            with self.assertRaisesRegex(access.AccessDenied,"audit append differs"):
+                access.summary(self.root,actor)
+        with access.db(self.root) as conn:
+            conn.execute("DROP TRIGGER fixture_fault")
+        def revoke(_directory):
+            access.disable(self.root,"observer")
+            return []
+        with patch.object(access.jobs,"list_jobs",side_effect=revoke):
+            with self.assertRaises(access.AccessDenied):
+                access.summary(self.root,actor)
+        with access.db(self.root) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM audit WHERE action='job-summary-opened'").fetchone()[0],0)
+
     def test_immutable_authenticated_submission_and_csrf(self):
         token=self.login("doc-a")
         actor=access.session(self.root,token)
