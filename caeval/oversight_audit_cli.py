@@ -1,6 +1,7 @@
 """Standalone, offline trusted-operator CLI for protected physician audits."""
 import argparse
 import json
+import math
 import os
 import stat
 import sys
@@ -25,21 +26,42 @@ def _constant(_value):
     raise audit.AuditError("nonfinite JSON value")
 
 
+def _finite_float(value):
+    """Reject overflow from ordinary JSON exponent notation."""
+    result = float(value)
+    if not math.isfinite(result):
+        raise audit.AuditError("nonfinite JSON value")
+    return result
+
+
+def _decode_json(data):
+    return json.loads(data.decode("utf-8"), object_pairs_hook=_unique,
+                      parse_constant=_constant, parse_float=_finite_float)
+
+
+def _open_input(path, flags):
+    """Transfer descriptor ownership only after fdopen succeeds."""
+    fd = os.open(path, flags)
+    try:
+        return os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+
+
 def _read(path):
     """Reject non-regular inputs and oversized files; trusted local directory."""
     flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
     flags |= getattr(os, "O_NOFOLLOW", 0)
     flags |= getattr(os, "O_BINARY", 0)
-    fd = os.open(path, flags)
-    with os.fdopen(fd, "rb") as stream:
+    with _open_input(path, flags) as stream:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_BYTES:
             raise audit.AuditError("invalid input file")
         data = stream.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES:
         raise audit.AuditError("input file too large")
-    return json.loads(data.decode("utf-8"), object_pairs_hook=_unique,
-                      parse_constant=_constant)
+    return _decode_json(data)
 
 
 def _write(path, value):

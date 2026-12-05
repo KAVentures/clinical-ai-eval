@@ -5,7 +5,6 @@ permissions do not implement institution-wide authorization, encryption,
 trusted timestamping, or resistance to a hostile directory owner.
 Files are never overwritten, and no archive is extracted.
 """
-import json
 import os
 from pathlib import Path
 import stat
@@ -18,12 +17,13 @@ from . import oversight_replay_package as package
 
 def read(path, max_bytes=package.MAX_PACKAGE_BYTES):
     """Read an exact JSON value; reject duplicate keys and special files."""
+    audit._require(type(max_bytes) is int and max_bytes > 0,
+                   "invalid restricted replay byte limit")
     path = Path(path)
     audit._require(not path.is_symlink(), "replay input symlink rejected")
     flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
     flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
-    fd = os.open(path, flags)
-    with os.fdopen(fd, "rb") as stream:
+    with native_io._open_input(path, flags) as stream:
         info = os.fstat(stream.fileno())
         audit._require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and
                        0 < info.st_size <= max_bytes, "invalid restricted replay file")
@@ -32,8 +32,7 @@ def read(path, max_bytes=package.MAX_PACKAGE_BYTES):
                            "restricted replay input must be owner-only")
         data = stream.read(max_bytes + 1)
     audit._require(len(data) <= max_bytes, "restricted replay input exceeds limit")
-    return json.loads(data.decode("utf-8"), object_pairs_hook=native_io._unique,
-                      parse_constant=native_io._constant)
+    return native_io._decode_json(data)
 
 
 def write(path, value):
