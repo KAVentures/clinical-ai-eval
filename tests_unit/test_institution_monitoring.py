@@ -88,6 +88,76 @@ class MonitoringTests(unittest.TestCase):
             run.assert_not_called()
         self.assertEqual(backup.check(checkpoint),saved)
 
+    def test_failed_occurrence_claim_does_not_consume_schedule_or_call_candidate(self):
+        schedule=self.create()
+        for trigger in (
+            "CREATE TRIGGER claim_fault BEFORE INSERT ON monitoring_occurrences BEGIN SELECT RAISE(IGNORE); END",
+            "CREATE TRIGGER claim_fault BEFORE UPDATE OF next_due ON monitoring_schedules BEGIN SELECT RAISE(IGNORE); END",
+            "CREATE TRIGGER claim_fault BEFORE INSERT ON audit WHEN NEW.action='monitoring-occurrence-claimed' BEGIN SELECT RAISE(IGNORE); END",
+        ):
+            with self.subTest(trigger=trigger):
+                with access.db(self.root) as db:
+                    before=dict(db.execute("SELECT * FROM monitoring_schedules").fetchone())
+                    db.execute(trigger)
+                with patch.object(connector,"queue") as queue,patch.object(connector,"_call") as call,patch.object(jobs,"execute") as run:
+                    with self.assertRaises(access.AccessDenied):
+                        self.run_occurrence(schedule,allow_candidate_calls=True)
+                    queue.assert_not_called()
+                    call.assert_not_called()
+                    run.assert_not_called()
+                with access.db(self.root) as db:
+                    self.assertEqual(dict(db.execute("SELECT * FROM monitoring_schedules").fetchone()),before)
+                    self.assertEqual(db.execute("SELECT count(*) FROM monitoring_occurrences").fetchone()[0],0)
+                    db.execute("DROP TRIGGER claim_fault")
+
+    def test_failed_child_checkpoint_refuses_network_execution(self):
+        schedule=self.create()
+        with access.db(self.root) as db:
+            db.execute("""CREATE TRIGGER fixture_ignore_child
+              BEFORE UPDATE OF collection_id ON monitoring_occurrences
+              WHEN NEW.state='running' BEGIN SELECT RAISE(IGNORE); END""")
+        with patch.object(connector,"_call") as call,patch.object(jobs,"execute") as run:
+            result=self.run_occurrence(schedule,allow_candidate_calls=True)
+            self.assertEqual(result["status"],"failed")
+            call.assert_not_called()
+            run.assert_not_called()
+        occurrence=monitor.overview(self.root,self.actor)[0]["occurrences"][0]
+        self.assertEqual(occurrence["state"],"failed")
+        self.assertEqual(connector.status(self.root,occurrence["collection_id"])["state"],"cancelled")
+
+    def test_missing_finish_audit_leaves_interrupted_occurrence_without_retry(self):
+        schedule=self.create()
+        with access.db(self.root) as db:
+            db.execute("""CREATE TRIGGER fixture_ignore_finish BEFORE INSERT ON audit
+              WHEN NEW.action='monitoring-occurrence-failed'
+              BEGIN SELECT RAISE(IGNORE); END""")
+        with patch.object(monitor,"_current",side_effect=buyer.BuyerError("fixture")):
+            with patch.object(connector,"_call") as call:
+                with self.assertRaisesRegex(access.AccessDenied,"audit append differs"):
+                    self.run_occurrence(schedule,allow_candidate_calls=True)
+                call.assert_not_called()
+        with access.db(self.root) as db:
+            self.assertEqual(db.execute("SELECT state FROM monitoring_occurrences").fetchone()[0],"running")
+            db.execute("UPDATE monitoring_schedules SET next_due=?",(int(time.time())-1,))
+        with patch.object(connector,"_call") as call:
+            with self.assertRaisesRegex(access.AccessDenied,"previous occurrence running"):
+                self.run_occurrence(schedule,allow_candidate_calls=True)
+            call.assert_not_called()
+
+    def test_suppressed_disable_does_not_report_success(self):
+        schedule=self.create()
+        with access.db(self.root) as db:
+            db.execute("""CREATE TRIGGER fixture_ignore_disable BEFORE UPDATE OF enabled ON monitoring_schedules
+              WHEN NEW.enabled=0 BEGIN SELECT RAISE(IGNORE); END""")
+        with self.assertRaisesRegex(access.AccessDenied,"schedule transition"):
+            monitor.disable(self.root,self.actor,schedule["id"])
+        with access.db(self.root) as db:
+            self.assertEqual(db.execute("SELECT enabled FROM monitoring_schedules").fetchone()[0],1)
+            self.assertEqual(db.execute("SELECT count(*) FROM audit WHERE action='monitoring-schedule-disabled'").fetchone()[0],0)
+            db.execute("DROP TRIGGER fixture_ignore_disable")
+        monitor.disable(self.root,self.actor,schedule["id"])
+        self.assertFalse(monitor.overview(self.root,self.actor)[0]["enabled"])
+
     def test_disable_during_collection_stops_subsequent_calls(self):
         schedule=self.create()
         calls=[]
