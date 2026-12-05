@@ -153,7 +153,7 @@ def _read_event_history(conn, identifier, count, claimed_bytes):
     audit._integer(claimed_bytes, 1, MAX_STUDY_BYTES)
     metadata = conn.execute(
         "SELECT CASE WHEN typeof(seq)='integer' THEN seq END AS seq,"
-        " typeof(digest) AS digest_type,length(digest) AS digest_length,"
+        " typeof(digest) AS digest_type,length(CAST(digest AS BLOB)) AS digest_length,"
         " typeof(event) AS event_type,length(event) AS event_length"
         " FROM protected_native_audit_events WHERE study=?"
         " ORDER BY seq LIMIT ?",
@@ -181,7 +181,7 @@ def _read_event_history(conn, identifier, count, claimed_bytes):
     # bounded by one raw event plus the already checked decoded history.
     rows = conn.execute(
         "SELECT CASE WHEN typeof(seq)='integer' THEN seq END AS seq,"
-        " CASE WHEN typeof(digest)='text' AND length(digest)=64"
+        " CASE WHEN typeof(digest)='text' AND length(CAST(digest AS BLOB))=64"
         " THEN digest END AS digest,"
         " CASE WHEN typeof(event)='blob' AND length(event) BETWEEN 1 AND ?"
         " THEN event END AS event"
