@@ -169,3 +169,54 @@ def test_partial_scope_invalid_boundaries_rejected(partial_scope, kind):
         value["selected_archives"]["payload.zip"]["archive_sha256"] = "not-a-pin"
     with pytest.raises(ValueError):
         review.normalize_partial_scope(value, scope)
+
+def test_five_archive_scope_preserves_three_prior_pins(partial_scope):
+    earlier, scope = partial_scope
+    later = gate.read_json(ROOT / "frozen-partial-receipts-188-five.json")
+    a = review.normalize_partial_scope(earlier, scope)
+    b = review.normalize_partial_scope(later, scope)
+    for key in ("ci_plan", "ci_plan_sha256", "roster", "source_roster_sha256", "native_audit_sha256"):
+        assert a[key] == b[key]
+    assert all(b["selected_archives"][name] == row for name, row in a["selected_archives"].items())
+    assert len(b["selected_archives"]) == 5
+    assert b["unselected_archives"] == ["pytest-3.9.zip"]
+    assert b["observed_job_conclusions"]["test (3.11)"] == "success"
+    assert b["observed_job_conclusions"]["test (3.12)"] == "success"
+    assert b["observed_job_conclusions"]["test (3.9)"] is None
+
+
+def test_retain_exact_partial_receipt_observation(partial_scope):
+    earlier, scope = partial_scope
+    p = review.normalize_partial_scope(earlier, scope)
+    retained = gate.read_json(ROOT / "retained-partial-receipt-188-47429844736.json")
+    q = retained["summary"]
+    assert retained["job_conclusion"] == "success"
+    assert q["identity"] == p["ci_plan"]["identity"]
+    assert q["native_audit_sha256"] == p["native_audit_sha256"]
+    assert q["selected_archives"] == p["selected_archives"]
+    assert q["selected_archive_count"] == 3
+    assert q["selected_archive_pins_matched"] is True
+    assert q["selected_partial_receipts_reconciled"] is True
+    assert q["application_receipts_reconciled_count"] == 2
+    assert q["provider_scope_blocker_count"] == 1
+    assert q["reported_all_required_job_success"] is False
+    assert q["selected_receipt_review_blockers"] == []
+
+
+def test_full_suite_log_observations_do_not_transfer_ci(partial_scope):
+    _, scope = partial_scope
+    later = review.normalize_partial_scope(gate.read_json(ROOT / "frozen-partial-receipts-188-five.json"), scope)
+    p = gate.read_json(ROOT / "retained-full-suite-log-188-47424311256.json")
+    assert p["identity"] == later["ci_plan"]["identity"]
+    assert p["observed_run_status"] == "in_progress"
+    by_version = {r["python_version"]: r for r in p["jobs"]}
+    assert set(by_version) == {"3.9", "3.11", "3.12"}
+    for version in ("3.11", "3.12"):
+        row = by_version[version]
+        assert row["artifact"] == later["selected_archives"]["pytest-" + version + ".zip"]
+        assert row["conclusion"] == "success"
+        assert row["passed"] == 13545 and row["skipped"] == 75
+        assert row["subtests_passed"] == 148
+    assert by_version["3.9"]["conclusion"] is None
+    assert by_version["3.9"]["passed"] is None
+    assert by_version["3.9"]["artifact"] is None

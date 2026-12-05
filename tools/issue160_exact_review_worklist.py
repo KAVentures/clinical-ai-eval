@@ -143,7 +143,7 @@ def _project(source, source_pin, log, log_pin, routing, routing_pin):
          "routing unresolved roster differs")
     paths = {row["path"]: row for row in p["review_rows"]}
     same(len(paths), p["unresolved_path_count"], "dossier path denominator differs")
-    same(set(paths), {row["path"] for row in r["routes"]}, "routing does not cover exact unresolved paths")
+    gate.require(set(paths) == {row["path"] for row in r["routes"]}, "routing does not cover exact unresolved paths")
     cases = {row["dependency_pr"]: row for row in q["cases"]}
     same(len(cases), q["case_count"], "historical case denominator differs")
     tasks, ids, count = [], set(), 0
@@ -154,7 +154,7 @@ def _project(source, source_pin, log, log_pin, routing, routing_pin):
              "routed candidate blob differs")
         native = {ref["dependency_pr"]: ref for ref in row["references"]}
         same(len(native), row["reference_count"], "dossier reference denominator differs")
-        same(set(native), {ref["dependency_pr"] for ref in route["proposals"]},
+        gate.require(set(native) == {ref["dependency_pr"] for ref in route["proposals"]},
              "routing does not cover exact proposal references")
         refs = []
         for proposed in route["proposals"]:
