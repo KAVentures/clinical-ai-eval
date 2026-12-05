@@ -160,9 +160,10 @@ def _manager(conn, actor, row, *, mutate=False):
 def _assigned(conn, actor, row):
     _actor(conn, actor, "reviewer")
     assigned = conn.execute(
-        "SELECT role FROM protected_native_audit_reviewers WHERE study=? AND reviewer=?",
+        "SELECT CASE WHEN role IN ('primary','adjudicator') THEN role END AS role"
+        " FROM protected_native_audit_reviewers WHERE study=? AND reviewer=?",
         (row["id"], actor["user_id"])).fetchone()
-    if assigned is None:
+    if assigned is None or assigned["role"] is None:
         raise access.AccessDenied("protected audit study unavailable")
     return assigned["role"]
 
@@ -177,11 +178,29 @@ def _audit_rows(conn, identifier):
     actions = [AUDIT_PREFIX + k for k in KINDS]
     placeholders = ",".join("?" for _ in actions)
     rows = conn.execute(
-        "SELECT actor,action FROM audit WHERE object_id=? AND outcome='ok' "
+        "SELECT CASE WHEN typeof(actor)='text' AND length(CAST(actor AS BLOB)) BETWEEN 1 AND 96"
+        " THEN actor END AS actor,action FROM audit WHERE object_id=? AND outcome='ok' "
         "AND action IN ("+placeholders+") ORDER BY seq LIMIT ?",
         (identifier,*actions,ledger.MAX_EVENTS+1)).fetchall()
     audit._require(len(rows) <= ledger.MAX_EVENTS, "native study audit exceeds event limit")
-    return [(r["actor"],r["action"]) for r in rows]
+    return [(audit._token(r["actor"]), r["action"]) for r in rows]
+
+
+def _reviewer_roster(conn, identifier):
+    """The protected study protocol has exactly two primaries and one adjudicator."""
+    rows = conn.execute(
+        "SELECT CASE WHEN typeof(reviewer)='text' AND length(CAST(reviewer AS BLOB)) BETWEEN 1 AND 96"
+        " THEN reviewer END AS reviewer,"
+        " CASE WHEN role IN ('primary','adjudicator') THEN role END AS role"
+        " FROM protected_native_audit_reviewers WHERE study=? ORDER BY reviewer LIMIT 4",
+        (identifier,)).fetchall()
+    audit._require(len(rows) == 3, "native assignment differs from frozen roster")
+    result = []
+    for row in rows:
+        audit._require(row["role"] in ("primary", "adjudicator"),
+                       "native assignment differs from frozen roster")
+        result.append({"reviewer_id": audit._token(row["reviewer"]), "role": row["role"]})
+    return result
 
 
 def _read_event_history(conn, identifier, count, claimed_bytes):
@@ -277,9 +296,7 @@ def _load(conn, row):
     rebuilt = _binding(state.plan,row["plan_sha256"],row["owner"],p["source_delivery_basis_sha256"],
                        p.get("source_delivery_mode","external_governed"))
     audit._require(rebuilt == binding, "native study binding does not replay")
-    roster = [{"reviewer_id":r["reviewer"],"role":r["role"]} for r in conn.execute(
-        "SELECT reviewer,role FROM protected_native_audit_reviewers WHERE study=? ORDER BY reviewer",
-        (row["id"],))]
+    roster = _reviewer_roster(conn, row["id"])
     audit._require(roster == p["reviewer_roster"], "native assignment differs from frozen roster")
     expected = [(e["payload"]["actor_id"],AUDIT_PREFIX+e["payload"]["kind"]) for e in events]
     audit._require(_audit_rows(conn,row["id"]) == expected,
