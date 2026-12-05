@@ -36,6 +36,10 @@ on:
       - caeval/evaluator_service.py
       - caeval/agent_grants.py
       - caeval/institution_access.py
+      - caeval/institution_committee.py
+      - caeval/committee_portable.py
+      - tests_unit/test_institution_committee.py
+      - tests_unit/test_committee_portable.py
       - caeval/institution_analysis.py
       - caeval/institution_review_storage.py
       - caeval/buyer_research.py
@@ -144,6 +148,8 @@ jobs:
             tests_unit/test_evaluator_service.py \
             tests_unit/test_agent_live.py \
             tests_unit/test_institution_access.py \
+            tests_unit/test_institution_committee.py \
+            tests_unit/test_committee_portable.py \
             tests_unit/test_institution_analysis.py \
             tests_unit/test_buyer_research.py \
             tests_unit/test_buyer_manual.py \
