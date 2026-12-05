@@ -10,6 +10,7 @@ from . import (buyer_plan as plans,buyer_manual as manual,buyer_jobs as jobs,
                institution_access as access,institution_setup as setup,
                formal_review as formal,manifest,pipeline,review_calibration,
                buyer_assessment as assessment,adjudicate,buyer_connector as connector)
+from . import institution_worker_write as writes
 
 EVENT="validation-cohort-frozen"
 LINK="validation-cohort-job-linked"
@@ -49,7 +50,7 @@ def _schema(c):
 def _actor(c,actor,*roles):
     access.require(actor,*roles)
     u=c.execute("SELECT role,enabled FROM users WHERE id=?",(actor["user_id"],)).fetchone()
-    if not u or not u["enabled"] or u["role"]!=actor["role"]:
+    if not u or u["enabled"]!=1 or u["role"]!=actor["role"]:
         raise access.AccessDenied("active validation account required")
 
 
@@ -63,8 +64,29 @@ def _event(c,action,prefix,expected=None):
 
 
 def _write_audit(c,actor,action,obj):
-    access._audit(c,actor,action,obj)
-    return c.execute("SELECT last_insert_rowid()").fetchone()[0]
+    return writes.audit(c,actor,action,obj)
+
+
+# Internal fixed table and column inventory; never accept an SQL identifier
+# from a request. Native schema and historical audit objects remain unchanged.
+_INSERTS={
+    "validation_cohorts":("id","payload","digest","audit_seq"),
+    "validation_cohort_reservations":("cohort","job","assessment_id","audit_seq"),
+    "validation_cohort_jobs":("cohort","job","manifest","audit_seq"),
+    "validation_cohort_reviews":("cohort","reviewer","payload","digest","audit_seq"),
+    "validation_cohort_attestations":("cohort","reviewer","digest","audit_seq"),
+}
+
+
+def _insert(c,table,values):
+    columns=_INSERTS[table]
+    expected=tuple(values)
+    def verify():
+        row=c.execute("SELECT "+",".join(columns)+" FROM "+table+" WHERE audit_seq=?",
+                      (expected[-1],)).fetchone()
+        return row is not None and tuple(row)==expected
+    writes.one(c,"INSERT INTO "+table+"("+",".join(columns)+") VALUES("+",".join("?" for _ in columns)+")",
+               expected,verify,label="validation cohort "+table.removeprefix("validation_cohort").strip("_"))
 
 
 def _material(directory,plan_id,pack_id,family,reviewers,validity_reviewer,*,panel_id,connector_id=None):
@@ -156,8 +178,7 @@ def freeze(directory,actor,plan_id,pack_id,family,reviewers,validity_reviewer,di
         if c.execute("SELECT count(*) FROM validation_cohorts").fetchone()[0]>=MAX_COHORTS:
             raise access.AccessDenied("cohort limit reached")
         seq=_write_audit(c,actor["user_id"],EVENT,d["id"]+":"+digest)
-        c.execute("INSERT INTO validation_cohorts VALUES(?,?,?,?)",
-                  (d["id"],json.dumps(d),digest,seq))
+        _insert(c,"validation_cohorts",(d["id"],json.dumps(d),digest,seq))
         return d["id"]
 
 
@@ -337,7 +358,7 @@ def reserve(directory,actor,ident,assessment_id,*,confirmed=False):
             raise access.AccessDenied("source already linked")
         row=jobs.enqueue(directory,assessment_id,cohort_job=jid,conn=c)
         seq=_write_audit(c,actor["user_id"],RESERVE,ident+":"+plans._digest([jid,assessment_id]))
-        c.execute("INSERT INTO validation_cohort_reservations VALUES(?,?,?,?)",(ident,jid,assessment_id,seq))
+        _insert(c,"validation_cohort_reservations",(ident,jid,assessment_id,seq))
         return row
 
 
@@ -427,7 +448,7 @@ def attach(directory,actor,ident,job_id,*,confirmed=False):
             if (prior["job"],prior["manifest"])!=(job_id,digest):raise access.AccessDenied("cannot replace validation source")
         else:
             seq=_write_audit(c,actor["user_id"],LINK,ident+":"+plans._digest([job_id,digest]))
-            c.execute("INSERT INTO validation_cohort_jobs VALUES(?,?,?,?)",(ident,job_id,digest,seq))
+            _insert(c,"validation_cohort_jobs",(ident,job_id,digest,seq))
         return digest
 
 
@@ -520,7 +541,7 @@ def submit(directory,actor,ident,request_digest,answers,*,confirmed=False):
             if prior!=(payload,digest):raise access.AccessDenied("cannot replace locked review")
         else:
             seq=_write_audit(c,rid,SUBMIT,ident+":"+rid+":"+digest)
-            c.execute("INSERT INTO validation_cohort_reviews VALUES(?,?,?,?,?)",(ident,rid,json.dumps(payload),digest,seq))
+            _insert(c,"validation_cohort_reviews",(ident,rid,json.dumps(payload),digest,seq))
         return digest
 
 
@@ -542,7 +563,7 @@ def attest(directory,actor,ident,rid,digest,*,confirmed=False):
         else:
             _event(c,ATTEST,prefix)
             seq=_write_audit(c,actor["user_id"],ATTEST,prefix+digest)
-            c.execute("INSERT INTO validation_cohort_attestations VALUES(?,?,?,?)",(ident,rid,digest,seq))
+            _insert(c,"validation_cohort_attestations",(ident,rid,digest,seq))
 
 
 def inventory(directory,actor):
@@ -584,6 +605,7 @@ def inventory(directory,actor):
 def _analyze(directory,actor,ident,*,portable=False):
     with access.db(directory) as c:
         _schema(c)
+        c.execute("BEGIN IMMEDIATE" if portable else "BEGIN")
         _actor(c,actor,"admin")
         d,link,responses,results,panel=_context(directory,c,ident)
         labels={}

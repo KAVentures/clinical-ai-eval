@@ -157,6 +157,49 @@ class CohortTests(unittest.TestCase):
         ident=c.freeze(*args,p["digest"],panel_id="mock",connector_id="fixture",confirmed=True)
         return admin,p,ident,path
 
+    def test_uncommitted_collection_attempt_never_transmits(self):
+        from caeval import buyer_connector as connector
+        admin,p,ident,path=self._controlled()
+        row=c.reserve_collection(self.root,admin,ident,confirmed=True)
+        with access.db(self.root) as db:
+            db.execute("CREATE TRIGGER fixture_fault BEFORE INSERT ON audit WHEN NEW.action='"+
+                       c.START+"' BEGIN SELECT RAISE(IGNORE); END")
+        with patch.object(connector,"_call") as call:
+            with self.assertRaisesRegex(access.AccessDenied,"audit append differs"):
+                connector.execute(self.root,row["id"],row["binding_hash"],"operator")
+            call.assert_not_called()
+        self.assertEqual(connector.status(self.root,row["id"])["state"],"queued")
+        with access.db(self.root) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM audit WHERE action=?",(c.START,)).fetchone()[0],0)
+            db.execute("DROP TRIGGER fixture_fault")
+        with patch.object(connector,"_call",return_value="Synthetic answer") as call:
+            result=connector.execute(self.root,row["id"],row["binding_hash"],"operator")
+            self.assertEqual(result["state"],"complete_unscored")
+            self.assertEqual(call.call_count,p["cohort"]["collection_binding"]["n_expected"])
+
+    def test_freeze_and_audit_commit_together(self):
+        for uid,role in (("admin","admin"),("a","reviewer"),("b","reviewer"),("v","reviewer")):
+            access.provision(self.root,uid,role,"Synthetic long password")
+        admin={"user_id":"admin","role":"admin"}
+        family=self.plan["plan"]["selection"]["runnable_suites"][0]
+        args=(self.root,admin,self.plan["plan_id"],"fixture",family,["a","b"],"v")
+        p=c.preview(*args,panel_id="mock")
+        for clause in (
+            "BEFORE INSERT ON validation_cohorts BEGIN SELECT RAISE(IGNORE);",
+            "AFTER INSERT ON validation_cohorts BEGIN UPDATE validation_cohorts SET digest='changed' WHERE id=NEW.id;",
+            "BEFORE INSERT ON audit WHEN NEW.action='"+c.EVENT+"' BEGIN SELECT RAISE(IGNORE);",
+        ):
+            with self.subTest(clause=clause):
+                with access.db(self.root) as db:
+                    db.execute("CREATE TRIGGER fixture_fault "+clause+" END")
+                with self.assertRaises(access.AccessDenied):
+                    c.freeze(*args,p["digest"],panel_id="mock",confirmed=True)
+                with access.db(self.root) as db:
+                    self.assertEqual(db.execute("SELECT count(*) FROM validation_cohorts").fetchone()[0],0)
+                    self.assertEqual(db.execute("SELECT count(*) FROM audit WHERE action=?",(c.EVENT,)).fetchone()[0],0)
+                    db.execute("DROP TRIGGER fixture_fault")
+        self.assertEqual(c.freeze(*args,p["digest"],panel_id="mock",confirmed=True),p["cohort"]["id"])
+
     def test_controlled_collection_and_no_substitution(self):
         from caeval import buyer_connector as connector
         admin,p,ident,path=self._controlled()
