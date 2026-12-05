@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import math
+import tempfile
 from pathlib import Path
 
 from . import buyer_agent as buyer, buyer_plan, executors, manifest, packsource, pipeline, selection
@@ -42,27 +43,47 @@ def packs(directory):
                   if p.is_dir() and not p.is_symlink() and buyer.IDENTIFIER.fullmatch(p.name))[:100]
 
 
-def _pack(directory, pack_id):
-    folder = _directory(directory, "approved-packs") / _identifier(pack_id)
+def _pack_bytes(directory,pack_id):
+    """Snapshot only the three permitted pack inputs under one byte budget."""
+    from . import buyer_research
+    folder=_directory(directory,"approved-packs")/_identifier(pack_id)
     if folder.is_symlink() or not folder.is_dir():
         raise buyer.BuyerError("case pack is not staged in approved-packs")
-    # Only the canonical clinician pack files may be read. No arbitrary paths,
-    # links, external corpus, executable attachment or uploaded pack is accepted.
-    total = 0
-    for name in ("cases.json", "cases.jsonl", "pack.json"):
-        p = folder / name
-        if p.is_symlink() or (p.exists() and not p.is_file()):
-            raise buyer.BuyerError("invalid case pack file")
-        if p.is_file():
-            total += p.stat().st_size
-    if total > MAX_PACK_BYTES:
-        raise buyer.BuyerError("case pack exceeds manual exchange limit")
-    if (folder / "cases.json").exists() and (folder / "cases.jsonl").exists():
+    files={}
+    remaining=MAX_PACK_BYTES
+    for name in ("cases.json","cases.jsonl","pack.json"):
+        path=folder/name
+        # lstat also distinguishes a missing optional file from a dangling link.
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            continue
+        raw=buyer_research._bounded_read(path,max_bytes=remaining)
+        files[name]=raw
+        remaining-=len(raw)
+    if len(set(files)&{"cases.json","cases.jsonl"})!=1:
         raise buyer.BuyerError("stage exactly one case file")
-    try:
-        cases, descriptor = packsource.resolve({"source": str(folder)}, "clinician_vignette")
-    except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
-        raise buyer.BuyerError("cannot resolve the staged clinician pack") from exc
+    return files
+
+
+def _resolve_pack_snapshot(pack_id,files):
+    """Resolve canonical metadata and content using private captured bytes."""
+    # The folder basename is part of the default pack ID and signature
+    # context. Preserve it in the private copy.
+    with tempfile.TemporaryDirectory(prefix="caeval-pack-") as tmp:
+        folder=Path(tmp)/_identifier(pack_id)
+        folder.mkdir(mode=0o700)
+        for name,raw in files.items():
+            (folder/name).write_bytes(raw)
+        try:
+            cases,descriptor=packsource.resolve({"source":str(folder)},"clinician_vignette")
+        except (OSError,ValueError,RuntimeError,KeyError,TypeError) as exc:
+            raise buyer.BuyerError("cannot resolve the staged clinician pack") from exc
+    return cases,descriptor
+
+
+def _pack(directory, pack_id):
+    cases,descriptor=_resolve_pack_snapshot(pack_id,_pack_bytes(directory,pack_id))
     if not isinstance(cases, list) or not 1 <= len(cases) <= MAX_CASES:
         raise buyer.BuyerError("case pack must contain 1–100 clinician vignettes")
     ids = []

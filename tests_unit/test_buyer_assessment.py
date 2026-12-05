@@ -72,6 +72,41 @@ class AssessmentHandoffTests(unittest.TestCase):
         with self.assertRaises(buyer.BuyerError):
             assess.check(self.root, result["assessment_id"])
 
+    def test_pack_drift_between_manual_replay_and_assessment_snapshot_is_refused(self):
+        original=manual._pack_bytes
+        calls=[]
+        def drift(directory,pack_id):
+            calls.append(1)
+            if len(calls)==3:
+                path=self.root/"approved-packs"/"fixture"/"cases.json"
+                cases=json.loads(path.read_text())
+                cases[0]["input_text"]+=" Changed after manual replay."
+                path.write_text(json.dumps(cases))
+            return original(directory,pack_id)
+        with patch.object(manual,"_pack_bytes",side_effect=drift):
+            with self.assertRaises(buyer.BuyerError):
+                self.prepare()
+        self.assertGreaterEqual(len(calls),3)
+        self.assertFalse((self.root/"prepared-assessments").exists())
+
+    def test_prepared_file_oversize_and_symlink_are_refused(self):
+        result=self.prepare()
+        path=self.root/"prepared-assessments"/result["assessment_id"]/"responses.json"
+        original=path.read_bytes()
+        path.write_bytes(original+b" ")
+        with self.assertRaises(buyer.BuyerError):
+            assess.check(self.root,result["assessment_id"])
+        path.write_bytes(original)
+        replacement=path.with_name("replacement.json")
+        replacement.write_bytes(original)
+        path.unlink()
+        try:
+            path.symlink_to(replacement)
+        except (OSError,NotImplementedError):
+            self.skipTest("symlinks unavailable")
+        with self.assertRaises(buyer.BuyerError):
+            assess.check(self.root,result["assessment_id"])
+
     def test_panel_drift_is_rejected(self):
         result = self.prepare()
         self.panel.write_bytes(self.panel.read_bytes() + b"\n# changed\n")

@@ -11,7 +11,7 @@ import json
 import tempfile
 from pathlib import Path
 
-from . import buyer_agent as buyer, buyer_manual as manual, buyer_plan, project, pipeline, manifest, packsource
+from . import buyer_agent as buyer, buyer_manual as manual, buyer_plan, buyer_research, project, pipeline, manifest, packsource
 from .util import repo_root
 
 MAX_PANEL_BYTES = 256 * 1024
@@ -30,9 +30,7 @@ def panels(directory):
 def _panel(directory, panel_id):
     manual._identifier(panel_id)
     path = manual._directory(directory, "approved-panels") / (panel_id + ".toml")
-    if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_PANEL_BYTES:
-        raise buyer.BuyerError("select an operator-staged judge panel")
-    raw = path.read_bytes()
+    raw=buyer_research._bounded_read(path,max_bytes=MAX_PANEL_BYTES)
     # Validate the exact snapshot, not a mutable source path.
     with tempfile.TemporaryDirectory(prefix="caeval-panel-") as tmp:
         snapshot = Path(tmp) / "panel.toml"
@@ -96,16 +94,14 @@ def _material(directory, submission_id, panel_id, governance, *, conditions_hash
             raise buyer.BuyerError("requested procurement conditions do not match activated study")
         config["procurement"]["conditions_hash"]=actual
     config["clinical_review"] = {"reviewers": [], "resolution_mode": "consensus", "tie_reviewer": ""}
-    source = manual._directory(root, "approved-packs") / exchange["pack_id"]
-    files = {"panel.toml": raw_panel,
-             "responses.json": buyer_plan._canonical(sub["mapping"]),
-             "project.yaml": buyer_plan._canonical(config)}
-    for name in ("cases.json", "cases.jsonl", "pack.json"):
-        path = source / name
-        if path.is_symlink():
-            raise buyer.BuyerError("case pack contains a symbolic link")
-        if path.is_file():
-            files["pack/" + name] = path.read_bytes()
+    pack_files=manual._pack_bytes(root,exchange["pack_id"])
+    _,descriptor=manual._resolve_pack_snapshot(exchange["pack_id"],pack_files)
+    if (descriptor["content_hash"]!=exchange["pack_content_hash"]
+            or descriptor.get("review_status")!=exchange["pack_review_status_recorded"]):
+        raise buyer.BuyerError("case pack content or review status changed before assessment")
+    files={"panel.toml":raw_panel,"responses.json":buyer_plan._canonical(sub["mapping"]),
+           "project.yaml":buyer_plan._canonical(config)}
+    files.update({"pack/"+name:raw for name,raw in pack_files.items()})
     definitions = {rel: manifest.hash_file(manifest.definition_file(rel))
                    for rel in (*manifest.DEFINITION_SOURCES,
                                *manifest.EXECUTOR_DEFINITION_SOURCES["generic_paired_text"])}
@@ -181,12 +177,11 @@ def check(directory, assessment_id, *, conn=None):
             or buyer_plan._digest({k: v for k, v in record.items() if k != "assessment_id"}) != identifier):
         raise buyer.BuyerError("assessment binding integrity mismatch")
     expected, files = _material(directory, record["submission_id"], record["panel_id"], record["governance"], conditions_hash=record.get("conditions_hash"), conn=conn)
-    if record != expected:
+    if buyer_plan._canonical(record)!=buyer_plan._canonical(expected):
         raise buyer.BuyerError("source plan, responses, pack, panel or definitions changed; prepare again")
     for name, raw in files.items():
         p = dest / name
-        if (p.is_symlink() or not p.is_file() or p.stat().st_size != len(raw)
-                or _sha(p.read_bytes()) != record["file_sha256"][name]):
+        if _sha(buyer_research._bounded_read(p,max_bytes=len(raw)))!=record["file_sha256"][name]:
             raise buyer.BuyerError("prepared project file changed or missing: " + name)
     pack_names = {p.name for p in (dest / "pack").iterdir()}
     if pack_names != {name.split("/", 1)[1] for name in files if name.startswith("pack/")}:
@@ -196,8 +191,7 @@ def check(directory, assessment_id, *, conn=None):
 
 
 def prepare_file(directory, source_file):
-    with Path(source_file).expanduser().open("rb") as handle:
-        spec = manual._parse(handle.read(manual.MAX_REQUEST_BYTES + 1))
+    spec=manual._read(Path(source_file).expanduser())
     required={"submission_id", "panel_id", "governance"}
     if not isinstance(spec, dict) or not required<=set(spec) or set(spec)-required-{"conditions_hash"}:
         raise buyer.BuyerError("provide submission_id, panel_id, governance and optional conditions_hash")

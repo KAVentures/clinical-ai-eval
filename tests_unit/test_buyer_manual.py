@@ -165,6 +165,32 @@ class ManualExchangeTests(unittest.TestCase):
         with self.assertRaises(buyer.BuyerError):
             manual.import_file(self.root,link)
 
+    def test_pack_resolution_consumes_captured_bytes_not_replaced_source(self):
+        original=(self.pack/"cases.json").read_bytes()
+        files=manual._pack_bytes(self.root,"fixture")
+        changed=json.loads(original)
+        changed[0]["input_text"]+=" Altered after snapshot."
+        (self.pack/"cases.json").write_text(json.dumps(changed))
+        cases,desc=manual._resolve_pack_snapshot("fixture",files)
+        self.assertEqual(cases,json.loads(original))
+        self.assertEqual(desc["pack_id"],"fixture")
+        _,current=manual._pack(self.root,"fixture")
+        self.assertNotEqual(desc["content_hash"],current["content_hash"])
+
+    def test_pack_budget_is_aggregate_and_dangling_links_rejected(self):
+        size=(self.pack/"cases.json").stat().st_size
+        (self.pack/"pack.json").write_text("{}")
+        with patch.object(manual,"MAX_PACK_BYTES",size+1):
+            with self.assertRaises(buyer.BuyerError):
+                manual._pack_bytes(self.root,"fixture")
+        (self.pack/"pack.json").unlink()
+        try:
+            (self.pack/"pack.json").symlink_to(self.pack/"absent.json")
+        except (OSError,NotImplementedError):
+            self.skipTest("symlinks unavailable")
+        with self.assertRaises(buyer.BuyerError):
+            manual._pack_bytes(self.root,"fixture")
+
     def test_duplicate_json_keys_rejected(self):
         with self.assertRaises(buyer.BuyerError):
             manual.import_response(self.root, b'{"request":{},"request":{}}')
