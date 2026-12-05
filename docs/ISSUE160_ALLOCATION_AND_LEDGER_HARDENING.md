@@ -31,7 +31,8 @@ power comparisons. Synthetic frames and labels are not clinical evidence.
 - Native study navigation enumerates bounded identifiers before loading a
   single binding. Binding, roster, event and access-log projections reject
   malformed or oversized fields. Native and offline inventory paths share
-  the same checks. A failed check is not an empty or successful study.
+  the same checks. SQL projections reject malformed text alphabets and NULs
+  before driver decoding. A failed check is not an empty or successful study.
 - No migration, deletion, automatic repair, new schema version, change to
   the canonical event/dossier bytes, or change in clinical decision authority
   is intended. This is not a sandbox against hostile filesystem writers,
@@ -68,12 +69,18 @@ through the repository connector and checked with `git hash-object`:
 minimal audit-validator stand-ins and a synthetic JSON decoder passed 46
 tests on both physical table layouts, including valid rows, sqlite3.Row,
 metadata rejection before decoding, configured limits, second-pass changes
-and invalid selectors. This was not a full repository test run.
+and invalid selectors. A concurrent follow-up strengthened digest decoding;
+its exact blob `65d6005aac5207c73dbd002459c834fcda600bdb` passed all 48
+isolated tests (including two malformed-UTF-8 cases). This was not a full
+repository test run.
 
 Separate local SQLite 3.46.1 probes reproduced the wildcard bug, checked
 the original DDL and index metadata after ANALYZE, VACUUM and backup,
 and checked the new bounded comparison against a foreign view with a
-one-megabyte SQL definition. These are engineering checks, not clinical
+one-megabyte SQL definition. The native SQL identifier alphabet checks also
+matched strict ASCII validation for 65,792 synthetic one- and two-byte suffix
+cases, including malformed UTF-8 and embedded NULs. These are engineering
+checks, not clinical
 validation. Full repository and integration CI results must still be
 obtained for the final head and merge checkout. Do not mark Stage A
 complete or remove independent review requirements on this basis.
