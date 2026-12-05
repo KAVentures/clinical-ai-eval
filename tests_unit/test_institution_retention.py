@@ -261,5 +261,104 @@ class PolicyStorageTests(unittest.TestCase):
                                           (retention.EVENT,)).fetchone()[0],0)
 
 
+class TombstoneIntegrityTests(unittest.TestCase):
+    setUp=RetentionTests.setUp
+    fixture=RetentionTests.fixture
+    spec=RetentionTests.spec
+    approve=RetentionTests.approve
+    record=RetentionTests.record
+    preview=RetentionTests.preview
+    apply=RetentionTests.apply
+    request=RetentionTests.request
+    post=RetentionTests.post
+
+    def deleted_fixture(self):
+        self.fixture()
+        ident,_=self.record()
+        policy=self.approve()
+        doc=self.preview()
+        self.assertEqual(self.apply(doc)["synthetic_rehearsals_removed"],[ident])
+        return ident,policy
+
+    def test_old_deletion_is_replayed_against_historical_not_current_policy(self):
+        ident,policy=self.deleted_fixture()
+        later=self.approve(hold_all=True)
+        self.assertNotEqual(policy,later)
+        with access.db(self.root) as conn:
+            rows=retention._tombstone_rows(conn)
+            self.assertEqual(rows[0][:2],(ident,policy))
+            self.assertEqual(retention.tombstones(conn)[0]["id"],ident)
+            conn.execute("UPDATE synthetic_fhir_retention_tombstones SET policy_id=?",(later,))
+            with self.assertRaisesRegex(access.AccessDenied,"historical approval"):
+                retention.tombstones(conn)
+
+    def test_malformed_tombstone_identifiers_and_integer_storage_refused(self):
+        self.deleted_fixture()
+        with access.db(self.root) as conn:
+            original=retention._tombstone_rows(conn)[0]
+            for field,value in (("plan_id","x"*65),("report_digest","g"*64),
+                                ("policy_id",b"\xff"*64),("deleted_at","invalid"),
+                                ("deleted_at",-1),("audit_seq","invalid")):
+                conn.execute("SAVEPOINT mutate")
+                try:
+                    conn.execute("UPDATE synthetic_fhir_retention_tombstones SET "+field+"=?",(value,))
+                    with self.assertRaises(access.AccessDenied):
+                        retention.tombstones(conn)
+                finally:
+                    conn.execute("ROLLBACK TO mutate")
+                    conn.execute("RELEASE mutate")
+                self.assertEqual(retention._tombstone_rows(conn),[original])
+
+    def test_deletion_audit_actor_or_original_event_tampering_refused(self):
+        ident,_=self.deleted_fixture()
+        with access.db(self.root) as conn:
+            conn.execute("SAVEPOINT mutate")
+            conn.execute("UPDATE audit SET actor='admin' WHERE action='synthetic-fhir-retention-deleted'")
+            with self.assertRaisesRegex(access.AccessDenied,"ledger integrity mismatch"):
+                retention.tombstones(conn)
+            conn.execute("ROLLBACK TO mutate")
+            conn.execute("RELEASE mutate")
+            conn.execute("DELETE FROM audit WHERE action=? AND object_id=?",(fhir.EVENT,ident))
+            with self.assertRaisesRegex(access.AccessDenied,"preceding original"):
+                retention.tombstones(conn)
+
+    def test_old_tombstone_digest_side_effect_rolls_back_authentication_deletion(self):
+        ident,_=self.deleted_fixture()
+        now=int(time.time())
+        with access.db(self.root) as conn:
+            original=retention._tombstone_rows(conn)[0]
+            conn.execute("INSERT INTO failures VALUES(?,?)",("old",now-3*86400))
+            conn.execute("""CREATE TRIGGER fixture_alter_old_tombstone AFTER DELETE ON failures
+              BEGIN UPDATE synthetic_fhir_retention_tombstones SET report_digest=
+                'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'; END""")
+        doc=self.preview()
+        with self.assertRaisesRegex(access.AccessDenied,"protected evidence changed"):
+            self.apply(doc)
+        with access.db(self.root) as conn:
+            self.assertEqual(retention._tombstone_rows(conn),[original])
+            self.assertEqual(conn.execute("SELECT count(*) FROM failures WHERE user_key='old'").fetchone()[0],1)
+            conn.execute("DROP TRIGGER fixture_alter_old_tombstone")
+        self.assertEqual(self.apply(doc)["obsolete_login_failures_removed"],1)
+
+    def test_new_tombstone_digest_side_effect_rolls_back_synthetic_deletion(self):
+        self.fixture()
+        ident,_=self.record()
+        self.approve()
+        with access.db(self.root) as conn:
+            conn.execute("""CREATE TRIGGER fixture_alter_new_tombstone
+              AFTER INSERT ON synthetic_fhir_retention_tombstones
+              BEGIN UPDATE synthetic_fhir_retention_tombstones SET report_digest=
+                'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+                WHERE id=NEW.id; END""")
+        doc=self.preview()
+        with self.assertRaisesRegex(access.AccessDenied,"protected evidence changed"):
+            self.apply(doc)
+        with access.db(self.root) as conn:
+            self.assertEqual(retention.tombstones(conn),[])
+            self.assertEqual(conn.execute("SELECT count(*) FROM synthetic_fhir_reports WHERE id=?",(ident,)).fetchone()[0],1)
+            conn.execute("DROP TRIGGER fixture_alter_new_tombstone")
+        self.assertEqual(self.apply(doc)["synthetic_rehearsals_removed"],[ident])
+
+
 if __name__=="__main__":
     unittest.main()

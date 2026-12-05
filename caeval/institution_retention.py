@@ -6,6 +6,7 @@ records, vendor evidence, committee snapshots, audit, or backups are removed.
 """
 import json
 import time
+from bisect import bisect_left
 from . import (buyer_agent as buyer, buyer_plan, buyer_manual as manual,
                institution_access as access, institution_backup as backup,
                institution_fhir as fhir, institution_committee as committee)
@@ -366,17 +367,20 @@ def _maintenance_state(directory,conn):
         reports[row["id"]]=buyer_plan._digest([row["id"],row["plan_id"],
                                                row["payload"],row["audit_seq"]])
     return {"native":_maintenance_protected_checkpoint(conn),
-            "references":refs,"policies":history,"reports":reports}
+            "references":refs,"policies":history,"reports":reports,
+            "tombstones":{row[0]:row for row in _tombstone_rows(conn)}}
 
 
 def _verify_maintenance_state(directory,conn,before,deleted):
     after=_maintenance_state(directory,conn)
     expected_reports={key:value for key,value in before["reports"].items()
                       if key not in deleted}
+    expected_tombstones={**before["tombstones"],**deleted}
     if (after["native"]!=before["native"]
             or after["references"]!=before["references"]
             or after["policies"]!=before["policies"]
-            or after["reports"]!=expected_reports):
+            or after["reports"]!=expected_reports
+            or after["tombstones"]!=expected_tombstones):
         _fail("protected evidence changed during maintenance; transaction refused")
 
 
@@ -416,33 +420,107 @@ def apply(directory,as_of,approved_digest,*,services_stopped=False,confirmed=Fal
         for rowid,_,_ in failures:
             if conn.execute("DELETE FROM failures WHERE rowid=?",(rowid,)).rowcount!=1:
                 _fail("obsolete login failure changed during maintenance")
+        deleted={}
         for row in doc["synthetic_rehearsals_to_delete"]:
             ident=row["id"]
             access._audit(conn,"local-admin","synthetic-fhir-retention-deleted",ident)
             seq=conn.execute("SELECT last_insert_rowid()").fetchone()[0]
-            conn.execute("INSERT INTO synthetic_fhir_retention_tombstones VALUES(?,?,?,?,?,?)",
-                (ident,doc["policy_id"],row["plan_id"],row["report_digest"],int(time.time()),seq))
+            record=(ident,doc["policy_id"],row["plan_id"],row["report_digest"],
+                    int(time.time()),seq)
+            conn.execute("INSERT INTO synthetic_fhir_retention_tombstones VALUES(?,?,?,?,?,?)",record)
+            deleted[ident]=record
             if conn.execute("DELETE FROM synthetic_fhir_reports WHERE id=?",(ident,)).rowcount!=1:
                 _fail("synthetic record changed during maintenance")
         fhir._check_inventory(conn)
         access._audit(conn,"local-admin","retention-maintenance-applied",doc["digest"])
-        _verify_maintenance_state(directory,conn,before,
-                                  {r["id"] for r in doc["synthetic_rehearsals_to_delete"]})
+        _verify_maintenance_state(directory,conn,before,deleted)
         return {"status":"maintenance_applied","preview_digest":doc["digest"],
             "expired_sessions_removed":len(sessions),"obsolete_login_failures_removed":len(failures),
             "synthetic_rehearsals_removed":[r["id"] for r in doc["synthetic_rehearsals_to_delete"]],
             "limitations":LIMITATIONS[:]}
 
 
-def tombstones(conn):
-    """Restricted metadata preserves explicit deletion history, not raw evidence."""
-    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='synthetic_fhir_retention_tombstones'").fetchone():
-        if conn.execute("SELECT 1 FROM audit WHERE action='synthetic-fhir-retention-deleted' AND outcome='ok' LIMIT 1").fetchone():
+def _tombstone_rows(conn):
+    """Validate retained deletion provenance against the native v1 audit.
+
+    Historical audit events identify the deleted record, not its complete
+    former contents. Consequently the plan/report digests are validated
+    as identifiers, not independently authenticated historical bytes.
+    New maintenance compares exact before/after rows in its transaction.
+    """
+    action="synthetic-fhir-retention-deleted"
+    table="synthetic_fhir_retention_tombstones"
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(table,)).fetchone():
+        if conn.execute("SELECT 1 FROM audit WHERE action=? AND outcome='ok' LIMIT 1",(action,)).fetchone():
             _fail("synthetic deletion ledger missing")
         return []
-    rows=conn.execute("SELECT * FROM synthetic_fhir_retention_tombstones ORDER BY id").fetchall()
-    events=conn.execute("SELECT seq,object_id FROM audit WHERE action='synthetic-fhir-retention-deleted' AND outcome='ok'").fetchall()
-    if {r["audit_seq"]:r["id"] for r in rows}!={e["seq"]:e["object_id"] for e in events}:
+
+    # Bound each projected field at SQL ingress without introducing a new
+    # lifetime limit on historical deletions. Legacy history can outlive
+    # many rotations of the bounded live synthetic assessment roster.
+    fields=("id","policy_id","plan_id","report_digest")
+    projection=",".join(
+        "CASE WHEN typeof("+name+")='text' AND length(CAST("+name+" AS BLOB))=64"
+        " THEN CAST("+name+" AS BLOB) END AS "+name for name in fields)
+    rows=conn.execute(
+        "SELECT "+projection+","
+        " CASE WHEN typeof(deleted_at)='integer' THEN deleted_at END AS deleted_at,"
+        " CASE WHEN typeof(audit_seq)='integer' THEN audit_seq END AS audit_seq"
+        " FROM synthetic_fhir_retention_tombstones ORDER BY id").fetchall()
+    events=conn.execute(
+        "SELECT seq,actor='local-admin' AS local_actor,"
+        " CASE WHEN typeof(object_id)='text' AND length(CAST(object_id AS BLOB))=64"
+        " THEN CAST(object_id AS BLOB) END AS object_id"
+        " FROM audit WHERE action=? AND outcome='ok' ORDER BY seq",(action,)).fetchall()
+    if len(rows)!=len(events):
         _fail("synthetic deletion ledger integrity mismatch")
-    return [{"id":r["id"],"plan_id":r["plan_id"],"report_digest":r["report_digest"],
-             "state":"deleted_under_retention_policy","synthetic":True,"decision_grade":False} for r in rows]
+    if not rows:
+        return []
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='retention_policies'").fetchone():
+        _fail("synthetic deletion policy history missing")
+    policies=_policies(conn)
+    policy_seq=[r[0] for r in conn.execute("SELECT audit_seq FROM retention_policies ORDER BY audit_seq")]
+    if len(policies)!=len(policy_seq) or any(type(seq) is not int or seq<=0 for seq in policy_seq):
+        _fail("synthetic deletion policy history invalid")
+    by_seq={}
+    seen=set()
+    for ev in events:
+        ident=_policy_identifier(ev["object_id"],digest=True)
+        if ev["local_actor"]!=1 or ev["seq"] in by_seq or ident in seen:
+            _fail("synthetic deletion ledger integrity mismatch")
+        by_seq[ev["seq"]]=ident
+        seen.add(ident)
+
+    result=[]
+    matched=set()
+    for row in rows:
+        ident,policy_id,plan_id,report_digest=(
+            _policy_identifier(row[k],digest=True) for k in fields)
+        at,seq=row["deleted_at"],row["audit_seq"]
+        if (type(at) is not int or at<0 or type(seq) is not int
+                or seq<=0 or by_seq.get(seq)!=ident or seq in matched):
+            _fail("synthetic deletion ledger integrity mismatch")
+        matched.add(seq)
+        # Policy authority is evaluated at the deletion event, not at the
+        # present day. Later hold or policy amendments remain independent.
+        index=bisect_left(policy_seq,seq)-1
+        if index<0 or policies[index]["id"]!=policy_id:
+            _fail("synthetic deletion policy does not match historical approval")
+        policy=policies[index]["policy"]
+        if (policy["hold_all"] or ident in policy["synthetic_holds"]
+                or policy["synthetic_fhir_retention_days"] is None):
+            _fail("synthetic deletion was not permitted by historical policy")
+        originals=conn.execute(
+            "SELECT seq FROM audit WHERE action=? AND outcome='ok' AND object_id=? LIMIT 2",
+            (fhir.EVENT,ident)).fetchall()
+        if len(originals)!=1 or originals[0]["seq"]>=seq:
+            _fail("synthetic deletion lacks a preceding original assessment")
+        result.append((ident,policy_id,plan_id,report_digest,at,seq))
+    return result
+
+
+def tombstones(conn):
+    """Restricted metadata preserves explicit deletion history, not raw evidence."""
+    return [{"id":row[0],"plan_id":row[2],"report_digest":row[3],
+             "state":"deleted_under_retention_policy","synthetic":True,"decision_grade":False}
+            for row in _tombstone_rows(conn)]
