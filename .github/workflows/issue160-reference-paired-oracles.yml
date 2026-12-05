@@ -21,6 +21,9 @@ on:
       - caeval/oversight_allocation.py
       - caeval/oversight_stratified_power.py
       - caeval/oversight_study_ledger.py
+      - tests_unit/test_issue160_inventory_snapshot.py
+      - caeval/oversight_inventory_snapshot.py
+      - caeval/oversight_native_inventory_checkpoint.py
       - tests_unit/test_issue160_protected_json_ingress.py
       - tests_unit/test_issue160_atomic_evidence_publication.py
       - tests_unit/test_oversight_audit_cli.py
@@ -71,6 +74,7 @@ jobs:
             tests_unit/test_issue160_native_study_projection_bounds.py \
             tests_unit/test_oversight_study_ledger.py \
             tests_unit/test_oversight_native_audit.py \
+            tests_unit/test_issue160_inventory_snapshot.py \
             tests_unit/test_issue160_protected_json_ingress.py \
             tests_unit/test_issue160_atomic_evidence_publication.py \
             tests_unit/test_oversight_audit_cli.py \

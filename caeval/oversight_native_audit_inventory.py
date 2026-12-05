@@ -10,6 +10,7 @@ import sqlite3
 from . import oversight_audit as audit
 from . import oversight_native_audit as native
 from . import oversight_study_ledger as ledger
+from .oversight_inventory_snapshot import read_snapshot
 
 SCHEMA="protected-native-audit-inventory/1"
 TABLES=("protected_native_audit_studies","protected_native_audit_events",
@@ -17,6 +18,15 @@ TABLES=("protected_native_audit_studies","protected_native_audit_events",
 
 
 def inspect_connection(conn):
+    """Verify one consistent read snapshot; never end a caller's transaction."""
+    try:
+        with read_snapshot(conn):
+            return _inspect_snapshot(conn)
+    except sqlite3.Error as exc:
+        raise audit.AuditError("native protected audit inventory unavailable") from exc
+
+
+def _inspect_snapshot(conn):
     previous=conn.row_factory
     conn.row_factory=sqlite3.Row
     try:

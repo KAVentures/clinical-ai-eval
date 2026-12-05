@@ -12,6 +12,7 @@ import sqlite3
 import sys
 
 from . import oversight_audit as audit
+from .oversight_inventory_snapshot import read_snapshot
 
 SCHEMA="protected-native-combined-inventory-checkpoint/1"
 MAX_BYTES=16384
@@ -91,13 +92,22 @@ def validate(checkpoint,expected):
 
 
 def inspect_connection(conn):
-    """Read-only canonical verification in a single caller-owned DB snapshot.
+    """Read-only canonical verification in one consistent DB snapshot.
 
-    An empty/legacy workspace still invokes every canonical verifier, so
-    missing tables cannot conceal orphan successful audit entries. The
-    caller is responsible for a read transaction (or stopped services).
+    Reuse a caller-owned transaction or establish a temporary read
+    snapshot. An empty/legacy workspace still invokes every canonical
+    verifier, so missing tables cannot conceal orphan successful audit
+    entries. Stopped-service backup remains a separate requirement.
     No schema is initialized here.
     """
+    try:
+        with read_snapshot(conn):
+            return _inspect_snapshot(conn)
+    except sqlite3.Error as exc:
+        raise audit.AuditError("combined protected metadata inventory unavailable") from exc
+
+
+def _inspect_snapshot(conn):
     previous=conn.row_factory
     conn.row_factory=sqlite3.Row
     try:
