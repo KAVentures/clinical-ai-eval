@@ -108,33 +108,63 @@ def provision(directory, user_id, role, password):
     manual._identifier(user_id)
     if role not in ROLES or not isinstance(password, str) or len(password) < 14:
         raise AccessDenied("known role and password of at least 14 characters required")
+    from . import institution_worker_write as writes
     salt = secrets.token_hex(16)
     digest = _password(password, salt)
     with db(directory) as conn:
         conn.execute("BEGIN IMMEDIATE")
         try:
-            conn.execute("INSERT INTO users(id,role,salt,password_hash) VALUES(?,?,?,?)",
-                         (user_id, role, salt, digest))
+            expected=(user_id,role,salt,digest,1)
+            def verify():
+                saved=conn.execute("SELECT id,role,salt,password_hash,enabled FROM users WHERE id=?",
+                                   (user_id,)).fetchone()
+                return saved is not None and tuple(saved)==expected
+            writes.one(conn,"INSERT INTO users(id,role,salt,password_hash) VALUES(?,?,?,?)",
+                       expected[:4],verify,label="institutional account creation")
         except sqlite3.IntegrityError as exc:
             raise AccessDenied("account already exists") from exc
-        _audit(conn, "local-admin", "account-created", user_id)
+        writes.audit(conn,"local-admin","account-created",user_id)
     return {"user_id": user_id, "role": role}
 
 
+def _delete_sessions(conn, predicate, params):
+    """Check exact session deletion plus native federated-session cascades."""
+    # The predicate is selected only by the internal caller.
+    if predicate not in ("user_id=?","digest=?","expires<=?"):
+        raise AccessDenied("unsupported session deletion")
+    count=conn.execute("SELECT count(*) FROM sessions WHERE "+predicate,params).fetchone()[0]
+    cascades=conn.execute("SELECT count(*) FROM federated_sessions WHERE digest IN"
+                          " (SELECT digest FROM sessions WHERE "+predicate+")",params).fetchone()[0]
+    initial=conn.total_changes
+    if (conn.execute("DELETE FROM sessions WHERE "+predicate,params).rowcount!=count
+            or conn.execute("SELECT 1 FROM sessions WHERE "+predicate+" LIMIT 1",params).fetchone()
+            or conn.total_changes-initial!=count+cascades):
+        raise AccessDenied("session deletion changed unexpected records")
+
+
 def disable(directory, user_id):
+    from . import institution_worker_write as writes
     manual._identifier(user_id)
     with db(directory) as conn:
         conn.execute("BEGIN IMMEDIATE")
-        if conn.execute("UPDATE users SET enabled=0 WHERE id=?", (user_id,)).rowcount != 1:
+        before=conn.execute("SELECT * FROM users WHERE id=?",(user_id,)).fetchone()
+        if before is None:
             raise AccessDenied("unknown account")
-        conn.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
-        _audit(conn, "local-admin", "account-disabled", user_id)
+        expected={**dict(before),"enabled":0}
+        def verify():
+            after=conn.execute("SELECT * FROM users WHERE id=?",(user_id,)).fetchone()
+            return after is not None and dict(after)==expected
+        writes.one(conn,"UPDATE users SET enabled=0 WHERE id=?",(user_id,),verify,
+                   label="institutional account disable")
+        _delete_sessions(conn,"user_id=?",(user_id,))
+        writes.audit(conn,"local-admin","account-disabled",user_id)
 
 
 def login(directory, user_id, password):
     """Serialize throttled authentication; generic failures, including unknown IDs."""
     if not isinstance(user_id, str) or len(user_id) > 128 or not isinstance(password, str):
         raise AccessDenied("invalid credentials")
+    from . import institution_worker_write as writes
     key = hashlib.sha256(user_id.encode()).hexdigest()
     now = int(time.time())
     denied = False
@@ -142,7 +172,7 @@ def login(directory, user_id, password):
     with db(directory) as conn:
         conn.execute("BEGIN IMMEDIATE")
         conn.execute("DELETE FROM failures WHERE at<?", (now-WINDOW_SECONDS,))
-        conn.execute("DELETE FROM sessions WHERE expires<=?", (now,))
+        _delete_sessions(conn,"expires<=?",(now,))
         n = conn.execute("SELECT count(*) FROM failures WHERE user_key=?", (key,)).fetchone()[0]
         total = conn.execute("SELECT count(*) FROM failures").fetchone()[0]
         if n >= MAX_FAILURES or total >= 100:
@@ -157,15 +187,24 @@ def login(directory, user_id, password):
             except (ValueError, AccessDenied):
                 valid = False
             if not valid or not row or not row["enabled"] or row["role"] == "vendor":
-                conn.execute("INSERT INTO failures(user_key,at) VALUES(?,?)", (key, now))
-                _audit(conn, "anonymous", "login", "", "denied")
+                def verify_failure():
+                    saved=conn.execute("SELECT user_key,at FROM failures WHERE rowid=last_insert_rowid()").fetchone()
+                    return saved is not None and tuple(saved)==(key,now)
+                writes.one(conn,"INSERT INTO failures(user_key,at) VALUES(?,?)",
+                           (key,now),verify_failure,label="login failure checkpoint")
+                writes.audit(conn,"anonymous","login","",outcome="denied")
                 denied = True
             else:
                 token = secrets.token_urlsafe(32)
                 conn.execute("DELETE FROM failures WHERE user_key=?", (key,))
-                conn.execute("INSERT INTO sessions VALUES(?,?,?,?)",
-                             (_digest(token), user_id, secrets.token_urlsafe(32), now+SESSION_SECONDS))
-                _audit(conn, user_id, "login")
+                expected=(_digest(token),user_id,secrets.token_urlsafe(32),now+SESSION_SECONDS)
+                def verify_session():
+                    saved=conn.execute("SELECT digest,user_id,csrf,expires FROM sessions WHERE digest=?",
+                                       (expected[0],)).fetchone()
+                    return saved is not None and tuple(saved)==expected
+                writes.one(conn,"INSERT INTO sessions VALUES(?,?,?,?)",expected,verify_session,
+                           label="login session creation")
+                writes.audit(conn,user_id,"login","")
     if denied:
         raise AccessDenied("invalid credentials or temporarily throttled")
     return token
@@ -189,10 +228,15 @@ def session(directory, token):
 
 
 def logout(directory, token):
+    from . import institution_worker_write as writes
     actor = session(directory, token)
     with db(directory) as conn:
-        conn.execute("DELETE FROM sessions WHERE digest=?", (_digest(token),))
-        _audit(conn, actor["user_id"], "logout")
+        conn.execute("BEGIN IMMEDIATE")
+        row=conn.execute("SELECT user_id FROM sessions WHERE digest=?",(_digest(token),)).fetchone()
+        if row is None or row["user_id"]!=actor["user_id"]:
+            raise AccessDenied("session changed before logout")
+        _delete_sessions(conn,"digest=?",(_digest(token),))
+        writes.audit(conn,actor["user_id"],"logout","")
 
 
 def require(actor, *roles):

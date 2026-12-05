@@ -96,6 +96,66 @@ class InstitutionTests(unittest.TestCase):
         access.disable(self.root,"doc-a")
         self.assertEqual(self.request("/",token=token)["headers"]["Location"],"/login")
 
+    def test_suppressed_session_creation_or_login_audit_never_returns_token(self):
+        for trigger in (
+            "BEFORE INSERT ON sessions",
+            "BEFORE INSERT ON audit WHEN NEW.action='login' AND NEW.outcome='ok'",
+        ):
+            with self.subTest(trigger=trigger):
+                with access.db(self.root) as conn:
+                    conn.execute("CREATE TRIGGER fixture_fault "+trigger+" BEGIN SELECT RAISE(IGNORE); END")
+                    before=conn.execute("SELECT count(*) FROM audit").fetchone()[0]
+                with self.assertRaises(access.AccessDenied):
+                    access.login(self.root,"doc-a",self.password)
+                with access.db(self.root) as conn:
+                    self.assertEqual(conn.execute("SELECT count(*) FROM sessions").fetchone()[0],0)
+                    self.assertEqual(conn.execute("SELECT count(*) FROM audit").fetchone()[0],before)
+                    conn.execute("DROP TRIGGER fixture_fault")
+        token=access.login(self.root,"doc-a",self.password)
+        self.assertEqual(access.session(self.root,token)["user_id"],"doc-a")
+
+    def test_logout_and_account_disable_refuse_ignored_deletion(self):
+        token=access.login(self.root,"doc-a",self.password)
+        with access.db(self.root) as conn:
+            conn.execute("CREATE TRIGGER fixture_fault BEFORE DELETE ON sessions BEGIN SELECT RAISE(IGNORE); END")
+        with self.assertRaisesRegex(access.AccessDenied,"session deletion"):
+            access.logout(self.root,token)
+        with self.assertRaisesRegex(access.AccessDenied,"session deletion"):
+            access.disable(self.root,"doc-a")
+        self.assertEqual(access.session(self.root,token)["user_id"],"doc-a")
+        with access.db(self.root) as conn:
+            self.assertEqual(conn.execute("SELECT enabled FROM users WHERE id='doc-a'").fetchone()[0],1)
+            conn.execute("DROP TRIGGER fixture_fault")
+        access.logout(self.root,token)
+        with self.assertRaises(access.AccessDenied):
+            access.session(self.root,token)
+
+    def test_denied_login_is_checkpointed_and_audit_failure_rolls_back(self):
+        with access.db(self.root) as conn:
+            conn.execute("""CREATE TRIGGER fixture_fault BEFORE INSERT ON audit
+              WHEN NEW.action='login' AND NEW.outcome='denied' BEGIN SELECT RAISE(IGNORE); END""")
+        with self.assertRaisesRegex(access.AccessDenied,"audit append differs"):
+            access.login(self.root,"doc-a","incorrect")
+        with access.db(self.root) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM failures").fetchone()[0],0)
+            conn.execute("DROP TRIGGER fixture_fault")
+        with self.assertRaises(access.AccessDenied):
+            access.login(self.root,"doc-a","incorrect")
+        with access.db(self.root) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM failures").fetchone()[0],1)
+            self.assertEqual(conn.execute("SELECT count(*) FROM audit WHERE action='login' AND outcome='denied'").fetchone()[0],1)
+
+    def test_account_creation_requires_audit_before_returning_identity(self):
+        with access.db(self.root) as conn:
+            conn.execute("""CREATE TRIGGER fixture_fault BEFORE INSERT ON audit
+              WHEN NEW.action='account-created' BEGIN SELECT RAISE(IGNORE); END""")
+        with self.assertRaisesRegex(access.AccessDenied,"audit append differs"):
+            access.provision(self.root,"new-doc","reviewer",self.password)
+        with access.db(self.root) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM users WHERE id='new-doc'").fetchone()[0],0)
+            conn.execute("DROP TRIGGER fixture_fault")
+        self.assertEqual(access.provision(self.root,"new-doc","reviewer",self.password)["user_id"],"new-doc")
+
     def test_roles_and_assignment_prevent_case_leakage(self):
         route="/review?job=job-example&family=missing_information"
         a=self.login("doc-a")

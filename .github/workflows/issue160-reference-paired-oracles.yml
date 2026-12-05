@@ -35,6 +35,9 @@ on:
       - caeval/institution_worker_write.py
       - caeval/evaluator_service.py
       - caeval/agent_grants.py
+      - caeval/institution_access.py
+      - tests_unit/test_institution_access.py
+      - tests_unit/test_institution_federation.py
       - tests_unit/test_agent_live.py
       - caeval/buyer_queue_transition.py
       - caeval/buyer_jobs.py
@@ -115,6 +118,8 @@ jobs:
             tests_unit/test_research_collection.py \
             tests_unit/test_evaluator_service.py \
             tests_unit/test_agent_live.py \
+            tests_unit/test_institution_access.py \
+            tests_unit/test_institution_federation.py \
             tests_unit/test_buyer_assessment.py \
             tests_unit/test_buyer_connector.py \
             tests_unit/test_institution_retention.py \
