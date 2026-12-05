@@ -49,6 +49,7 @@ on:
       - caeval/institution_rag.py
       - caeval/institution_rag_grounding.py
       - caeval/institution_rag_collection.py
+      - caeval/rag_collection.py
       - caeval/institution_rag_comparison.py
       - tests_unit/test_institution_rag_trace.py
       - tests_unit/test_rag_grounding.py

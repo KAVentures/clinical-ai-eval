@@ -131,6 +131,66 @@ class LocalCollectionTests(unittest.TestCase):
             c.collect(self.ex,self.cfg,p["digest"],self.root,confirmed=True)
         self.assertEqual(self.server.requests,[])
 
+    def test_collection_pins_approved_inputs_against_mutable_caller_and_adapter(self):
+        exchange=copy.deepcopy(self.ex)
+        cfg=dict(self.cfg)
+        p=c.preview(exchange,cfg)
+        seen=[]
+        def mutate(local_cfg,req):
+            result=reply(req)
+            seen.append((local_cfg["url"],req["target"]["version"]))
+            cfg["url"]="http://127.0.0.1:65535/unapproved"
+            exchange["candidate"]["version"]="changed"
+            local_cfg["url"]=cfg["url"]
+            req["target"]["version"]="changed"
+            req["case"]["query"]="changed"
+            return result
+        with patch.object(c,"_post",side_effect=mutate):
+            receipt=c.collect(exchange,cfg,p["digest"],self.root,confirmed=True)
+        self.assertEqual(seen,[(self.cfg["url"],"v1")]*len(self.ex["cases"]))
+        self.assertEqual(c.verify(self.ex,receipt)["n_attempted"],len(self.ex["cases"]))
+
+    def test_suppressed_intent_publication_refuses_first_call(self):
+        p=c.preview(self.ex,self.cfg)
+        original=c._write_once
+        def suppress(path,doc):
+            if not path.name.endswith("-intent.json"):
+                return original(path,doc)
+        with patch.object(c,"_write_once",side_effect=suppress), \
+             patch.object(c,"_post") as post:
+            with self.assertRaisesRegex(ValueError,"journal inventory changed"):
+                c.collect(self.ex,self.cfg,p["digest"],self.root,confirmed=True)
+            post.assert_not_called()
+        journal=self.root/p["exchange_digest"]
+        self.assertFalse((journal/"receipt.json").exists())
+        with self.assertRaises(FileExistsError):
+            c.collect(self.ex,self.cfg,p["digest"],self.root,confirmed=True)
+
+    def test_journal_mutation_after_first_request_stops_collection(self):
+        p=c.preview(self.ex,self.cfg)
+        journal=self.root/p["exchange_digest"]
+        def mutate(cfg,req):
+            (journal/"approval.json").write_text("{}")
+            return reply(req)
+        with patch.object(c,"_post",side_effect=mutate) as post:
+            with self.assertRaisesRegex(ValueError,"journal record changed"):
+                c.collect(self.ex,self.cfg,p["digest"],self.root,confirmed=True)
+            post.assert_called_once()
+        self.assertFalse((journal/"receipt.json").exists())
+        with self.assertRaises(FileExistsError):
+            c.collect(self.ex,self.cfg,p["digest"],self.root,confirmed=True)
+
+    def test_rehashed_numeric_preview_flag_is_not_approval(self):
+        p=c.preview(self.ex,self.cfg)
+        with patch.object(c,"_post",side_effect=lambda cfg,req:reply(req)):
+            receipt=c.collect(self.ex,self.cfg,p["digest"],self.root,confirmed=True)
+        changed=copy.deepcopy(receipt)
+        changed["binding"]["decision_grade"]=0
+        changed["binding"]["digest"]=d._digest({k:v for k,v in changed["binding"].items() if k!="digest"})
+        changed["digest"]=d._digest({k:v for k,v in changed.items() if k!="digest"})
+        with self.assertRaises(ValueError):
+            c.verify(self.ex,changed)
+
     def test_changed_document_or_invalid_response_refused(self):
         bad=copy.deepcopy(self.ex)
         bad["cases"][0]["corpus"][0]["text"]="Changed"
