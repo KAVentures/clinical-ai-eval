@@ -148,6 +148,46 @@ class InstitutionPolicyTests(unittest.TestCase):
         with self.assertRaises(access.AccessDenied):
             service.detail(self.root,admin,ident)
 
+    def test_governance_lifecycle_refuses_uncommitted_snapshot_and_disposition(self):
+        _,_,s=self.prepare()
+        admin=self.actors["admin"]
+        p=service.preview(self.root,admin,s)
+        ident=service.freeze(self.root,admin,s,p["digest"],confirmed=True)
+        preview=service.snapshot_preview(self.root,admin,ident)
+        with access.db(self.root) as db:
+            db.execute("CREATE TRIGGER fixture_fault BEFORE INSERT ON hospital_referral_snapshots BEGIN SELECT RAISE(IGNORE); END")
+        with self.assertRaises(access.AccessDenied):
+            service.start_review(self.root,admin,ident,preview["approval"],confirmed=True)
+        with access.db(self.root) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM audit WHERE action=?",(service.SNAPSHOT,)).fetchone()[0],0)
+            db.execute("DROP TRIGGER fixture_fault")
+        service.start_review(self.root,admin,ident,preview["approval"],confirmed=True)
+        decision=service.decision_preview(self.root,admin,ident,"hold","Evidence incomplete")
+        for clause in (
+            "BEFORE INSERT ON hospital_referral_decisions BEGIN SELECT RAISE(IGNORE);",
+            "AFTER INSERT ON hospital_referral_decisions BEGIN UPDATE hospital_referral_decisions SET actor='changed' WHERE policy=NEW.policy;",
+            "BEFORE INSERT ON audit WHEN NEW.action='"+service.DECISION+"' BEGIN SELECT RAISE(IGNORE);",
+        ):
+            with self.subTest(clause=clause):
+                with access.db(self.root) as db:
+                    db.execute("CREATE TRIGGER fixture_fault "+clause+" END")
+                with self.assertRaises(access.AccessDenied):
+                    service.decide(self.root,admin,ident,"hold","Evidence incomplete",decision["digest"],confirmed=True)
+                with access.db(self.root) as db:
+                    self.assertEqual(db.execute("SELECT count(*) FROM hospital_referral_decisions").fetchone()[0],0)
+                    self.assertEqual(db.execute("SELECT count(*) FROM audit WHERE action=?",(service.DECISION,)).fetchone()[0],0)
+                    db.execute("DROP TRIGGER fixture_fault")
+        service.decide(self.root,admin,ident,"hold","Evidence incomplete",decision["digest"],confirmed=True)
+        with access.db(self.root) as db:
+            db.execute("""CREATE TRIGGER fixture_fault BEFORE INSERT ON audit
+               WHEN NEW.action='hospital-referral-evidence-exported' BEGIN SELECT RAISE(IGNORE); END""")
+        with self.assertRaises(access.AccessDenied):
+            service.export(self.root,admin,ident,decision["digest"],confirmed=True)
+        with access.db(self.root) as db:
+            db.execute("DROP TRIGGER fixture_fault")
+        pkg=service.export(self.root,admin,ident,decision["digest"],confirmed=True)
+        self.assertTrue(h.verify(pkg,pkg["digest"])["expected_digest_matched"])
+
     def test_policy_frozen_before_links_and_snapshot_currentness(self):
         pid,programme,s=self.prepare()
         admin=self.actors["admin"]

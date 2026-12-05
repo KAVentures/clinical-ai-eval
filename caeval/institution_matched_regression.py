@@ -1,5 +1,6 @@
 """Institutional registration and sealed replay of matched version studies."""
 import json
+from . import institution_governance_storage as store
 from . import matched_version_regression as regression, diagnostic_imaging as d
 from . import institution_access as access, unified_assessment as u
 
@@ -15,12 +16,7 @@ def schema(conn):
 
 
 def inventory(conn):
-    rows=conn.execute("SELECT * FROM matched_version_regressions").fetchall()
-    expected={(r["audit_seq"],r["actor"],r["id"]) for r in rows}
-    actual={(r["seq"],r["actor"],r["object_id"]) for r in conn.execute(
-        "SELECT seq,actor,object_id FROM audit WHERE action=? AND outcome='ok'",(EVENT,))}
-    if len(expected)!=len(rows) or actual!=expected:
-        raise access.AccessDenied("longitudinal registration audit inventory mismatch")
+    store.inventory(conn,"matched_version_regressions",EVENT,("id",),MAX_REGISTRATIONS)
 
 
 def _native(conn,kind):
@@ -89,16 +85,15 @@ def freeze(directory,actor,kind,baseline,successor,spec,approval,*,confirmed=Fal
             raise access.AccessDenied("longitudinal protocol differs from approval")
         if conn.execute("SELECT count(*) FROM matched_version_regressions").fetchone()[0]>=MAX_REGISTRATIONS:
             raise access.AccessDenied("longitudinal registration limit")
-        seq=u._audit(conn,actor,EVENT,approval)
-        conn.execute("INSERT INTO matched_version_regressions VALUES(?,?,?,?,?,?,?)",
-                     (approval,kind,baseline,successor,json.dumps(doc),actor["user_id"],seq))
+        seq=store.audit(conn,actor,EVENT,approval)
+        store.insert(conn,"matched_version_regressions",(approval,kind,baseline,successor,json.dumps(doc),actor["user_id"],seq))
         return approval
 
 
 def _read(conn,row):
     old,plan,new,earliest,exposure=_sources(conn,row["kind"],row["baseline"],row["successor"])
-    doc=json.loads(row["payload"])
-    if (regression.protocol(row["kind"],old,plan,doc["parameters"])!=doc or doc["digest"]!=row["id"]
+    doc=store.payload(row["payload"])
+    if (d._digest(regression.protocol(row["kind"],old,plan,doc["parameters"]))!=d._digest(doc) or doc["digest"]!=row["id"]
             or row["audit_seq"]<=earliest or (exposure is not None and row["audit_seq"]>=exposure)):
         raise access.AccessDenied("longitudinal registration binding or order mismatch")
     if new and row["kind"]=="imaging" and not new["report"]["roster_complete"]:
@@ -121,8 +116,7 @@ def overview(directory,actor):
         conn.execute("BEGIN")
         u._actor(conn,actor,"admin","operator","observer")
         inventory(conn)
-        return [_coverage(*_read(conn,row)) for row in conn.execute(
-            "SELECT * FROM matched_version_regressions ORDER BY audit_seq").fetchall()]
+        return [_coverage(*_read(conn,row)) for row in store.rows(conn,"matched_version_regressions",MAX_REGISTRATIONS)]
 
 
 def detail(directory,actor,ident):
@@ -131,7 +125,7 @@ def detail(directory,actor,ident):
         conn.execute("BEGIN")
         u._actor(conn,actor,"admin")
         inventory(conn)
-        row=conn.execute("SELECT * FROM matched_version_regressions WHERE id=?",(ident,)).fetchone()
+        row=store.single(conn,"matched_version_regressions",ident)
         if not row:
             raise access.AccessDenied("unknown longitudinal registration")
         doc,result,state=_read(conn,row)
@@ -146,11 +140,11 @@ def export(directory,actor,ident,approval,*,confirmed=False):
         conn.execute("BEGIN IMMEDIATE")
         u._actor(conn,actor,"admin")
         inventory(conn)
-        row=conn.execute("SELECT * FROM matched_version_regressions WHERE id=?",(ident,)).fetchone()
+        row=store.single(conn,"matched_version_regressions",ident)
         if not row:
             raise access.AccessDenied("unknown longitudinal registration")
         _,result,_=_read(conn,row)
         if not result or result["digest"]!=approval:
             raise access.AccessDenied("exact sealed comparison required")
-        u._audit(conn,actor,"matched-version-regression-exported",ident+":"+approval)
+        store.audit(conn,actor,"matched-version-regression-exported",ident+":"+approval)
         return result

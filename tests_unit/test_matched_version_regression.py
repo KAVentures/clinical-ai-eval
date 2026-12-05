@@ -185,6 +185,35 @@ class InstitutionalRegressionTests(unittest.TestCase):
         with self.assertRaises(access.AccessDenied):
             service.overview(self.root,admin)
 
+    def test_registration_faults_do_not_create_authority_and_payload_is_strict(self):
+        a,b=self.prepare()
+        admin=self.actors["admin"]
+        p=service.preview(self.root,admin,"imaging",a,b,settings())
+        for clause in (
+            "BEFORE INSERT ON matched_version_regressions BEGIN SELECT RAISE(IGNORE);",
+            "BEFORE INSERT ON audit WHEN NEW.action='"+service.EVENT+"' BEGIN SELECT RAISE(IGNORE);",
+        ):
+            with self.subTest(clause=clause):
+                with access.db(self.root) as db:
+                    db.execute("CREATE TRIGGER fixture_fault "+clause+" END")
+                with self.assertRaises(access.AccessDenied):
+                    service.freeze(self.root,admin,"imaging",a,b,settings(),p["digest"],confirmed=True)
+                with access.db(self.root) as db:
+                    self.assertEqual(db.execute("SELECT count(*) FROM matched_version_regressions").fetchone()[0],0)
+                    self.assertEqual(db.execute("SELECT count(*) FROM audit WHERE action=?",(service.EVENT,)).fetchone()[0],0)
+                    db.execute("DROP TRIGGER fixture_fault")
+        ident=service.freeze(self.root,admin,"imaging",a,b,settings(),p["digest"],confirmed=True)
+        with access.db(self.root) as db:
+            raw=db.execute("SELECT payload FROM matched_version_regressions").fetchone()[0]
+            modified=raw[:-1]+',"digest":'+json.dumps(ident)+"}"
+            self.assertEqual(json.loads(raw),json.loads(modified))
+            db.execute("UPDATE matched_version_regressions SET payload=?",(modified,))
+        with self.assertRaises(access.AccessDenied):
+            service.detail(self.root,admin,ident)
+        with access.db(self.root) as db:
+            db.execute("UPDATE matched_version_regressions SET payload=?",(raw,))
+        self.assertEqual(service.detail(self.root,admin,ident)["coverage"]["state"],"registered")
+
     def test_exposure_before_registration_refused(self):
         a,b=self.prepare()
         admin=self.actors["admin"]
