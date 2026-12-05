@@ -15,6 +15,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from . import oversight_audit as audit
+from . import oversight_event_storage as event_storage
 from . import oversight_evaluator_qualification as qualification
 
 SCHEMA = "protected-oversight-ledger/1"
@@ -394,21 +395,10 @@ def _connect(path, *, write=False, initializing=False):
 
 
 def _events(conn):
-    sizes = conn.execute(
-        "SELECT count(*), coalesce(sum(length(event)),0) FROM events").fetchone()
-    require(1 <= sizes[0] <= MAX_EVENTS and sizes[1] <= MAX_LEDGER_BYTES,
-            "invalid ledger history size")
-    rows = conn.execute(
-        "SELECT seq, digest, event FROM events ORDER BY seq").fetchall()
-    result = []
-    for index, (seq, digest, raw) in enumerate(rows, 1):
-        require(seq == index, "database sequence gap")
-        event = _load(raw)
-        require(isinstance(event, dict) and event.get("sha256") == digest,
-                "database digest differs from event")
-        result.append(event)
-    return result
-
+    return event_storage.read(
+        conn, "standalone", max_events=MAX_EVENTS,
+        max_event_bytes=MAX_EVENT_BYTES, max_history_bytes=MAX_LEDGER_BYTES,
+        decode=_load, require=require)
 
 def _insert(conn, event):
     raw = _bytes(event)
