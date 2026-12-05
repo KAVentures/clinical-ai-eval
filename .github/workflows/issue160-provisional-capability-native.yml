@@ -1,0 +1,100 @@
+name: Issue 160 provisional capability native replay
+on:
+  push:
+    branches: [integration/issue-160-exact-review-dossier-188]
+    paths:
+      - .github/workflows/issue160-provisional-capability-native.yml
+      - tools/issue160_provisional_capability_review.py
+      - tests_unit/test_issue160_provisional_capability_review.py
+      - docs/issue160/frozen-provisional-capability-spec-188.json
+      - docs/issue160/retained-capability-provider-tree-188.json
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: issue160-provisional-capability-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  focused:
+    if: github.ref == 'refs/heads/integration/issue-160-exact-review-dossier-188'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -e ".[dev]"
+      - run: python -m pytest -q tests_unit/test_issue160_provisional_capability_review.py tests_unit/test_issue160_capability_gate.py
+  native:
+    if: github.ref == 'refs/heads/integration/issue-160-exact-review-dossier-188'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: review-tooling
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 584969aa48e0d53f2f479d281f89ccb8ad3df6fd
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Replay exact historical mapping and provisional main/candidate comparison
+        working-directory: review-tooling
+        run: |
+          set -euo pipefail
+          umask 077
+          dest="$(mktemp -d "$RUNNER_TEMP/issue160-capability.XXXXXXXX")"
+          trap 'rm -rf "$dest"' EXIT
+          test "$(git -C ../candidate rev-parse HEAD)" = "584969aa48e0d53f2f479d281f89ccb8ad3df6fd"
+          test "$(git hash-object docs/issue_160_combined_capability_spec.json)" = "7b605f585ab6eed9ef19beca7766fbc3e18d3a5e"
+          test "$(git hash-object docs/issue160/frozen-provisional-capability-spec-188.json)" = "c8beb37137c84a0ffa38cfce690c4b1b0362b543"
+          test "$(git hash-object docs/issue160/retained-capability-provider-tree-188.json)" = "df4dff36c709493279cb3d9a0ed026e8bd80aec6"
+          test "$(git hash-object tools/issue160_capability_gate.py)" = "b1c2900d307c6a21bbf14c4d254c32d5aad8a79b"
+          python -B - "$dest" <<'PY'
+          import sys
+          from pathlib import Path
+          from tools import issue160_capability_gate as capability
+          from tools import issue160_integration_gate as gate
+          from tools import issue160_provisional_capability_review as review
+          docs = Path("docs")
+          old = gate.read_json(docs / "issue_160_combined_capability_spec.json")
+          new = gate.read_json(docs / "issue160/frozen-provisional-capability-spec-188.json")
+          obs = gate.read_json(docs / "issue160/retained-capability-provider-tree-188.json")
+          old_pin = "507276d121f87051f6ee5769bc83329336f7be1f02d00c092f95828a93115ecb"
+          assert capability.pin_spec(old) == old_pin
+          new_pin = capability.pin_spec(new)
+          inputs = ("../candidate", old, old_pin, new, new_pin, obs, gate.digest(obs))
+          result = review.capture(*inputs, authorized=True)
+          assert review.verify(result, result["sha256"], *inputs, authorized=True) == result
+          p = result["payload"]
+          assert p["historical_capability_count"] == 32 and p["capability_count"] == 53
+          assert p["selected_unique_path_count"] == 374
+          assert p["selected_artifact_reference_count"] == 449
+          assert p["selected_path_change_counts"] == {"added": 153, "changed": 13, "unchanged": 208}
+          assert p["main_rows_with_all_selected_sources"] == 19
+          assert p["candidate_rows_with_all_selected_sources"] == 53
+          assert p["candidate_tree_sha256"] == "0c3b894b150a6482d246ebec2bc638e1612173033d6de5c13e884e609e98d6e7"
+          assert p["all_prior_rows_preserved"] and p["native_projection_matches_retained_observation"]
+          assert p["closed_requirement_count"] == 0 and all(p[k] is False for k in review.FLAGS)
+          keys = ("historical_capability_count", "capability_count", "expanded_spec_sha256",
+                  "retained_projection_sha256", "main_snapshot_sha256", "candidate_snapshot_sha256",
+                  "capability_delta_sha256", "main_tree_sha256", "candidate_tree_sha256",
+                  "selected_unique_path_count", "selected_artifact_reference_count",
+                  "selected_path_change_counts", "main_rows_with_all_selected_sources",
+                  "candidate_rows_with_all_selected_sources", "rows_requiring_renewed_selected_source_review",
+                  "closed_requirement_count")
+          print("ISSUE160_PROVISIONAL_CAPABILITY_SHA256=" + result["sha256"])
+          print("ISSUE160_PROVISIONAL_CAPABILITY_SUMMARY=" + gate.canonical({k: p[k] for k in keys}).decode("ascii"))
+          PY

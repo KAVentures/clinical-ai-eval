@@ -1,0 +1,346 @@
+{
+  "schema": "issue160-exact-review-routing/1",
+  "candidate_pr": 188,
+  "candidate_checkout": "584969aa48e0d53f2f479d281f89ccb8ad3df6fd",
+  "unresolved_path_roster_sha256": "b174e4af7a78f977b4687cc4d6f9c9bf794d0be62d5c2545962ea32090782506",
+  "routes": [
+    {
+      "path": ".github/workflows/ci.yml",
+      "candidate_blob_oid": "30c5e918d1fafd085b5d09916af39b1293ece7c2",
+      "proposals": [
+        {
+          "dependency_pr": 162,
+          "blob_oid": "911266c0473d1384b40c329564366d4fb054d597"
+        },
+        {
+          "dependency_pr": 168,
+          "blob_oid": "ee7a4f09b40975eececf007b3418245e9fea26d9"
+        },
+        {
+          "dependency_pr": 170,
+          "blob_oid": "9cb6f47cc2a44a1423b8405cde699449cfecbb37"
+        }
+      ],
+      "review_role": "ci_security",
+      "priority": "high",
+      "preliminary_engineering_observation": "The full test command now produces a minimized event report; main-target receipt uploads are conditional, with separate optional timing telemetry and installed citation acceptance.",
+      "review_questions": [
+        "Confirm identical full test selection and failing exit propagation across all Python versions.",
+        "Inspect conditional upload behavior for failure, cancellation, fork PR, stacked PR and main-target PR.",
+        "Check artifact classification, retention and scope of credentials; verify timing cannot replace outcome evidence."
+      ],
+      "requested_evidence": [
+        "Exact-attempt job and step export",
+        "Three native pytest receipts",
+        "Installed, citation and payload archive receipts"
+      ]
+    },
+    {
+      "path": "caeval/citation_retained_detached_pair.py",
+      "candidate_blob_oid": "502ddebb2475cca5331c7d0c99ad911f272ec1d9",
+      "proposals": [
+        {
+          "dependency_pr": 163,
+          "blob_oid": "a3c690f87389ebaae2f1fd1e7e89bf26a839dbec"
+        }
+      ],
+      "review_role": "clinical_evidence_software",
+      "priority": "high",
+      "preliminary_engineering_observation": "Paired detached indexes now preflight frozen study commitments before member reads.",
+      "review_questions": [
+        "Check matched and protected scopes; distinguish reference-dependent changes from immutable evidence.",
+        "Challenge the bidirectional attachment/result equality relation and required-component status.",
+        "Ensure valid clinical reference revisions remain comparable and no index-only observation becomes clinical evidence."
+      ],
+      "requested_evidence": [
+        "Original #163 contract comparison",
+        "Direct adversarial index tests",
+        "Independent clinical evidence semantics review"
+      ]
+    },
+    {
+      "path": "caeval/citation_retained_study_bundle_cli.py",
+      "candidate_blob_oid": "158edfeb613dd55ee5d8fa8f4a1f1f95113fff15",
+      "proposals": [
+        {
+          "dependency_pr": 163,
+          "blob_oid": "60abb9c320db15d66aba8b192ca17eee9eac6a20"
+        }
+      ],
+      "review_role": "clinical_evidence_software",
+      "priority": "high",
+      "preliminary_engineering_observation": "The existing detached export reader accepts an index validator callback before opening transport members.",
+      "review_questions": [
+        "Confirm a rejected index cannot reach member reads or emit a success receipt.",
+        "Inspect all compare and verify entry points for the same pin and callback semantics.",
+        "Check that full native receipt validation remains required after successful preflight."
+      ],
+      "requested_evidence": [
+        "Original #163 contract comparison",
+        "Read-order and invalid-pin tests",
+        "Independent CLI compatibility review"
+      ]
+    },
+    {
+      "path": "docs/ISSUE160_FRESH_RELEASE_AND_ORIGINAL_CONTRACTS.md",
+      "candidate_blob_oid": "db06e08c2c06b0b935595a236776af97a016894c",
+      "proposals": [
+        {
+          "dependency_pr": 183,
+          "blob_oid": "2abe3cf98beb18966ceb4d2d400b46c42f0a7b7c"
+        }
+      ],
+      "review_role": "evidence_documentation",
+      "priority": "normal",
+      "preliminary_engineering_observation": "The later revision replaces a pending #168 historical result with a recorded 278-item comparison and updates the total.",
+      "review_questions": [
+        "Compare the updated claim with the original job and exact report hash.",
+        "Keep the #181 comparison distinct from the #188 rerun and from full CI.",
+        "Verify selected context counts are not represented as unique tests or clinical validation."
+      ],
+      "requested_evidence": [
+        "Original #168 job 144994003516",
+        "Exact historical report digest",
+        "Current candidate regression observation"
+      ]
+    },
+    {
+      "path": "docs/ISSUE160_LOCAL_RERUN_BATCH.md",
+      "candidate_blob_oid": "60f3033471a232b5c8447fab9d0a967c3bb1e6f4",
+      "proposals": [
+        {
+          "dependency_pr": 168,
+          "blob_oid": "a468be49b003ea49fddb3c18a2a3c2da998a2f49"
+        }
+      ],
+      "review_role": "evidence_documentation",
+      "priority": "normal",
+      "preliminary_engineering_observation": "The batch guide documents private directory input and metadata preflight separately from native replay.",
+      "review_questions": [
+        "Verify command-line examples match the actual parser and both legacy and directory modes.",
+        "Check that metadata-only preflight never implies original native replay or reviewer authentication.",
+        "Confirm retention and private custody advice is accurate."
+      ],
+      "requested_evidence": [
+        "Original #168 contract comparison",
+        "CLI usage and input-mode tests",
+        "Independent operator walkthrough"
+      ]
+    },
+    {
+      "path": "tests_unit/test_issue160_citation_traceability.py",
+      "candidate_blob_oid": "6a7acee2c798164c2c66403b972999aaf2dcbd2a",
+      "proposals": [
+        {
+          "dependency_pr": 168,
+          "blob_oid": "9084c7334a5a73f1601010d07b608981aab2dac9"
+        }
+      ],
+      "review_role": "test_integrity",
+      "priority": "high",
+      "preliminary_engineering_observation": "Synthetic citation registry setup was extracted for reuse by parent and subprocess tests.",
+      "review_questions": [
+        "Check the synthetic registry cannot reach production tooling or replace curated capability pins.",
+        "Verify original assertions and subprocess coverage remain intact.",
+        "Distinguish new test setup behavior from production changes."
+      ],
+      "requested_evidence": [
+        "Original #168 complete-test-tree overlay",
+        "Current citation traceability tests",
+        "Independent test review"
+      ]
+    },
+    {
+      "path": "tools/issue160_ci_evidence.py",
+      "candidate_blob_oid": "b867908d78aede02f3d0150179c8b5ecf68dbacd",
+      "proposals": [
+        {
+          "dependency_pr": 162,
+          "blob_oid": "783bede4a00212b64834ba45f3d43ba69d239e76"
+        }
+      ],
+      "review_role": "ci_security",
+      "priority": "high",
+      "preliminary_engineering_observation": "Runner identity capture accepts an explicit test-job caller while preserving the wheel default.",
+      "review_questions": [
+        "Check the default wheel identity contract and allowed job-name set.",
+        "Verify exact event repository, PR merge parents, checkout and run attempt bindings for both callers.",
+        "Ensure unsupported job labels or manually forged context fail closed."
+      ],
+      "requested_evidence": [
+        "Original #162 contract comparison",
+        "Native runner receipt review",
+        "Adversarial identity tests"
+      ]
+    },
+    {
+      "path": "tools/issue160_ci_pytest_transition.py",
+      "candidate_blob_oid": "ddf17b3b972a17ad4a394dbcd3e90a46a1345c02",
+      "proposals": [
+        {
+          "dependency_pr": 168,
+          "blob_oid": "52b891fc2d33e45797ac19eb93d99ca70392136f"
+        },
+        {
+          "dependency_pr": 170,
+          "blob_oid": "52b891fc2d33e45797ac19eb93d99ca70392136f"
+        }
+      ],
+      "review_role": "ci_security",
+      "priority": "high",
+      "preliminary_engineering_observation": "Transition projection was factored into a shared internal helper with separate cross-PR schemas.",
+      "review_questions": [
+        "Trace all public callers and verify identity and source checks precede projection.",
+        "Ensure distinct-PR receipts never reuse a same-PR schema or silently transfer acceptance.",
+        "Check private outcome denominators and adverse observations survive the refactor."
+      ],
+      "requested_evidence": [
+        "Original #168 and #170 comparisons",
+        "Cross-PR acceptance tests",
+        "Independent schema and caller review"
+      ]
+    },
+    {
+      "path": "tools/issue160_dependency_branch_audit.py",
+      "candidate_blob_oid": "fee45f3bf832ce3e0f7d13854e161f114930be81",
+      "proposals": [
+        {
+          "dependency_pr": 162,
+          "blob_oid": "2eb6663d117eebd35285f4c89184d2f544c65297"
+        },
+        {
+          "dependency_pr": 168,
+          "blob_oid": "2eb6663d117eebd35285f4c89184d2f544c65297"
+        }
+      ],
+      "review_role": "source_integrity",
+      "priority": "high",
+      "preliminary_engineering_observation": "Canonical report construction is shared with retained audit and ancestry consistency validation.",
+      "review_questions": [
+        "Verify retained assertions cannot substitute for native Git ancestry.",
+        "Review bounds on ancestry graph, reference comparisons and delta processing; check contradictory assertions and cycles.",
+        "Confirm exact native report digest reproduction and no proposal reference omission."
+      ],
+      "requested_evidence": [
+        "Original #162 and #168 comparisons",
+        "Native 24-dependency audit",
+        "Retained ancestry adversarial tests"
+      ]
+    },
+    {
+      "path": "tools/issue160_local_rerun_batch.py",
+      "candidate_blob_oid": "def81d2c7494c4cf7cdd4ff0d1d65ca2a8fe29da",
+      "proposals": [
+        {
+          "dependency_pr": 168,
+          "blob_oid": "e6c2487869e1d3c8b6f7078f5f202d7a803cf1bb"
+        }
+      ],
+      "review_role": "private_evidence",
+      "priority": "high",
+      "preliminary_engineering_observation": "Batch input preflight and retained response validation were factored and expanded; directory inputs share the native path.",
+      "review_questions": [
+        "Verify every identity, candidate tree, changed-test report, receipt and plan pin remains bound.",
+        "Check repeated receipt reuse, ordering, duplicate responses and exact file roster limits.",
+        "Confirm metadata preflight cannot confer execution or journal approval and native replay remains mandatory."
+      ],
+      "requested_evidence": [
+        "Original #168 comparison",
+        "Private batch and directory adversarial tests",
+        "Independent native replay walkthrough"
+      ]
+    },
+    {
+      "path": "tools/issue160_local_rerun_batch_directory.py",
+      "candidate_blob_oid": "7aeabd2e5e50732af157c91e82ebc217e88a28ee",
+      "proposals": [
+        {
+          "dependency_pr": 168,
+          "blob_oid": "ed3488b93720c6de1f94e26f7db708d9d1fa39f4"
+        }
+      ],
+      "review_role": "private_evidence",
+      "priority": "high",
+      "preliminary_engineering_observation": "Directory reading now shares exact-member and retained-item validators and enforces a remaining aggregate byte budget.",
+      "review_questions": [
+        "Inspect symlink, nonregular file, extra-member and replacement detection.",
+        "Review aggregate byte bounds and exact canonical manifest reproduction.",
+        "Check input directory cannot be overwritten by output or bypass native replay."
+      ],
+      "requested_evidence": [
+        "Original #168 comparison",
+        "Private directory and file-boundary tests",
+        "Independent filesystem security review"
+      ]
+    },
+    {
+      "path": "tools/issue160_local_rerun_return.py",
+      "candidate_blob_oid": "97f88f3b2e3100065a88662f50d2f0543bf0e8be",
+      "proposals": [
+        {
+          "dependency_pr": 168,
+          "blob_oid": "014aa3a7b422238d53a3dc47d2d14c3df0bdb7aa"
+        }
+      ],
+      "review_role": "private_evidence",
+      "priority": "high",
+      "preliminary_engineering_observation": "Returned response projection reuses the shared batch evidence and retained-item checks.",
+      "review_questions": [
+        "Verify project_item and project_parts preserve exact canonical response and roster commitments.",
+        "Check the same identity and report pins are required on all projection entry points.",
+        "Ensure transport-level projection never substitutes for native evidence."
+      ],
+      "requested_evidence": [
+        "Original #168 comparison",
+        "Returned response and tamper tests",
+        "Independent API compatibility review"
+      ]
+    },
+    {
+      "path": "tools/issue160_private_provider_collection.py",
+      "candidate_blob_oid": "8693d0f32d66764a0929d0af59871545495293d8",
+      "proposals": [
+        {
+          "dependency_pr": 177,
+          "blob_oid": "c6642e07f99720c289f339b9940ef1f52ed456b0"
+        }
+      ],
+      "review_role": "ci_security",
+      "priority": "high",
+      "preliminary_engineering_observation": "Provider export and private collection publication/read helpers were factored with explicit schema and manifest arguments.",
+      "review_questions": [
+        "Review exact run-attempt, repository and PR scope; do not infer atomicity from matching listings.",
+        "Check manifest names and schemas are only supplied by trusted internal callers.",
+        "Verify raw archive byte budgets, credential boundaries and no path traversal or public receipt disclosure."
+      ],
+      "requested_evidence": [
+        "Original #177 comparison",
+        "Exact-attempt provider collector tests",
+        "Native archive review"
+      ]
+    },
+    {
+      "path": "tools/issue160_pytest_event_junit.py",
+      "candidate_blob_oid": "a02a34eafc58daa5be616785b1ae8050b32f6174",
+      "proposals": [
+        {
+          "dependency_pr": 168,
+          "blob_oid": "fe00a266c7a931b1a24d346e04a65ffcc248e198"
+        }
+      ],
+      "review_role": "test_integrity",
+      "priority": "high",
+      "preliminary_engineering_observation": "The event parser now exposes an internal canonical event projection while preserving the public count-only interface.",
+      "review_questions": [
+        "Inspect validation of malformed XML, canonical event IDs and phase/subtest outcome classification.",
+        "Check public inspection still exposes only minimized counts and no node identifiers.",
+        "Verify missing or invalid event evidence remains unavailable and cannot be treated as success."
+      ],
+      "requested_evidence": [
+        "Original #168 contract comparison",
+        "Event and JUnit adversarial tests",
+        "Privacy and denominator review"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,61 @@
+{
+  "schema": "issue160-exact-full-suite-log-observations/1",
+  "identity": {
+    "repository": "KAVentures/clinical-ai-eval",
+    "repository_id": 1308943900,
+    "pr_number": 188,
+    "head_sha": "a103097cc0ffec8e3a445159d3d98b3cb4a0c273",
+    "base_sha": "ddeef492d45fbdde9c625ad803105db2854bedf5",
+    "checkout_sha": "584969aa48e0d53f2f479d281f89ccb8ad3df6fd",
+    "checkout_tree_sha": "37ff5f76a93f6dd86b4631899f78bc466ab6a101",
+    "run_id": 47424311256,
+    "run_attempt": 1
+  },
+  "workflow_id": 326159057,
+  "observed_run_status": "completed",
+  "jobs": [
+    {
+      "python_version": "3.11",
+      "job_id": 145360705153,
+      "conclusion": "success",
+      "passed": 13545,
+      "skipped": 75,
+      "warnings": 7,
+      "subtests_passed": 148,
+      "reported_duration_seconds": 7988.31,
+      "artifact": {
+        "artifact_id": 15899442490,
+        "archive_sha256": "78bf1d7a5e45fe4bce77e4c0989a2520e36b19704953cf76d344d4f6155e5148"
+      }
+    },
+    {
+      "python_version": "3.12",
+      "job_id": 145360704734,
+      "conclusion": "success",
+      "passed": 13545,
+      "skipped": 75,
+      "warnings": 7,
+      "subtests_passed": 148,
+      "reported_duration_seconds": 11353.16,
+      "artifact": {
+        "artifact_id": 15903125968,
+        "archive_sha256": "6498023109e42d42cb37493fdf3336337487ee36802bdeaafceaa1e043bf6e25"
+      }
+    },
+    {
+      "python_version": "3.9",
+      "job_id": 145360704722,
+      "conclusion": "success",
+      "passed": 13543,
+      "skipped": 77,
+      "warnings": 7,
+      "subtests_passed": null,
+      "reported_duration_seconds": 17670.25,
+      "artifact": {
+        "artifact_id": 15908742554,
+        "archive_sha256": "76c7c68137012b17cd8d93d568a21b296ca0c24bfae777169ee59744d620414e"
+      }
+    }
+  ],
+  "observed_run_conclusion": "success"
+}

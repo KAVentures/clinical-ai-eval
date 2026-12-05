@@ -1,0 +1,167 @@
+{
+  "schema": "issue160-exact-contract-log-observations/1",
+  "repository": "KAVentures/clinical-ai-eval",
+  "run_id": 47425347451,
+  "run_attempt": 1,
+  "workflow_head_sha": "aafb0e63622f1fc867e9ee11543ff4dd615dad16",
+  "candidate": {
+    "pr_number": 188,
+    "base_ref": "main",
+    "head_ref": "integration/issue-160-main-consolidation-187",
+    "base_sha": "ddeef492d45fbdde9c625ad803105db2854bedf5",
+    "head_sha": "a103097cc0ffec8e3a445159d3d98b3cb4a0c273",
+    "checkout_sha": "584969aa48e0d53f2f479d281f89ccb8ad3df6fd",
+    "checkout_tree_sha": "37ff5f76a93f6dd86b4631899f78bc466ab6a101"
+  },
+  "contract_plan_sha256": "30575c12d298ff74bccc489b886a431a4cc7c9d1a3da9ada9623406170420a4a",
+  "contract_spec_sha256": "c68fe20d54ca4e5d1910830ca0a1593785ae9e15175f7c23ea484714a0aeaa71",
+  "complete_tree_sha256": "0c3b894b150a6482d246ebec2bc638e1612173033d6de5c13e884e609e98d6e7",
+  "native_dossier_sha256": "8765b45df6bf65f9d686882bc13eb083f704ce45ad5cd063454bd7a162c5d815",
+  "native_job_id": 145364281529,
+  "native_job_conclusion": "success",
+  "overall_run_conclusion": "failure",
+  "focused_jobs": [
+    {
+      "job_id": 145364280912,
+      "python": "3.9",
+      "conclusion": "failure"
+    },
+    {
+      "job_id": 145364281699,
+      "python": "3.12",
+      "conclusion": "failure"
+    }
+  ],
+  "cases": [
+    {
+      "job_id": 145364281406,
+      "job_conclusion": "success",
+      "report_sha256": "a469db957bb78d0c91b0877a8e175db79ed7a2f1f5f42f368cbffcb0076526be",
+      "summary": {
+        "dependency_pr": 162,
+        "candidate": {
+          "commit": "584969aa48e0d53f2f479d281f89ccb8ad3df6fd",
+          "parents": [
+            "ddeef492d45fbdde9c625ad803105db2854bedf5",
+            "a103097cc0ffec8e3a445159d3d98b3cb4a0c273"
+          ],
+          "tree": "37ff5f76a93f6dd86b4631899f78bc466ab6a101"
+        },
+        "plan_sha256": "30575c12d298ff74bccc489b886a431a4cc7c9d1a3da9ada9623406170420a4a",
+        "selected_test_path_count": 2,
+        "original_items": 176,
+        "successor_items": 176,
+        "shared_items": 176,
+        "missing_items": 0,
+        "additional_items": 0,
+        "changed_items": 0,
+        "blockers": [],
+        "selected_contract_observations_match": true
+      }
+    },
+    {
+      "job_id": 145364281366,
+      "job_conclusion": "success",
+      "report_sha256": "879dd5406bf0bf24a366c21c88bbcff2b132a0b02351a7c4bf5989e6c23d8100",
+      "summary": {
+        "dependency_pr": 163,
+        "candidate": {
+          "commit": "584969aa48e0d53f2f479d281f89ccb8ad3df6fd",
+          "parents": [
+            "ddeef492d45fbdde9c625ad803105db2854bedf5",
+            "a103097cc0ffec8e3a445159d3d98b3cb4a0c273"
+          ],
+          "tree": "37ff5f76a93f6dd86b4631899f78bc466ab6a101"
+        },
+        "plan_sha256": "30575c12d298ff74bccc489b886a431a4cc7c9d1a3da9ada9623406170420a4a",
+        "selected_test_path_count": 3,
+        "original_items": 156,
+        "successor_items": 156,
+        "shared_items": 156,
+        "missing_items": 0,
+        "additional_items": 0,
+        "changed_items": 0,
+        "blockers": [],
+        "selected_contract_observations_match": true
+      }
+    },
+    {
+      "job_id": 145364281555,
+      "job_conclusion": "success",
+      "report_sha256": "cfabfaa23926298c5db7f57ec94f633f64f8143698adb356c8cf916500a942fe",
+      "summary": {
+        "dependency_pr": 168,
+        "candidate": {
+          "commit": "584969aa48e0d53f2f479d281f89ccb8ad3df6fd",
+          "parents": [
+            "ddeef492d45fbdde9c625ad803105db2854bedf5",
+            "a103097cc0ffec8e3a445159d3d98b3cb4a0c273"
+          ],
+          "tree": "37ff5f76a93f6dd86b4631899f78bc466ab6a101"
+        },
+        "plan_sha256": "30575c12d298ff74bccc489b886a431a4cc7c9d1a3da9ada9623406170420a4a",
+        "selected_test_path_count": 7,
+        "original_items": 278,
+        "successor_items": 278,
+        "shared_items": 278,
+        "missing_items": 0,
+        "additional_items": 0,
+        "changed_items": 0,
+        "blockers": [],
+        "selected_contract_observations_match": true
+      }
+    },
+    {
+      "job_id": 145364281481,
+      "job_conclusion": "success",
+      "report_sha256": "816f05a6f788ec95b8a80bf407cd3007b49f2ebe2be79955a4d379e786d064f2",
+      "summary": {
+        "dependency_pr": 170,
+        "candidate": {
+          "commit": "584969aa48e0d53f2f479d281f89ccb8ad3df6fd",
+          "parents": [
+            "ddeef492d45fbdde9c625ad803105db2854bedf5",
+            "a103097cc0ffec8e3a445159d3d98b3cb4a0c273"
+          ],
+          "tree": "37ff5f76a93f6dd86b4631899f78bc466ab6a101"
+        },
+        "plan_sha256": "30575c12d298ff74bccc489b886a431a4cc7c9d1a3da9ada9623406170420a4a",
+        "selected_test_path_count": 2,
+        "original_items": 101,
+        "successor_items": 101,
+        "shared_items": 101,
+        "missing_items": 0,
+        "additional_items": 0,
+        "changed_items": 0,
+        "blockers": [],
+        "selected_contract_observations_match": true
+      }
+    },
+    {
+      "job_id": 145364281379,
+      "job_conclusion": "success",
+      "report_sha256": "16cd3f46f654ab8c176b36f00316e29c2c56a43c97bc6d37cd287c74dc331c67",
+      "summary": {
+        "dependency_pr": 177,
+        "candidate": {
+          "commit": "584969aa48e0d53f2f479d281f89ccb8ad3df6fd",
+          "parents": [
+            "ddeef492d45fbdde9c625ad803105db2854bedf5",
+            "a103097cc0ffec8e3a445159d3d98b3cb4a0c273"
+          ],
+          "tree": "37ff5f76a93f6dd86b4631899f78bc466ab6a101"
+        },
+        "plan_sha256": "30575c12d298ff74bccc489b886a431a4cc7c9d1a3da9ada9623406170420a4a",
+        "selected_test_path_count": 1,
+        "original_items": 24,
+        "successor_items": 24,
+        "shared_items": 24,
+        "missing_items": 0,
+        "additional_items": 0,
+        "changed_items": 0,
+        "blockers": [],
+        "selected_contract_observations_match": true
+      }
+    }
+  ]
+}
