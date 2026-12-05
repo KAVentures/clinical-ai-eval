@@ -28,6 +28,8 @@ on:
       - tests_unit/test_research_collection.py
       - tests_unit/test_evaluator_service.py
       - caeval/monitor_ingestion.py
+      - caeval/institution_lifecycle_monitor.py
+      - tests_unit/test_lifecycle_monitor.py
       - caeval/institution_monitoring.py
       - caeval/research_collection.py
       - caeval/institution_worker_write.py
@@ -107,6 +109,7 @@ jobs:
             tests_unit/test_issue160_backup_stream_integrity.py \
             tests_unit/test_institution_backup.py \
             tests_unit/test_monitor_ingestion.py \
+            tests_unit/test_lifecycle_monitor.py \
             tests_unit/test_institution_monitoring.py \
             tests_unit/test_research_collection.py \
             tests_unit/test_evaluator_service.py \

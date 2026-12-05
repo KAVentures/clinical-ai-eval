@@ -67,6 +67,64 @@ class IngestionTests(unittest.TestCase):
         with access.db(self.root) as conn:
             self.assertEqual(conn.execute("SELECT count(*) FROM lifecycle_monitor_events").fetchone()[0],2)
 
+    def test_suppressed_receipt_or_event_rolls_back_whole_batch(self):
+        self.prepare()
+        doc=self.batch(("report",report(self.p)),("incident",incident(self.p)))
+        cases=(
+            ("BEFORE INSERT ON lifecycle_ingestion_requests","monitoring ingestion receipt"),
+            ("BEFORE INSERT ON lifecycle_monitor_events WHEN NEW.kind='incident'","lifecycle monitor event"),
+            ("BEFORE INSERT ON audit WHEN NEW.action='"+api.USE+"'","audit append differs"),
+        )
+        for trigger,message in cases:
+            with self.subTest(trigger=trigger):
+                with access.db(self.root) as conn:
+                    conn.execute("CREATE TRIGGER fixture_fault "+trigger+" BEGIN SELECT RAISE(IGNORE); END")
+                    before=conn.execute("SELECT count(*) FROM audit").fetchone()[0]
+                with self.assertRaisesRegex(access.AccessDenied,message):
+                    api.submit(self.root,self.token,doc)
+                with access.db(self.root) as conn:
+                    self.assertEqual(conn.execute("SELECT count(*) FROM lifecycle_monitor_events").fetchone()[0],0)
+                    self.assertEqual(conn.execute("SELECT count(*) FROM lifecycle_ingestion_requests").fetchone()[0],0)
+                    self.assertEqual(conn.execute("SELECT count(*) FROM audit").fetchone()[0],before)
+                    conn.execute("DROP TRIGGER fixture_fault")
+        receipt=api.submit(self.root,self.token,doc)
+        self.assertEqual(receipt,api.submit(self.root,self.token,doc))
+        self.assertEqual(len(receipt["event_digests"]),2)
+
+    def test_grant_issue_requires_persisted_authority_before_returning_secret(self):
+        self.prepare()
+        spec={"monitor_id":self.ident,"owner":self.operator["user_id"],"scopes":["check"],
+              "ttl_seconds":600,"max_uses":1}
+        with access.db(self.root) as conn:
+            conn.execute("""CREATE TRIGGER fixture_ignore_grant BEFORE INSERT ON lifecycle_ingestion_grants
+              BEGIN SELECT RAISE(IGNORE); END""")
+            before=conn.execute("SELECT count(*) FROM audit").fetchone()[0]
+        with self.assertRaisesRegex(access.AccessDenied,"grant issuance"):
+            api.issue(self.root,self.admin,spec,confirmed=True)
+        with access.db(self.root) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM lifecycle_ingestion_grants").fetchone()[0],1)
+            self.assertEqual(conn.execute("SELECT count(*) FROM audit").fetchone()[0],before)
+            conn.execute("DROP TRIGGER fixture_ignore_grant")
+        replacement=api.issue(self.root,self.admin,spec,confirmed=True)
+        self.assertEqual(api.check(self.root,replacement["bearer_token"])["monitor_id"],self.ident)
+
+    def test_revocation_is_not_acknowledged_if_state_update_is_suppressed(self):
+        self.prepare()
+        with access.db(self.root) as conn:
+            conn.execute("""CREATE TRIGGER fixture_ignore_revoke
+              BEFORE UPDATE OF revoked_seq ON lifecycle_ingestion_grants
+              BEGIN SELECT RAISE(IGNORE); END""")
+            before=conn.execute("SELECT count(*) FROM audit").fetchone()[0]
+        with self.assertRaisesRegex(access.AccessDenied,"grant revocation"):
+            api.revoke(self.root,self.admin,self.grant["grant_id"])
+        self.assertEqual(api.check(self.root,self.token)["monitor_id"],self.ident)
+        with access.db(self.root) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM audit").fetchone()[0],before)
+            conn.execute("DROP TRIGGER fixture_ignore_revoke")
+        api.revoke(self.root,self.admin,self.grant["grant_id"])
+        with self.assertRaises(access.AccessDenied):
+            api.check(self.root,self.token)
+
     def test_scope_usage_and_revocation(self):
         self.prepare(scopes=("report",),max_uses=1)
         with self.assertRaises(ValueError):

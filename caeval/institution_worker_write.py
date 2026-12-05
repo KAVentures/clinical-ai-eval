@@ -18,13 +18,16 @@ def one(conn,sql,params,verify,*,label):
         raise access.AccessDenied(label+" changed unexpected records")
 
 
-def audit(conn,actor,action,object_id):
+def audit(conn,actor,action,object_id,*,append=None):
     """Verify a single successful audit append, without trusting lastrowid alone."""
     if not conn.in_transaction:
         raise access.AccessDenied("institutional worker audit requires a transaction")
     previous=conn.execute("SELECT coalesce(max(seq),0) FROM audit").fetchone()[0]
     before=conn.total_changes
-    access._audit(conn,actor,action,object_id)
+    if append is None:
+        access._audit(conn,actor,action,object_id)
+    else:
+        append()
     row=conn.execute("SELECT seq,actor,action,object_id,outcome FROM audit"
                      " WHERE seq=last_insert_rowid()").fetchone()
     if (row is None or row[0]<=previous or tuple(row)[1:]!=(actor,action,object_id,"ok")
