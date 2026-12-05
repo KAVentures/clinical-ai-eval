@@ -185,6 +185,13 @@ class InstitutionalTransportTests(unittest.TestCase):
         evidence=studies.export(self.root,admin,ident,digest,confirmed=True)
         self.assertEqual(ledger.verify_package(pkg,evidence,pkg["digest"])["n_receipts"],1)
         with access.db(self.root) as conn:
+            raw=conn.execute("SELECT payload FROM diagnostic_imaging_collection_receipts").fetchone()[0]
+            duplicate=raw[:-1]+',"decision_grade":false}'
+            self.assertEqual(json.loads(raw),json.loads(duplicate))
+            conn.execute("UPDATE diagnostic_imaging_collection_receipts SET payload=?",(duplicate,))
+        with self.assertRaises(access.AccessDenied):
+            studies.detail(self.root,admin,ident)
+        with access.db(self.root) as conn:
             conn.execute("DELETE FROM diagnostic_imaging_collection_receipts")
         with self.assertRaises(access.AccessDenied):
             studies.detail(self.root,admin,ident)

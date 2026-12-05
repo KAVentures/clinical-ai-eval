@@ -63,6 +63,10 @@ def _insert(conn,table,values):
     """Check one exact native record; table and column names are fixed."""
     columns=_INSERTS[table]
     expected=tuple(values)
+    if "payload" in columns:
+        raw=expected[columns.index("payload")]
+        if not isinstance(raw,str) or not 1<=len(raw.encode("utf-8"))<=imaging.MAX_FILE:
+            raise access.AccessDenied("imaging payload exceeds storage limit")
     def verify():
         row=conn.execute("SELECT "+",".join(columns)+" FROM "+table+" WHERE audit_seq=?",
                          (expected[-1],)).fetchone()
@@ -71,18 +75,63 @@ def _insert(conn,table,values):
                expected,verify,label="imaging record "+table)
 
 
+_PAYLOAD="""CASE WHEN typeof(payload)='text'
+    AND length(CAST(payload AS BLOB)) BETWEEN 1 AND ?
+    THEN CAST(payload AS BLOB) END AS payload"""
+
+
+def _payload_rows(conn,table,key,value,*,maximum_rows):
+    """Fixed native schema projection; never materialize unchecked payloads."""
+    cols=_INSERTS[table]
+    if "payload" not in cols or key!=cols[0]:
+        raise access.AccessDenied("invalid imaging storage projection")
+    projection=",".join(_PAYLOAD if col=="payload" else col for col in cols)
+    rows=conn.execute("SELECT "+projection+" FROM "+table+" WHERE "+key+"=? ORDER BY audit_seq LIMIT ?",
+                      (imaging.MAX_FILE,value,maximum_rows+1)).fetchall()
+    if len(rows)>maximum_rows:
+        raise access.AccessDenied("imaging record inventory exceeds limit")
+    return rows
+
+
+def _payload(raw):
+    try:
+        value=imaging._decode(raw)
+        if not isinstance(value,dict):
+            raise ValueError("invalid native imaging payload")
+        return value
+    except (ValueError,TypeError,RecursionError) as exc:
+        raise access.AccessDenied("invalid or oversized imaging payload") from exc
+
+
+def _audit_inventory(conn,table,action,cols,maximum):
+    if table not in _INSERTS or any(k not in _INSERTS[table] for k in cols):
+        raise access.AccessDenied("invalid imaging audit projection")
+    fields=",".join(dict.fromkeys(("audit_seq","actor",*cols)))
+    rows=conn.execute("SELECT "+fields+" FROM "+table+" LIMIT ?",(maximum+1,)).fetchall()
+    events=conn.execute("SELECT seq,actor,object_id FROM audit WHERE action=? AND outcome='ok' LIMIT ?",
+                        (action,maximum+1)).fetchall()
+    if len(rows)>maximum or len(events)>maximum:
+        raise access.AccessDenied("imaging audit inventory exceeds limit")
+    try:
+        if any(type(r["audit_seq"]) is not int or r["audit_seq"]<=0
+               or not isinstance(r["actor"],str)
+               or any(not isinstance(r[k],str) for k in cols) for r in rows):
+            raise ValueError("invalid imaging audit fields")
+        expected={(r["audit_seq"],r["actor"],":".join(r[k] for k in cols)) for r in rows}
+        actual={(r["seq"],r["actor"],r["object_id"]) for r in events}
+    except (TypeError,ValueError) as exc:
+        raise access.AccessDenied("imaging audit inventory malformed") from exc
+    if len(expected)!=len(rows) or len(actual)!=len(events) or expected!=actual:
+        raise access.AccessDenied("imaging audit inventory mismatch")
+
+
 def _inventory(conn):
     """Detect deleted/extra records and incorrect event linkage, not OS compromise."""
-    for table, action, cols in (
-            ("diagnostic_imaging_studies", FROZEN, ("id", "digest")),
-            ("diagnostic_imaging_submissions", SUBMITTED, ("study", "candidate", "digest")),
-            ("diagnostic_imaging_seals", SEALED, ("study", "digest"))):
-        rows = conn.execute("SELECT audit_seq,actor," + ",".join(cols) + " FROM " + table).fetchall()
-        expected = {(r["audit_seq"], r["actor"], ":".join(r[k] for k in cols)) for r in rows}
-        events = conn.execute("SELECT seq,actor,object_id FROM audit WHERE action=? AND outcome='ok'", (action,)).fetchall()
-        actual = {(r["seq"], r["actor"], r["object_id"]) for r in events}
-        if len(expected) != len(rows) or len(actual) != len(events) or actual != expected:
-            raise access.AccessDenied("imaging audit inventory mismatch")
+    for table,action,cols,limit in (
+            ("diagnostic_imaging_studies",FROZEN,("id","digest"),MAX_STUDIES),
+            ("diagnostic_imaging_submissions",SUBMITTED,("study","candidate","digest"),MAX_STUDIES*imaging.MAX_CANDIDATES),
+            ("diagnostic_imaging_seals",SEALED,("study","digest"),MAX_STUDIES)):
+        _audit_inventory(conn,table,action,cols,limit)
     from . import institution_imaging_reference as reference
     reference._inventory(conn)
     from . import institution_imaging_transport as transport
@@ -92,18 +141,20 @@ def _inventory(conn):
 def _get(conn, ident):
     if not imaging._token(ident):
         raise access.AccessDenied("invalid study identifier")
-    row = conn.execute("SELECT * FROM diagnostic_imaging_studies WHERE id=?", (ident,)).fetchone()
-    if not row:
+    rows=_payload_rows(conn,"diagnostic_imaging_studies","id",ident,maximum_rows=1)
+    if not rows:
         raise access.AccessDenied("unknown imaging study")
-    plan = json.loads(row["payload"])
+    row=rows[0]
+    plan=_payload(row["payload"])
     imaging._verify_plan(plan)
     if plan["digest"] != row["digest"] or plan["spec"]["study_id"] != ident:
         raise access.AccessDenied("imaging study integrity mismatch")
     from . import institution_imaging_reference as reference
     reference.check_link(conn,plan)
     docs = []
-    for sub in conn.execute("SELECT * FROM diagnostic_imaging_submissions WHERE study=? ORDER BY candidate", (ident,)):
-        doc = json.loads(sub["payload"])
+    for sub in sorted(_payload_rows(conn,"diagnostic_imaging_submissions","study",ident,
+                       maximum_rows=imaging.MAX_CANDIDATES),key=lambda r:r["candidate"]):
+        doc=_payload(sub["payload"])
         imaging._predictions(plan, doc)
         if (imaging._digest(doc) != sub["digest"] or doc["candidate"]["id"] != sub["candidate"]
                 or sub["audit_seq"] <= row["audit_seq"]):

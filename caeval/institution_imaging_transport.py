@@ -3,7 +3,6 @@
 Receipt replay checks self-consistency, not a signed attestation of network
 execution. Imported plain prediction documents remain a separate evidence path.
 """
-import json
 from . import diagnostic_imaging as d, imaging_transport as transport, institution_access as access
 
 EVENT = "diagnostic-imaging-collection-receipt-locked"
@@ -18,12 +17,9 @@ def schema(conn):
 
 
 def inventory(conn):
-    rows=conn.execute("SELECT study,candidate,digest,actor,audit_seq FROM diagnostic_imaging_collection_receipts").fetchall()
-    expected={(r["audit_seq"],r["actor"],r["study"]+":"+r["candidate"]+":"+r["digest"]) for r in rows}
-    actual={(r["seq"],r["actor"],r["object_id"]) for r in conn.execute(
-        "SELECT seq,actor,object_id FROM audit WHERE action=? AND outcome='ok'",(EVENT,))}
-    if len(expected)!=len(rows) or expected!=actual:
-        raise access.AccessDenied("imaging collection receipt audit inventory mismatch")
+    from . import institution_imaging as studies
+    studies._audit_inventory(conn,"diagnostic_imaging_collection_receipts",EVENT,
+                             ("study","candidate","digest"),studies.MAX_STUDIES*d.MAX_CANDIDATES)
 
 
 def validate(plan,receipt):
@@ -39,8 +35,10 @@ def check(conn,plan,docs):
     by={doc["candidate"]["id"]:doc for doc in docs}
     result=[]
     seal=conn.execute("SELECT audit_seq FROM diagnostic_imaging_seals WHERE study=?",(ident,)).fetchone()
-    for row in conn.execute("SELECT * FROM diagnostic_imaging_collection_receipts WHERE study=? ORDER BY candidate",(ident,)):
-        receipt=json.loads(row["payload"])
+    from . import institution_imaging as studies
+    for row in sorted(studies._payload_rows(conn,"diagnostic_imaging_collection_receipts","study",ident,
+                      maximum_rows=d.MAX_CANDIDATES),key=lambda r:r["candidate"]):
+        receipt=studies._payload(row["payload"])
         cid=validate(plan,receipt)
         sub=conn.execute("SELECT actor,audit_seq FROM diagnostic_imaging_submissions WHERE study=? AND candidate=?",(ident,cid)).fetchone()
         if (cid!=row["candidate"] or cid not in by or d._digest(by[cid])!=d._digest(receipt["predictions"])

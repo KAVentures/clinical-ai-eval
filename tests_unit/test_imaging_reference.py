@@ -190,6 +190,20 @@ class ReferenceBrowserTests(unittest.TestCase):
         service.finalize(self.root,admin,ident,p["approval_digest"],confirmed=True)
         self.assertEqual(studies.detail(self.root,self.actors["operator"],ident)["state"],"collecting")
 
+    def test_duplicate_reference_rating_field_cannot_replay_under_original_digest(self):
+        ident=self.reserve()
+        self.lock("doctor-a",ident,"negative")
+        with access.db(self.root) as db:
+            raw=db.execute("SELECT payload FROM imaging_reference_ratings WHERE actor='doctor-a'").fetchone()[0]
+            modified=raw[:-1]+',"schema":'+json.dumps(json.loads(raw)["schema"])+"}"
+            self.assertEqual(json.loads(raw),json.loads(modified))
+            db.execute("UPDATE imaging_reference_ratings SET payload=? WHERE actor='doctor-a'",(modified,))
+        with self.assertRaises(access.AccessDenied):
+            service.packet(self.root,self.actors["doctor-b"],ident)
+        with access.db(self.root) as db:
+            db.execute("UPDATE imaging_reference_ratings SET payload=? WHERE actor='doctor-a'",(raw,))
+        self.assertTrue(service.packet(self.root,self.actors["doctor-b"],ident)["cases"])
+
     def test_wrong_review_digest_and_role_rejected(self):
         ident=self.reserve()
         p=service.packet(self.root,self.actors["doctor-a"],ident)

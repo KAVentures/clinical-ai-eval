@@ -1,5 +1,4 @@
 """Institutional independent imaging reference review, before candidate exposure."""
-import json
 from . import (imaging_reference as ref, diagnostic_imaging as imaging,
                institution_imaging as studies, institution_access as access)
 
@@ -24,16 +23,11 @@ def _schema(conn):
 
 
 def _inventory(conn):
-    for table, action, cols in (
-            ("imaging_reference_protocols", PROTOCOL, ("id","digest")),
-            ("imaging_reference_ratings", RATING, ("study","actor","digest")),
-            ("imaging_reference_links", LINK, ("study","plan_digest","digest"))):
-        rows = conn.execute("SELECT audit_seq,actor," + ",".join(dict.fromkeys(cols)) + " FROM " + table).fetchall()
-        expected = {(r["audit_seq"],r["actor"],":".join(r[k] for k in cols)) for r in rows}
-        events = conn.execute("SELECT seq,actor,object_id FROM audit WHERE action=? AND outcome='ok'",(action,)).fetchall()
-        actual = {(r["seq"],r["actor"],r["object_id"]) for r in events}
-        if len(expected)!=len(rows) or actual!=expected:
-            raise access.AccessDenied("reference review audit inventory mismatch")
+    for table,action,cols,limit in (
+            ("imaging_reference_protocols",PROTOCOL,("id","digest"),studies.MAX_STUDIES),
+            ("imaging_reference_ratings",RATING,("study","actor","digest"),studies.MAX_STUDIES*3),
+            ("imaging_reference_links",LINK,("study","plan_digest","digest"),studies.MAX_STUDIES)):
+        studies._audit_inventory(conn,table,action,cols,limit)
 
 
 def reserved(conn, ident):
@@ -48,19 +42,20 @@ def _roles(conn,p):
 def _read(conn, ident):
     if not imaging._token(ident):
         raise access.AccessDenied("invalid reference study identifier")
-    row=conn.execute("SELECT * FROM imaging_reference_protocols WHERE id=?",(ident,)).fetchone()
-    if not row:
+    rows=studies._payload_rows(conn,"imaging_reference_protocols","id",ident,maximum_rows=1)
+    if not rows:
         raise access.AccessDenied("unknown reference study")
-    p=json.loads(row["payload"])
+    row=rows[0]
+    p=studies._payload(row["payload"])
     ref.verify_protocol(p)
     if p["digest"]!=row["digest"] or p["spec"]["study_id"]!=ident:
         raise access.AccessDenied("reference protocol integrity mismatch")
     docs,seqs={},{}
     adjudication=None
     adjud_seq=None
-    for r in conn.execute("SELECT * FROM imaging_reference_ratings WHERE study=?",(ident,)):
+    for r in studies._payload_rows(conn,"imaging_reference_ratings","study",ident,maximum_rows=3):
         uid=r["actor"]
-        doc=json.loads(r["payload"])
+        doc=studies._payload(r["payload"])
         if imaging._digest(doc)!=r["digest"] or r["audit_seq"]<=row["audit_seq"]:
             raise access.AccessDenied("reference rating integrity mismatch")
         if uid in p["readers"]:
@@ -78,12 +73,13 @@ def _read(conn, ident):
             raise access.AccessDenied("invalid adjudication order or inventory")
         ref._read_ratings(packet,adjudication)
     link=conn.execute("SELECT * FROM imaging_reference_links WHERE study=?",(ident,)).fetchone()
-    study=conn.execute("SELECT * FROM diagnostic_imaging_studies WHERE id=?",(ident,)).fetchone()
+    study_rows=studies._payload_rows(conn,"diagnostic_imaging_studies","id",ident,maximum_rows=1)
+    study=study_rows[0] if study_rows else None
     if bool(link)!=bool(study):
         raise access.AccessDenied("reference reservation or final study linkage missing")
     evidence=None
     if link:
-        plan=json.loads(study["payload"])
+        plan=studies._payload(study["payload"])
         evidence=ref.package(p,docs,adjudication,plan)
         if (link["plan_digest"]!=plan["digest"] or study["digest"]!=plan["digest"]
                 or link["digest"]!=evidence["digest"] or link["actor"]!=study["actor"]

@@ -153,6 +153,31 @@ class ImagingBrowserTests(unittest.TestCase):
         with self.assertRaises(access.AccessDenied):
             service.overview(self.root,self.actors["observer"],committee=True)
 
+    def test_native_payload_projection_rejects_malformed_and_oversize_evidence(self):
+        ident=self.freeze()
+        with access.db(self.root) as db:
+            original=db.execute("SELECT payload FROM diagnostic_imaging_studies WHERE id=?",(ident,)).fetchone()[0]
+        self.assertIn('"decision_grade":false',original)
+        for raw in (b"\xff","[]","x"*(imaging.MAX_FILE+1),
+                    original.replace('"decision_grade":false','"decision_grade":false,"decision_grade":false')):
+            with self.subTest(length=len(raw)):
+                with access.db(self.root) as db:
+                    db.execute("UPDATE diagnostic_imaging_studies SET payload=? WHERE id=?",(raw,ident))
+                with self.assertRaises(access.AccessDenied):
+                    service.detail(self.root,self.actors["admin"],ident)
+                self.assertEqual(service.overview(self.root,self.actors["observer"],committee=True)[0]["state"],"unavailable")
+        with access.db(self.root) as db:
+            db.execute("UPDATE diagnostic_imaging_studies SET payload=? WHERE id=?",(original,ident))
+        self.assertEqual(service.detail(self.root,self.actors["admin"],ident)["state"],"collecting")
+
+    def test_bounded_audit_inventory_rejects_excess_without_releasing_cases(self):
+        ident=self.freeze()
+        with access.db(self.root) as db:
+            for n in range(service.MAX_STUDIES):
+                access._audit(db,"admin",service.FROZEN,"fixture-"+str(n))
+        with self.assertRaisesRegex(access.AccessDenied,"inventory exceeds"):
+            service.download(self.root,self.actors["operator"],ident,"a","exchange")
+
     def test_private_plan_tampering_unavailable(self):
         ident=self.freeze()
         with access.db(self.root) as conn:

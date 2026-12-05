@@ -38,6 +38,8 @@ on:
       - caeval/institution_access.py
       - caeval/institution_committee.py
       - caeval/institution_imaging.py
+      - caeval/diagnostic_imaging.py
+      - tests_unit/test_diagnostic_imaging.py
       - caeval/institution_imaging_reference.py
       - caeval/institution_imaging_transport.py
       - tests_unit/test_institution_imaging.py
@@ -156,6 +158,7 @@ jobs:
             tests_unit/test_institution_access.py \
             tests_unit/test_institution_committee.py \
             tests_unit/test_institution_imaging.py \
+            tests_unit/test_diagnostic_imaging.py \
             tests_unit/test_imaging_reference.py \
             tests_unit/test_imaging_transport.py \
             tests_unit/test_committee_portable.py \
