@@ -150,12 +150,11 @@ def submit(directory, document):
 
 
 def submit_file(directory, source_file):
-    return submit(directory,manual._parse(buyer_research._bounded_read(Path(source_file).expanduser(),
-                                    max_bytes=manual.MAX_REQUEST_BYTES)))
+    return submit(directory,manual._read(Path(source_file).expanduser()))
 
 
 def _read_record(path):
-    value=manual._parse(buyer_research._bounded_read(path,max_bytes=manual.MAX_REQUEST_BYTES))
+    value=manual._read(path)
     if not isinstance(value,dict):
         raise buyer.BuyerError("invalid physician review record")
     return value
@@ -195,17 +194,18 @@ def _verify_record(record,path,job_id,family,manifest_hash,slots,*,reviewer=None
 
 def inventory(directory, job_id, family):
     package, slots = _source(directory, job_id, family)
-    records = []
+    submission_ids=[]
     for path in sorted(_folder(directory).glob("*.json")):
-        if len(records) >= 100:
+        if len(submission_ids)>=100:
             break
         obj=_read_record(path)
         if (obj.get("job_id"),obj.get("family_id"),obj.get("manifest_hash"))!=(job_id,family,package["manifest_hash"]):
             continue
-        records.append(_verify_record(obj,path,job_id,family,package["manifest_hash"],slots))
+        checked=_verify_record(obj,path,job_id,family,package["manifest_hash"],slots)
+        submission_ids.append(checked["submission_id"])
     return {"job_id": job_id, "family_id": family, "n_items": len(slots),
-            "n_submitted_reviewer_ids": len(records),
-            "submission_ids": [r["submission_id"] for r in records],
+            "n_submitted_reviewer_ids": len(submission_ids),
+            "submission_ids": submission_ids,
             "identity_verified": False, "adjudicated": False, "decision_grade": False}
 
 

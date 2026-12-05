@@ -7,6 +7,7 @@ Returned responses are self-attested and unscored, not clinical evidence.
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 from . import buyer_agent as buyer, buyer_plan, executors, manifest, packsource, pipeline, selection
@@ -148,12 +149,15 @@ def _write_once(path, record):
             raise buyer.BuyerError("existing exchange differs; refusing overwrite")
 
 
+def _read_bytes(path):
+    # Import lazily to keep the manual exchange and research browser
+    # dependency graph acyclic at module initialization.
+    from . import buyer_research
+    return buyer_research._bounded_read(path,max_bytes=MAX_REQUEST_BYTES)
+
+
 def _read(path):
-    if path.is_symlink() or not path.is_file():
-        raise buyer.BuyerError("exchange artifact not found")
-    with path.open("rb") as handle:
-        raw = handle.read(MAX_REQUEST_BYTES + 1)
-    return _parse(raw)
+    return _parse(_read_bytes(path))
 
 
 def _parse(raw):
@@ -168,8 +172,14 @@ def _parse(raw):
         return obj
     def nonfinite(_):
         raise buyer.BuyerError("non-finite JSON value")
+    def finite_float(value):
+        result=float(value)
+        if not math.isfinite(result):
+            nonfinite(value)
+        return result
     try:
-        return json.loads(raw.decode("utf-8"), object_pairs_hook=unique, parse_constant=nonfinite)
+        return json.loads(raw.decode("utf-8"),object_pairs_hook=unique,
+                          parse_constant=nonfinite,parse_float=finite_float)
     except (ValueError, UnicodeError, RecursionError) as exc:
         raise buyer.BuyerError("invalid exchange JSON") from exc
 
@@ -189,7 +199,7 @@ def _load(directory, exchange_id):
         raise buyer.BuyerError("invalid exchange snapshot")
     if buyer_plan._digest({k: v for k, v in record.items() if k != "exchange_id"}) != identifier:
         raise buyer.BuyerError("exchange integrity mismatch")
-    if _build(directory, record["plan_id"], record["pack_id"]) != record:
+    if buyer_plan._canonical(_build(directory,record["plan_id"],record["pack_id"]))!=buyer_plan._canonical(record):
         raise buyer.BuyerError("plan, pack or scientific definitions changed; prepare again")
     return record
 
@@ -277,7 +287,7 @@ def _submission(directory, submission_id):
         raise buyer.BuyerError("response submission integrity mismatch")
     record = _load(directory, content["exchange_id"])
     expected = _submission_content(record, content.get("submission"))
-    if {k:v for k,v in content.items() if k!="submission_id"} != expected:
+    if buyer_plan._canonical({k:v for k,v in content.items() if k!="submission_id"})!=buyer_plan._canonical(expected):
         raise buyer.BuyerError("stored submission does not reproduce the original answer mapping")
     return content
 
@@ -296,5 +306,4 @@ def responses(directory, submission_id):
 
 
 def import_file(directory, path):
-    with Path(path).expanduser().open("rb") as handle:
-        return import_response(directory, handle.read(MAX_REQUEST_BYTES + 1))
+    return import_response(directory,_read_bytes(Path(path).expanduser()))

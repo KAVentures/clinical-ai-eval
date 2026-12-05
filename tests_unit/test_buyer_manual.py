@@ -122,6 +122,49 @@ class ManualExchangeTests(unittest.TestCase):
         with self.assertRaises(buyer.BuyerError):
             manual.responses(self.root, ident)
 
+    def test_nonfinite_json_constants_and_exponent_overflow_rejected(self):
+        for raw in (b'{"value":NaN}',b'{"value":Infinity}',b'{"value":-Infinity}',
+                    b'{"value":1e999}',b'{"value":-1e999}',b'{"value":[1e999]}'):
+            with self.subTest(raw=raw):
+                with self.assertRaises(buyer.BuyerError):
+                    manual._parse(raw)
+        self.assertEqual(manual._parse(b'{"value":1e2}'),{"value":100.0})
+
+    def test_rehashed_numeric_provenance_and_counts_do_not_replay(self):
+        result=self.submit(self.fill(self.prepare()))
+        path=self.root/"manual-submissions"/(result["submission_id"]+".json")
+        original=json.loads(path.read_text())
+        for field,value in (("decision_grade",0),("n_expected",float(original["n_expected"])),
+                            ("n_provided",float(original["n_provided"]))):
+            with self.subTest(field=field):
+                record={**original,field:value}
+                record.pop("submission_id")
+                ident=buyer_plan._digest(record)
+                record["submission_id"]=ident
+                (path.parent/(ident+".json")).write_text(json.dumps(record))
+                with self.assertRaisesRegex(buyer.BuyerError,"does not reproduce"):
+                    manual.responses(self.root,ident)
+        self.assertEqual(manual.submission_status(self.root,result["submission_id"]),result)
+
+    def test_manual_file_ingress_checks_bounds_before_parsing(self):
+        doc=self.fill(self.prepare())
+        path=self.root/"returned.json"
+        raw=json.dumps(doc).encode()
+        path.write_bytes(raw)
+        result=manual.import_file(self.root,path)
+        self.assertEqual(result,self.submit(doc))
+        with patch.object(manual,"MAX_REQUEST_BYTES",len(raw)-1):
+            with patch.object(manual,"_parse",side_effect=AssertionError("oversized input parsed")):
+                with self.assertRaises(buyer.BuyerError):
+                    manual.import_file(self.root,path)
+        link=self.root/"returned-link.json"
+        try:
+            link.symlink_to(path)
+        except (OSError,NotImplementedError):
+            self.skipTest("symbolic links unavailable")
+        with self.assertRaises(buyer.BuyerError):
+            manual.import_file(self.root,link)
+
     def test_duplicate_json_keys_rejected(self):
         with self.assertRaises(buyer.BuyerError):
             manual.import_response(self.root, b'{"request":{},"request":{}}')
