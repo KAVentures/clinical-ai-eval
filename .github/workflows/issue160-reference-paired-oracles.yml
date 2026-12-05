@@ -38,6 +38,14 @@ on:
       - caeval/institution_access.py
       - caeval/institution_committee.py
       - caeval/institution_imaging.py
+      - caeval/institution_rag_storage.py
+      - caeval/institution_rag.py
+      - caeval/institution_rag_grounding.py
+      - caeval/institution_rag_collection.py
+      - caeval/institution_rag_comparison.py
+      - tests_unit/test_institution_rag_trace.py
+      - tests_unit/test_rag_grounding.py
+      - tests_unit/test_rag_collection.py
       - caeval/diagnostic_imaging.py
       - tests_unit/test_diagnostic_imaging.py
       - caeval/institution_imaging_reference.py
@@ -159,6 +167,9 @@ jobs:
             tests_unit/test_institution_access.py \
             tests_unit/test_institution_committee.py \
             tests_unit/test_institution_imaging.py \
+            tests_unit/test_institution_rag_trace.py \
+            tests_unit/test_rag_grounding.py \
+            tests_unit/test_rag_collection.py \
             tests_unit/test_diagnostic_imaging.py \
             tests_unit/test_imaging_reference.py \
             tests_unit/test_imaging_transport.py \

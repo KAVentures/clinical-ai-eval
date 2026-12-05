@@ -167,6 +167,15 @@ class InstitutionalReceiptTests(unittest.TestCase):
         p=c.preview(ex,cfg)
         with patch.object(c,"_post",side_effect=lambda cfg,req:reply(req)):
             receipt=c.collect(ex,cfg,p["digest"],journal,confirmed=True)
+        with access.db(self.root) as db:
+            db.execute("CREATE TRIGGER fixture_fault BEFORE INSERT ON rag_grounding_collection_receipts BEGIN SELECT RAISE(IGNORE); END")
+        with self.assertRaises(access.AccessDenied):
+            service.submit(self.root,operator,ident,receipt["trace"],confirmed=True,receipt=receipt)
+        with access.db(self.root) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM rag_grounding_traces").fetchone()[0],0)
+            self.assertEqual(db.execute("SELECT count(*) FROM rag_grounding_collection_receipts").fetchone()[0],0)
+            self.assertEqual(db.execute("SELECT count(*) FROM audit WHERE action IN (?,?)",(service.TRACE,ledger.EVENT)).fetchone()[0],0)
+            db.execute("DROP TRIGGER fixture_fault")
         fields={"id":ident,"receipt":json.dumps(receipt),"confirm":"yes"}
         self.assertEqual(self.request("operator","/rag-grounding-collection-import","POST",fields)["status"],"403 Forbidden")
         self.assertEqual(self.post("observer","/rag-grounding-collection-import",fields)["status"],"403 Forbidden")

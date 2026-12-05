@@ -152,6 +152,36 @@ class InstitutionalRAGTests(unittest.TestCase):
         self.assertEqual(len(inventory),2)
         self.assertNotIn("responses",json.dumps(inventory))
 
+    def test_synthetic_rehearsal_lock_and_private_export_require_exact_audit(self):
+        admin=self.actors["admin"]
+        operator=self.actors["operator"]
+        ident=self.prepare(self.plan(profiles=["clinician_rag"]))
+        doc=self.answers(ident)
+        with access.db(self.root) as db:
+            db.execute("CREATE TRIGGER fixture_fault BEFORE INSERT ON institution_rag_reports BEGIN SELECT RAISE(IGNORE); END")
+        with self.assertRaises(access.AccessDenied):
+            rag.submit(self.root,operator,ident,doc,confirmed=True)
+        with access.db(self.root) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM audit WHERE action=?",(rag.LOCKED,)).fetchone()[0],0)
+            db.execute("DROP TRIGGER fixture_fault")
+        digest=rag.submit(self.root,operator,ident,doc,confirmed=True)
+        with access.db(self.root) as db:
+            db.execute("""CREATE TRIGGER fixture_fault BEFORE INSERT ON audit
+               WHEN NEW.action='institution-rag-trace-evidence-exported' BEGIN SELECT RAISE(IGNORE); END""")
+        with self.assertRaises(access.AccessDenied):
+            rag.export(self.root,admin,ident,digest,confirmed=True)
+        with access.db(self.root) as db:
+            db.execute("DROP TRIGGER fixture_fault")
+            original=db.execute("SELECT payload FROM institution_rag_reports").fetchone()[0]
+            modified=original[:-1]+',"decision_grade":false}'
+            self.assertEqual(json.loads(original),json.loads(modified))
+            db.execute("UPDATE institution_rag_reports SET payload=?",(modified,))
+        with self.assertRaises(access.AccessDenied):
+            rag.export(self.root,admin,ident,digest,confirmed=True)
+        with access.db(self.root) as db:
+            db.execute("UPDATE institution_rag_reports SET payload=?",(original,))
+        self.assertEqual(rag.export(self.root,admin,ident,digest,confirmed=True)["digest"],digest)
+
     def test_wrong_profile_and_deleted_audit_source(self):
         admin=self.actors["admin"]
         with self.assertRaises(access.AccessDenied):
