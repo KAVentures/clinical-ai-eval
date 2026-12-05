@@ -35,6 +35,11 @@ class NativeLedgerTests(unittest.TestCase):
         self.assertEqual(self.ledger.payload(row["payload"]),{"decision_grade":False})
         self.assertEqual(row["actor"],"admin")
         self.assertIsNone(self.ledger.single(self.db,"evidence","missing"))
+        for invalid in (None,"",False,b"a","x"*(native.MAX_METADATA_BYTES+1)):
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(access.AccessDenied):
+                    self.ledger.single(self.db,"evidence",invalid)
+        self.assertEqual(len(self.ledger.rows(self.db,"evidence",1)),1)
 
     def test_ignored_insert_mutated_row_and_unrelated_mutation_roll_back(self):
         for clause in (

@@ -11,6 +11,7 @@ from . import institution_worker_write as writes
 
 MAX_METADATA_BYTES=1024
 MAX_SNAPSHOT_BYTES=64*1024*1024
+_ALL=object()
 _PAYLOAD="""CASE WHEN typeof(payload)='text'
     AND length(CAST(payload AS BLOB)) BETWEEN 1 AND ?
     THEN CAST(payload AS BLOB) END AS payload"""
@@ -46,7 +47,7 @@ def _metadata(row,fields,label):
 
 class Ledger:
     def __init__(self,tables,label):
-        self.tables=MappingProxyType(dict(tables))
+        self.tables=MappingProxyType({name:tuple(cols) for name,cols in tables.items()})
         self.label=label
 
     def _columns(self,table):
@@ -75,7 +76,7 @@ class Ledger:
         writes.one(conn,"INSERT INTO "+table+"("+",".join(cols)+") VALUES("+",".join("?" for _ in cols)+")",
                    expected,verify,label=self.label+" record "+table)
 
-    def rows(self,conn,table,maximum,*,value=None):
+    def rows(self,conn,table,maximum,*,value=_ALL):
         cols=self._columns(table)
         if "payload" not in cols or type(maximum) is not int or maximum<1:
             raise access.AccessDenied(self.label+" invalid storage projection")
@@ -83,7 +84,9 @@ class Ledger:
                             else _text_projection(col) for col in cols)
         query="SELECT "+projection+" FROM "+table
         args=(d.MAX_FILE,)
-        if value is not None:
+        if value is not _ALL:
+            if not isinstance(value,str) or not 1<=len(value.encode("utf-8"))<=MAX_METADATA_BYTES:
+                raise access.AccessDenied(self.label+" invalid record lookup")
             query+=" WHERE "+cols[0]+"=?"
             args+=(value,)
         result=[]
