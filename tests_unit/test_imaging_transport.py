@@ -2,6 +2,7 @@
 import copy
 import hashlib
 import json
+import os
 import tempfile
 import threading
 import unittest
@@ -121,6 +122,62 @@ class TransportTests(unittest.TestCase):
         bad["digest"]=d._digest({k:v for k,v in bad.items() if k!="digest"})
         with self.assertRaises(ValueError):
             t.verify(self.ex,bad)
+
+    def test_mutated_caller_inputs_cannot_redirect_approved_collection(self):
+        exchange=copy.deepcopy(self.ex)
+        cfg=dict(self.cfg)
+        p=t.preview(exchange,self.root,cfg)
+        seen=[]
+        def respond(local_cfg,request):
+            seen.append((local_cfg["url"],request["target"]["version"]))
+            reply=t.response(request,target={"id":"a","version":"v1"},status="scored",score_bp=5000)
+            cfg["url"]="http://127.0.0.1:65535/unapproved"
+            exchange["candidate"]["version"]="unapproved"
+            local_cfg["url"]=cfg["url"]
+            request["target"]["version"]="changed"
+            return reply
+        with patch.object(t,"_post",side_effect=respond):
+            result=t.collect(exchange,self.root,cfg,p["digest"],confirmed=True)
+        self.assertEqual(seen,[(self.cfg["url"],"v1")]*len(self.ex["cases"]))
+        self.assertEqual(t.verify(self.ex,result)["n_attempted"],len(self.ex["cases"]))
+
+    def test_rehashed_numeric_candidate_threshold_not_accepted(self):
+        p=t.preview(self.ex,self.root,self.cfg)
+        with patch.object(t,"_post",side_effect=lambda cfg,req:t.response(
+                req,target={"id":"a","version":"v1"},status="scored",score_bp=5000)):
+            receipt=t.collect(self.ex,self.root,self.cfg,p["digest"],confirmed=True)
+        changed=copy.deepcopy(receipt)
+        changed["predictions"]["candidate"]["threshold_bp"]=float(self.ex["candidate"]["threshold_bp"])
+        changed["digest"]=d._digest({k:v for k,v in changed.items() if k!="digest"})
+        with self.assertRaises(ValueError):
+            t.verify(self.ex,changed)
+
+    def test_same_bytes_path_replacement_and_descriptor_failure_refused(self):
+        case=self.ex["cases"][0]
+        path=self.root/case["asset_sha256"]
+        raw=path.read_bytes()
+        original=os.open
+        def replace(name,flags,*args):
+            replacement=self.root/"replacement"
+            replacement.write_bytes(raw)
+            replacement.replace(path)
+            return original(name,flags,*args)
+        with patch.object(t.os,"open",side_effect=replace):
+            with self.assertRaisesRegex(ValueError,"changed before open"):
+                t._file(self.root,case["asset_sha256"])
+        opened=[]
+        def remember(*args,**kwargs):
+            fd=original(*args,**kwargs)
+            opened.append(fd)
+            return fd
+        with patch.object(t.os,"open",side_effect=remember), \
+             patch.object(t.os,"fdopen",side_effect=OSError("fixture stream failure")):
+            with self.assertRaises(OSError):
+                t._file(self.root,case["asset_sha256"])
+        self.assertEqual(len(opened),1)
+        with self.assertRaises(OSError):
+            os.fstat(opened[0])
+        self.assertEqual(t._file(self.root,case["asset_sha256"])[0],raw)
 
     def test_request_asset_format_and_target_validation(self):
         case=self.ex["cases"][0]
