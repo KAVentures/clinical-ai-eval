@@ -15,6 +15,7 @@ on:
       - tests_unit/test_issue160_inference_family_oracle.py
       - tests_unit/test_issue160_unequal_workload_oracle.py
       - tests_unit/test_issue160_native_monitor_delivery.py
+      - tests_unit/test_issue160_signed_federation_permutation.py
       - docs/issue160/frozen-master-epic-text-160.json
       - docs/issue160/frozen-master-epic-routing-188.json
   workflow_dispatch:
@@ -40,7 +41,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python -m pip install -e ".[dev]"
-      - run: python -m pytest -q tests_unit/test_issue160_provisional_requirement_handoff.py tests_unit/test_issue160_provisional_capability_review.py tests_unit/test_issue160_two_candidate_lifecycle.py tests_unit/test_issue160_native_audit_oracle.py tests_unit/test_issue160_linked_study_candidate_lifecycle.py tests_unit/test_issue160_responsibility_policy_oracle.py tests_unit/test_issue160_joint_risk_curve_oracle.py tests_unit/test_issue160_transport_vertex_oracle.py tests_unit/test_issue160_inference_family_oracle.py tests_unit/test_issue160_unequal_workload_oracle.py tests_unit/test_issue160_native_monitor_delivery.py
+      - run: python -m pytest -q tests_unit/test_issue160_provisional_requirement_handoff.py tests_unit/test_issue160_provisional_capability_review.py tests_unit/test_issue160_two_candidate_lifecycle.py tests_unit/test_issue160_native_audit_oracle.py tests_unit/test_issue160_linked_study_candidate_lifecycle.py tests_unit/test_issue160_responsibility_policy_oracle.py tests_unit/test_issue160_joint_risk_curve_oracle.py tests_unit/test_issue160_transport_vertex_oracle.py tests_unit/test_issue160_inference_family_oracle.py tests_unit/test_issue160_unequal_workload_oracle.py tests_unit/test_issue160_native_monitor_delivery.py tests_unit/test_issue160_signed_federation_permutation.py
   native:
     if: github.ref == 'refs/heads/integration/issue-160-exact-review-dossier-188'
     runs-on: ubuntu-24.04
