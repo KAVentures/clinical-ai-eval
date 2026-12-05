@@ -151,3 +151,38 @@ def test_standalone_native_ddl_with_corrupt_storage_is_refused_before_replay(tmp
     assert ledger.inspect(path, current)["phase"] == "frozen"
     opened = head(ledger.open_draw(path, current, OWNER, SEED))
     assert ledger.inspect(path, opened)["phase"] == "review"
+
+
+@pytest.mark.parametrize("source", ["standalone", "native"])
+@pytest.mark.parametrize("raw", [
+    b"\xff" * 64,
+    b"a" * 63 + b"\x80",
+    b"\xc3\xa9" * 32,
+    b"a" * 63 + b"\x00",
+    b"A" * 64,
+    b"g" * 64,
+])
+def test_malformed_digest_text_is_rejected_without_sqlite_decode_error(
+        layouts, source, raw, monkeypatch):
+    """Exactly 64 storage bytes are not sufficient for a canonical digest."""
+    conn, events, total = layouts
+    table = "events" if source == "standalone" else "protected_native_audit_events"
+    tail = (" WHERE seq=1" if source == "standalone"
+            else " WHERE study='fixture-study' AND seq=1")
+    conn.execute("UPDATE " + table + " SET digest=CAST(? AS TEXT)" + tail, (raw,))
+    assert conn.execute(
+        "SELECT typeof(digest),length(CAST(digest AS BLOB)) FROM "
+        + table + tail).fetchone() == ("text", 64)
+
+    def never(value):
+        raise AssertionError("invalid digest reached event decoder")
+
+    actual = ledger._load
+    monkeypatch.setattr(ledger, "_load", never)
+    with pytest.raises(ledger.LedgerError) as exc:
+        read(conn, source, expected_count=3, expected_bytes=total)
+    assert str(exc.value) == ("native event digest index mismatch" if source == "native"
+                             else "database digest differs from event")
+    monkeypatch.setattr(ledger, "_load", actual)
+    conn.execute("UPDATE " + table + " SET digest=?" + tail, (events[0]["sha256"],))
+    assert read(conn, source, expected_count=3, expected_bytes=total) == events

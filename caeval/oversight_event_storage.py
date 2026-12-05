@@ -90,7 +90,7 @@ def read(conn, source, *, study=None, expected_count=None, expected_bytes=None,
     rows = conn.execute(
         "SELECT CASE WHEN typeof(seq)='integer' THEN seq END AS seq,"
         " CASE WHEN typeof(digest)='text' AND length(CAST(digest AS BLOB))=64"
-        " THEN digest END AS digest,"
+        " THEN CAST(digest AS BLOB) END AS digest,"
         " CASE WHEN typeof(event)='blob' AND length(event) BETWEEN 1 AND ?"
         " THEN event END AS event"
         " FROM " + table + where + " ORDER BY seq LIMIT ?",
@@ -98,11 +98,11 @@ def read(conn, source, *, study=None, expected_count=None, expected_bytes=None,
     events = []
     actual_bytes = 0
     for sequence, item in enumerate(rows, 1):
-        seq, digest, content = item
+        seq, digest_bytes, content = item
         require(sequence <= count and seq == sequence
                 and isinstance(content, bytes)
                 and len(content) == lengths[sequence - 1], record_message)
-        require(isinstance(digest, str) and audit.HEX.fullmatch(digest) is not None,
+        # SQLite TEXT may contain malformed UTF-8. Retrieve bounded bytes\n        # instead of letting the driver decode untrusted text (and expose\n        # the offending value in an OperationalError). Non-ASCII replacement\n        # characters cannot satisfy the canonical lowercase hex pattern.\n        digest = (digest_bytes.decode("ascii", errors="replace")\n                  if isinstance(digest_bytes, bytes) else None)\n        require(isinstance(digest, str) and audit.HEX.fullmatch(digest) is not None,
                 digest_message)
         actual_bytes += len(content)
         require(actual_bytes <= total and actual_bytes <= max_history_bytes, bytes_message)
