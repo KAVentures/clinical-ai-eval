@@ -31,16 +31,16 @@ def inspect_connection(conn):
         log_ids={r["object_id"] for r in logs}
         if not tables:
             audit._require(not logs,"native protected audit log exists without tables")
-            rows=[]
+            identifiers=[]
         else:
             audit._require(tables==set(TABLES),"partial native protected audit table inventory")
-            rows=conn.execute("SELECT * FROM protected_native_audit_studies ORDER BY id LIMIT ?",
-                              (native.MAX_STUDIES+1,)).fetchall()
-        audit._require(len(rows)<=native.MAX_STUDIES and {r["id"] for r in rows}==log_ids,
+            identifiers=native._study_ids(conn)
+        audit._require(set(identifiers)==log_ids,
                        "native protected audit study inventory differs from access audit")
         events=bytes_used=0
         heads=[]
-        for row in rows:
+        for identifier in identifiers:
+            row=native._row(conn,identifier)
             binding,state,history=native._load(conn,row)
             events+=len(history)
             bytes_used+=row["event_bytes"]
@@ -49,13 +49,13 @@ def inspect_connection(conn):
                           "head_sha256":state.head,"phase":state.phase,"event_count":len(history)})
         if tables:
             audit._require(events==conn.execute("SELECT count(*) FROM protected_native_audit_events").fetchone()[0]
-                           and 3*len(rows)==conn.execute("SELECT count(*) FROM protected_native_audit_reviewers").fetchone()[0]
+                           and 3*len(identifiers)==conn.execute("SELECT count(*) FROM protected_native_audit_reviewers").fetchone()[0]
                            and events==len(logs),"orphan or missing protected study event/assignment")
             for table in TABLES:
                 audit._require(not conn.execute("PRAGMA foreign_key_check("+table+")").fetchone(),
                                "native study foreign key integrity failure")
         return audit._seal(SCHEMA,{
-            "study_count":len(rows),"event_count":events,"event_bytes":bytes_used,
+            "study_count":len(identifiers),"event_count":events,"event_bytes":bytes_used,
             "study_heads":heads,"eligible_for_automated_deletion":0,
             "external_source_cases_included":False,"native_metadata_integrity_checked":True,
             "clinical_validation":False,"decision_grade":False,"deployment_authorized":False})
