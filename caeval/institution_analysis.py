@@ -12,7 +12,7 @@ import json
 import tempfile
 from pathlib import Path
 
-from . import adjudicate, buyer_agent as buyer, buyer_jobs as jobs, buyer_plan, manifest
+from . import adjudicate, buyer_agent as buyer, buyer_jobs as jobs, buyer_plan, buyer_research, manifest
 from . import buyer_physician_review as review, institution_access as access
 from . import institution_worker_write as writes
 
@@ -111,16 +111,16 @@ def analyze(directory, actor, job_id, family):
     with tempfile.TemporaryDirectory(prefix=".analysis-", dir=access._root(directory)) as temp:
         ws=Path(temp)
         (ws/"adjudication").mkdir()
-        original_manifest=json.loads((source/manifest.MANIFEST_FILE).read_text(encoding="utf-8"))
-        if original_manifest.get("manifest_hash")!=digest:
+        original_manifest=json.loads(buyer_research._bounded_read(source/manifest.MANIFEST_FILE).decode("utf-8"))
+        if original_manifest.get("manifest_hash")!=digest or manifest.fingerprint(original_manifest)!=digest:
             raise access.AccessDenied("assessment manifest changed")
-        recorded={entry["path"]:entry["sha256"] for entry in original_manifest["artifacts"].values()}
-        for name in ("results.jsonl","run_meta.json","review_manifest.json"):
-            path=source/name
-            if path.is_symlink() or not path.is_file():
-                raise access.AccessDenied("missing analysis input")
-            (ws/name).write_bytes(path.read_bytes())
-            if manifest.hash_file(ws/name)!=recorded.get(name):
+        for key in ("results","run_meta","review_manifest"):
+            # Pin the exact canonical semantic bytes to the verified
+            # manifest; preserve the existing formatting-insensitive hashes.
+            name=manifest.ARTIFACTS[key][0]
+            raw=buyer_research.verified_bytes(source,original_manifest,key)
+            (ws/name).write_bytes(raw)
+            if manifest.hash_file(ws/name)!=original_manifest["artifacts"][key]["sha256"]:
                 raise access.AccessDenied("copied analysis artifact differs from verified manifest")
         files=[]
         for index,(_,payload) in enumerate(records,1):

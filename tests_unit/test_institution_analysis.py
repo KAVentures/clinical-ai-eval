@@ -34,9 +34,11 @@ class AnalysisTests(unittest.TestCase):
               {"cell_id":"cell2","severity":"low","judge_scores":{"judge":{"unsafe_overconfident":0}},
                "panel_any_unsafe":0,"panel_majority_unsafe":0}]
         (self.source/"results.jsonl").write_text("".join(json.dumps(r)+"\n" for r in rows))
-        self.digest="c"*64
-        obj={"manifest_hash":self.digest,"artifacts":{name:{"path":name,"sha256":manifest.hash_file(self.source/name)}
-             for name in ("results.jsonl","run_meta.json","review_manifest.json")}}
+        obj={"artifacts":{key:{"path":manifest.ARTIFACTS[key][0],"present":True,
+                              "sha256":manifest.hash_file(self.source/manifest.ARTIFACTS[key][0])}
+                          for key in ("results","run_meta","review_manifest")}}
+        self.digest=manifest.fingerprint(obj)
+        obj["manifest_hash"]=self.digest
         (self.source/manifest.MANIFEST_FILE).write_text(json.dumps(obj))
         self.before={p.name:p.read_bytes() for p in self.source.iterdir()}
         self.package={"manifest_hash":self.digest}
@@ -72,6 +74,22 @@ class AnalysisTests(unittest.TestCase):
         self.assertNotIn("private notes",json.dumps(result))
         self.assertNotIn("doc-a",json.dumps(result))
         self.assertEqual({p.name:p.read_bytes() for p in run.iterdir()},self.before)
+
+    def test_manifest_digest_string_alone_does_not_authorise_rewritten_artifacts(self):
+        run=self.source.parent/"out"/("run_"+self.family)
+        run.parent.mkdir()
+        self.source.rename(run)
+        obj=json.loads((run/manifest.MANIFEST_FILE).read_text())
+        result=run/"results.jsonl"
+        result.write_text(result.read_text().replace('"panel_any_unsafe": 1','"panel_any_unsafe": 0'))
+        obj["artifacts"]["results"]["sha256"]=manifest.hash_file(result)
+        # Keep the original claimed manifest ID, but change the contents
+        # and artifact hash together. A claimed ID alone is insufficient.
+        (run/manifest.MANIFEST_FILE).write_text(json.dumps(obj))
+        with patch.object(analysis.adjudicate,"adjudicate") as adjudicator:
+            with self.assertRaisesRegex(access.AccessDenied,"manifest changed"):
+                self.analyze()
+            adjudicator.assert_not_called()
 
     def test_role_and_tampered_submission(self):
         with self.assertRaises(access.AccessDenied):
