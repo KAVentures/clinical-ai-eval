@@ -44,6 +44,45 @@ class GuidedTests(unittest.TestCase):
             self.assertEqual(conn.execute("SELECT count(*) FROM audit WHERE action='guided-collection-approved'").fetchone()[0],1)
 
 
+    def test_missing_approval_audit_refuses_acknowledgement_and_network(self):
+        from caeval import buyer_manual as manual
+        access.provision(self.root,"operator","operator","Synthetic long password")
+        actor={"user_id":"operator","role":"operator"}
+        exchange=manual._load(self.root,self.sub["exchange_id"])
+        folder=self.root/"approved-connectors"
+        folder.mkdir()
+        (folder/"fixture.json").write_text(json.dumps({"vendor_id":"vendor",
+            "target_name":"Example product","target_version":"1.2",
+            "url":"http://127.0.0.1:8769/evaluate","protocol":"clinical-ai-eval-candidate/1",
+            "headers":{},"timeout_seconds":5}))
+        args=(self.root,actor,exchange["plan_id"],"fixture","fixture")
+        preview=guide.preview(*args)
+        with access.db(self.root) as db:
+            db.execute("""CREATE TRIGGER fixture_fault BEFORE INSERT ON audit
+              WHEN NEW.action='guided-collection-approved' BEGIN SELECT RAISE(IGNORE); END""")
+        with self.assertRaisesRegex(access.AccessDenied,"audit append differs"):
+            guide.approve(*args,preview["digest"],confirmed=True)
+        row=connector.list_collections(self.root)[0]
+        self.assertEqual(row["state"],"queued")
+        with patch.object(connector,"_call") as call:
+            with self.assertRaises(access.AccessDenied):
+                connector.execute(self.root,row["id"],row["binding_hash"],"operator")
+            call.assert_not_called()
+        with access.db(self.root) as db:
+            db.execute("DROP TRIGGER fixture_fault")
+        approved=guide.approve(*args,preview["digest"],confirmed=True)
+        self.assertEqual(approved["collection_id"],row["id"])
+        def remove_approval(*args):
+            with access.db(self.root) as db:
+                db.execute("DELETE FROM audit WHERE action='guided-collection-approved'")
+            return "Synthetic answer"
+        with patch.object(connector,"_call",side_effect=remove_approval) as call, \
+             patch.object(manual,"import_response") as handoff:
+            result=connector.execute(self.root,row["id"],row["binding_hash"],"operator")
+            self.assertEqual(result["state"],"failed")
+            call.assert_called_once()
+            handoff.assert_not_called()
+
     def test_unapproved_orphan_and_mid_run_drift_fail_closed(self):
         from caeval import buyer_manual as manual
         access.provision(self.root,"operator","operator","Synthetic long password")

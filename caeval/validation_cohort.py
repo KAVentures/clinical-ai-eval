@@ -286,6 +286,22 @@ def claim_collection(directory,identifier,binding_hash):
         _write_audit(c,"local-worker",START,d["id"]+":"+binding_hash)
 
 
+def require_active_collection(directory,identifier,binding_hash):
+    """Check the durable single-attempt authority before another transmission."""
+    with access.db(directory) as c:
+        _schema(c)
+        c.execute("BEGIN")
+        d=_by_collection(c,identifier)
+        approved=_collection_event(c,d,COLLECT)
+        if (approved!=binding_hash or approved!=d["collection_binding_hash"]
+                or _collection_event(c,d,START)!=approved
+                or _collection_event(c,d,SEALED,required=False) is not None):
+            raise access.AccessDenied("active prospective collection authority required")
+        row=_collection_status(directory,c,d)
+        if not row or row["state"]!="running":
+            raise access.AccessDenied("running reserved collection required")
+
+
 def seal_collection(directory,identifier,receipt):
     """Bind the exact response receipt before it becomes eligible for scoring."""
     with access.db(directory) as c:

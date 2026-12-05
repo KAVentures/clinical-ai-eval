@@ -317,6 +317,17 @@ def call_citation_trace(cfg,prompt,headers):
     return parsed["trace"]
 
 
+def _check_institutional_authority(directory,identifier,binding_hash):
+    # The institution store must be checked before opening the local queue
+    # transaction: reservation uses the same lock order across stores.
+    if identifier.startswith("collect-guided-"):
+        from . import guided_onboarding
+        guided_onboarding.require_approval(directory,identifier,binding_hash)
+    elif identifier.startswith("collect-cohort-"):
+        from . import validation_cohort
+        validation_cohort.require_active_collection(directory,identifier,binding_hash)
+
+
 def execute(directory,identifier,approved_binding_hash,operator,*,before_call=None):
     """No automatic retries; failed calls become explicit missing responses."""
     if not isinstance(operator,str) or not operator.strip() or len(operator)>200:
@@ -364,6 +375,7 @@ def execute(directory,identifier,approved_binding_hash,operator,*,before_call=No
                     raise buyer.BuyerError("connector changed during collection")
                 if before_call is not None:
                     before_call()
+                _check_institutional_authority(directory,identifier,approved_binding_hash)
                 with _db(directory) as conn:
                     buyer_queue_transition.check_running(conn,"collection",identifier,claimed_row)
                 attempted+=1
@@ -388,6 +400,7 @@ def execute(directory,identifier,approved_binding_hash,operator,*,before_call=No
         latest,_,_=_binding(directory,binding["exchange_id"],binding["connector_id"])
         if latest!=binding:
             raise buyer.BuyerError("collection inputs changed during execution")
+        _check_institutional_authority(directory,identifier,approved_binding_hash)
         with _db(directory) as conn:
             buyer_queue_transition.check_running(conn,"collection",identifier,claimed_row)
         result=manual.import_response(directory,buyer_plan._canonical(doc))

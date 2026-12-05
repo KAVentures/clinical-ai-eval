@@ -241,6 +241,25 @@ class CohortTests(unittest.TestCase):
             db.execute("UPDATE validation_cohorts SET payload=? WHERE id=?",(original,ident))
             self.assertEqual(c._read(db,ident),p["cohort"])
 
+    def test_missing_attempt_audit_during_run_stops_further_transmission(self):
+        from caeval import buyer_connector as connector
+        admin,p,ident,path=self._controlled()
+        row=c.reserve_collection(self.root,admin,ident,confirmed=True)
+        def remove_attempt(*args):
+            with access.db(self.root) as db:
+                db.execute("DELETE FROM audit WHERE action=?",(c.START,))
+            return "Synthetic answer"
+        with patch.object(connector,"_call",side_effect=remove_attempt) as call, \
+             patch.object(manual,"import_response") as handoff:
+            result=connector.execute(self.root,row["id"],row["binding_hash"],"operator")
+            self.assertEqual(result["state"],"failed")
+            call.assert_called_once()
+            handoff.assert_not_called()
+        with patch.object(connector,"_call") as call:
+            with self.assertRaises(access.AccessDenied):
+                connector.execute(self.root,row["id"],row["binding_hash"],"operator")
+            call.assert_not_called()
+
     def test_controlled_collection_and_no_substitution(self):
         from caeval import buyer_connector as connector
         admin,p,ident,path=self._controlled()
