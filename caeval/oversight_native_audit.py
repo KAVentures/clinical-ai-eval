@@ -101,25 +101,33 @@ def _id(binding):
 
 # SQL projections are constant, never derived from user input. Do not fetch
 # unbounded text or BLOBs even when an offline database is corrupt.
+# Reject NULs and noncanonical alphabets inside SQL before SQLite's Python
+# driver attempts to decode malformed UTF-8 stored under TEXT affinity.
 _STUDY_ID_COLUMN = (
     "CASE WHEN typeof(s.id)='text' AND length(CAST(s.id AS BLOB))=64"
+    " AND instr(s.id,char(0))=0 AND s.id NOT GLOB '*[^0-9a-f]*'"
     " THEN s.id END AS id"
 )
 _STUDY_COLUMNS = (
     _STUDY_ID_COLUMN + ","
     " CASE WHEN typeof(s.owner)='text' AND length(CAST(s.owner AS BLOB)) BETWEEN 1 AND 96"
+    " AND instr(s.owner,char(0))=0 AND s.owner GLOB '[A-Za-z0-9]*'"
+    " AND s.owner NOT GLOB '*[^A-Za-z0-9_.:-]*'"
     " THEN s.owner END AS owner,"
     " CASE WHEN typeof(s.plan_sha256)='text' AND length(CAST(s.plan_sha256 AS BLOB))=64"
+    " AND instr(s.plan_sha256,char(0))=0 AND s.plan_sha256 NOT GLOB '*[^0-9a-f]*'"
     " THEN s.plan_sha256 END AS plan_sha256,"
     " CASE WHEN typeof(s.binding)='blob' AND length(s.binding) BETWEEN 1 AND ?"
     " THEN s.binding END AS binding,"
     " CASE WHEN typeof(s.binding_sha256)='text' AND length(CAST(s.binding_sha256 AS BLOB))=64"
+    " AND instr(s.binding_sha256,char(0))=0 AND s.binding_sha256 NOT GLOB '*[^0-9a-f]*'"
     " THEN s.binding_sha256 END AS binding_sha256,"
     " CASE WHEN typeof(s.head)='text' AND length(CAST(s.head AS BLOB))=64"
+    " AND instr(s.head,char(0))=0 AND s.head NOT GLOB '*[^0-9a-f]*'"
     " THEN s.head END AS head,"
     " CASE WHEN typeof(s.event_count)='integer' THEN s.event_count END AS event_count,"
     " CASE WHEN typeof(s.event_bytes)='integer' THEN s.event_bytes END AS event_bytes,"
-    " CASE WHEN typeof(s.phase)='text' AND length(CAST(s.phase AS BLOB)) BETWEEN 1 AND 16"
+    " CASE WHEN s.phase IN ('frozen','review','finalized')"
     " THEN s.phase END AS phase"
 )
 
@@ -180,6 +188,8 @@ def _audit_rows(conn, identifier):
     placeholders = ",".join("?" for _ in actions)
     rows = conn.execute(
         "SELECT CASE WHEN typeof(actor)='text' AND length(CAST(actor AS BLOB)) BETWEEN 1 AND 96"
+        " AND instr(actor,char(0))=0 AND actor GLOB '[A-Za-z0-9]*'"
+        " AND actor NOT GLOB '*[^A-Za-z0-9_.:-]*'"
         " THEN actor END AS actor,action FROM audit WHERE object_id=? AND outcome='ok' "
         "AND action IN ("+placeholders+") ORDER BY seq LIMIT ?",
         (identifier,*actions,ledger.MAX_EVENTS+1)).fetchall()
@@ -191,6 +201,8 @@ def _reviewer_roster(conn, identifier):
     """The protected study protocol has exactly two primaries and one adjudicator."""
     rows = conn.execute(
         "SELECT CASE WHEN typeof(reviewer)='text' AND length(CAST(reviewer AS BLOB)) BETWEEN 1 AND 96"
+        " AND instr(reviewer,char(0))=0 AND reviewer GLOB '[A-Za-z0-9]*'"
+        " AND reviewer NOT GLOB '*[^A-Za-z0-9_.:-]*'"
         " THEN reviewer END AS reviewer,"
         " CASE WHEN role IN ('primary','adjudicator') THEN role END AS role"
         " FROM protected_native_audit_reviewers WHERE study=? ORDER BY reviewer LIMIT 4",
@@ -213,6 +225,7 @@ def _read_event_history(conn, identifier, count, claimed_bytes):
         expected_bytes=claimed_bytes, max_events=ledger.MAX_EVENTS,
         max_event_bytes=MAX_EVENT_BYTES, max_history_bytes=MAX_STUDY_BYTES,
         decode=ledger._load)
+
 
 def _load(conn, row):
     """Replay exact canonical ledger, check native table and audit bindings."""
