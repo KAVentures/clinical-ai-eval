@@ -30,6 +30,7 @@ on:
       - caeval/monitor_ingestion.py
       - caeval/institution_monitoring.py
       - caeval/research_collection.py
+      - caeval/institution_worker_write.py
       - caeval/evaluator_service.py
       - caeval/agent_grants.py
       - caeval/buyer_queue_transition.py
