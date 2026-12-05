@@ -165,6 +165,26 @@ class AssessmentHandoffTests(unittest.TestCase):
                     db.execute("DROP TRIGGER claim_fault")
                     db.commit()
 
+    def test_changed_claim_before_subprocess_refuses_execution(self):
+        from caeval import buyer_jobs as jobs
+        bound=self.prepare()
+        job=jobs.enqueue(self.root,bound["assessment_id"])
+        original=jobs.assessment._material
+
+        def change(*args,**kwargs):
+            result=original(*args,**kwargs)
+            with jobs._db(self.root) as db:
+                db.execute("UPDATE jobs SET started_at='changed' WHERE id=?",(job["id"],))
+                db.commit()
+            return result
+
+        with patch.object(jobs.assessment,"_material",side_effect=change), \
+             patch.object(jobs.subprocess,"run") as runner:
+            with self.assertRaisesRegex(buyer.BuyerError,"running queue claim"):
+                jobs.execute(self.root,job["id"])
+            runner.assert_not_called()
+        self.assertEqual(jobs.status(self.root,job["id"])["status"],"running")
+
     def test_suppressed_terminal_write_leaves_explicit_interrupted_job(self):
         from caeval import buyer_jobs as jobs
         job=jobs.enqueue(self.root,self.prepare()["assessment_id"])

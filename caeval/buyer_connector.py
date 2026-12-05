@@ -309,7 +309,7 @@ def execute(directory,identifier,approved_binding_hash,operator,*,before_call=No
                 raise adapters.AdapterError("invalid credential header")
         except adapters.AdapterError as exc:
             raise buyer.BuyerError("approved credential reference unavailable or invalid") from exc
-        buyer_queue_transition.transition(conn,"collection",identifier,"queued","running")
+        claimed_row=buyer_queue_transition.transition(conn,"collection",identifier,"queued","running")
     state="failed"
     receipt={"reason":"collection failed before verified handoff"}
     try:
@@ -330,6 +330,8 @@ def execute(directory,identifier,approved_binding_hash,operator,*,before_call=No
                     raise buyer.BuyerError("connector changed during collection")
                 if before_call is not None:
                     before_call()
+                with _db(directory) as conn:
+                    buyer_queue_transition.check_running(conn,"collection",identifier,claimed_row)
                 attempted+=1
                 try:
                     text=_call(cfg,item["prompt"],headers)
@@ -352,6 +354,8 @@ def execute(directory,identifier,approved_binding_hash,operator,*,before_call=No
         latest,_,_=_binding(directory,binding["exchange_id"],binding["connector_id"])
         if latest!=binding:
             raise buyer.BuyerError("collection inputs changed during execution")
+        with _db(directory) as conn:
+            buyer_queue_transition.check_running(conn,"collection",identifier,claimed_row)
         result=manual.import_response(directory,buyer_plan._canonical(doc))
         state=result["status"]
         receipt={"schema":"local-candidate-receipt/1","binding_hash":row["binding_hash"],
@@ -371,5 +375,5 @@ def execute(directory,identifier,approved_binding_hash,operator,*,before_call=No
         with _db(directory) as conn:
             conn.execute("BEGIN IMMEDIATE")
             buyer_queue_transition.transition(conn,"collection",identifier,"running",state,
-                                              serialized=json.dumps(receipt))
+                                              serialized=json.dumps(receipt),claimed_row=claimed_row)
     return status(directory,identifier)

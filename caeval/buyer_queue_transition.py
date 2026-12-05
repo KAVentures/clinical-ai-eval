@@ -12,11 +12,23 @@ _CONTRACTS={
 }
 
 
-def transition(conn,kind,identifier,previous,next_state,*,serialized=None):
+def check_running(conn,kind,identifier,claimed_row):
+    """Check the exact committed claim, without spanning network I/O."""
+    if kind not in _CONTRACTS:
+        raise buyer.BuyerError("unknown worker queue")
+    table,state,_=_CONTRACTS[kind]
+    current=conn.execute("SELECT * FROM "+table+" WHERE id=?",(identifier,)).fetchone()
+    if current is None or current[state]!="running" or dict(current)!=claimed_row:
+        raise buyer.BuyerError("running queue claim or binding changed")
+    return current
+
+
+def transition(conn,kind,identifier,previous,next_state,*,serialized=None,claimed_row=None):
     if kind not in _CONTRACTS or not conn.in_transaction:
         raise buyer.BuyerError("queue transition requires an explicit transaction")
     table,state,payload=_CONTRACTS[kind]
-    before=conn.execute("SELECT * FROM "+table+" WHERE id=?",(identifier,)).fetchone()
+    before=(check_running(conn,kind,identifier,claimed_row) if claimed_row is not None
+            else conn.execute("SELECT * FROM "+table+" WHERE id=?",(identifier,)).fetchone())
     if before is None or before[state]!=previous:
         raise buyer.BuyerError("queue state changed before transition")
     if previous=="queued" and next_state=="running" and serialized is None:
@@ -41,3 +53,4 @@ def transition(conn,kind,identifier,previous,next_state,*,serialized=None):
             or any(after[k]!=before[k] for k in before.keys() if k not in mutable)
             or conn.total_changes-initial!=1):
         raise buyer.BuyerError("queue transition changed unexpected records or bindings")
+    return dict(after)

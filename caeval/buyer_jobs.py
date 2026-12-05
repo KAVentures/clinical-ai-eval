@@ -269,7 +269,7 @@ def execute(directory, job_id, *, allow_model_calls=False):
             raise buyer.BuyerError("only queued jobs may execute")
         if row["real_judges"] and not allow_model_calls:
             raise buyer.BuyerError("real judges require explicit operator approval for model calls")
-        buyer_queue_transition.transition(db,"evaluation",job_id,"queued","running")
+        claimed_row=buyer_queue_transition.transition(db,"evaluation",job_id,"queued","running")
         db.commit()
     final, result = "failed", {"reason": "execution or verification failed"}
     try:
@@ -295,12 +295,16 @@ def execute(directory, job_id, *, allow_model_calls=False):
         env = os.environ.copy()
         package_parent = str(Path(__file__).resolve().parents[1])
         env["PYTHONPATH"] = package_parent + os.pathsep + env.get("PYTHONPATH", "")
+        with _db(directory) as db:
+            buyer_queue_transition.check_running(db,"evaluation",job_id,claimed_row)
         proc = subprocess.run([sys.executable, "-m", "caeval.cli", "run", "--project", "."],
                               cwd=job, env=env, stdin=subprocess.DEVNULL,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                               timeout=TIMEOUT_SECONDS, check=False)
         if proc.returncode != 0:
             raise buyer.BuyerError("canonical runner failed")
+        with _db(directory) as db:
+            buyer_queue_transition.check_running(db,"evaluation",job_id,claimed_row)
         result = _verify(directory, row)
         final = "completed"
     except subprocess.TimeoutExpired:
@@ -311,6 +315,6 @@ def execute(directory, job_id, *, allow_model_calls=False):
         with _db(directory) as db:
             db.execute("BEGIN IMMEDIATE")
             buyer_queue_transition.transition(db,"evaluation",job_id,"running",final,
-                                              serialized=json.dumps(result))
+                                              serialized=json.dumps(result),claimed_row=claimed_row)
             db.commit()
     return status(directory, job_id)

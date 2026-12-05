@@ -60,6 +60,37 @@ class ConnectorTests(unittest.TestCase):
                 with connector._db(self.root) as conn:
                     conn.execute("DROP TRIGGER claim_fault")
 
+    def test_changed_claim_after_first_call_stops_further_calls_and_handoff(self):
+        row=self.queue()
+
+        def change(*args):
+            with connector._db(self.root) as conn:
+                conn.execute("UPDATE collections SET started_at='changed' WHERE id=?",(row["id"],))
+            return "Synthetic answer"
+
+        with patch.object(connector,"_call",side_effect=change) as call, \
+             patch.object(manual,"import_response") as handoff:
+            with self.assertRaisesRegex(buyer.BuyerError,"running queue claim"):
+                connector.execute(self.root,row["id"],row["binding_hash"],"operator")
+            call.assert_called_once()
+            handoff.assert_not_called()
+            with self.assertRaises(buyer.BuyerError):
+                connector.execute(self.root,row["id"],row["binding_hash"],"operator")
+            call.assert_called_once()
+        self.assertEqual(connector.status(self.root,row["id"])["state"],"running")
+
+    def test_changed_claim_by_approval_callback_stops_first_call(self):
+        row=self.queue()
+
+        def change():
+            with connector._db(self.root) as conn:
+                conn.execute("UPDATE collections SET started_at='changed' WHERE id=?",(row["id"],))
+
+        with patch.object(connector,"_call") as call:
+            with self.assertRaisesRegex(buyer.BuyerError,"running queue claim"):
+                connector.execute(self.root,row["id"],row["binding_hash"],"operator",before_call=change)
+            call.assert_not_called()
+
     def test_suppressed_terminal_write_prevents_retry_after_candidate_calls(self):
         row=self.queue()
         with connector._db(self.root) as conn:
