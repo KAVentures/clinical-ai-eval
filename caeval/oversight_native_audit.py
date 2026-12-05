@@ -17,6 +17,7 @@ import sqlite3
 from . import institution_access as access
 from . import institution_research as studio
 from . import oversight_audit as audit
+from . import oversight_event_storage as event_storage
 from . import oversight_evaluator_qualification as qualification
 from . import oversight_study_ledger as ledger
 
@@ -204,77 +205,14 @@ def _reviewer_roster(conn, identifier):
 
 
 def _read_event_history(conn, identifier, count, claimed_bytes):
-    """Bound database reads before materializing private event payloads.
-
-    A corrupted event index cannot be trusted to describe the actual
-    event count, size or storage class. First inspect only bounded
-    metadata. Then stream individually capped BLOBs, checking the byte
-    denominator again before decoding each event. This second check also
-    protects callers that inspect an offline database without an active
-    snapshot. Native service mutations already hold their transaction.
-    """
+    """Reuse the canonical bounded reader with tighter native limits."""
     audit._integer(count, 1, ledger.MAX_EVENTS)
     audit._integer(claimed_bytes, 1, MAX_STUDY_BYTES)
-    metadata = conn.execute(
-        "SELECT CASE WHEN typeof(seq)='integer' THEN seq END AS seq,"
-        " typeof(digest) AS digest_type,length(CAST(digest AS BLOB)) AS digest_length,"
-        " typeof(event) AS event_type,length(event) AS event_length"
-        " FROM protected_native_audit_events WHERE study=?"
-        " ORDER BY seq LIMIT ?",
-        (identifier, ledger.MAX_EVENTS + 1)).fetchall()
-    audit._require(len(metadata) == count,
-                   "native protected audit event count mismatch")
-    total = 0
-    lengths = []
-    for sequence, item in enumerate(metadata, 1):
-        size = item["event_length"]
-        audit._require(item["seq"] == sequence
-                       and item["digest_type"] == "text"
-                       and item["digest_length"] == 64
-                       and item["event_type"] == "blob"
-                       and type(size) is int and 1 <= size <= MAX_EVENT_BYTES,
-                       "invalid native study event record")
-        total += size
-        audit._require(total <= MAX_STUDY_BYTES,
-                       "native study event byte limit exceeded")
-        lengths.append(size)
-    audit._require(total == claimed_bytes, "native study event byte count mismatch")
-
-    # SQL CASE guards the actual result even if the table has changed
-    # after metadata inspection. Stream instead of fetchall: memory is
-    # bounded by one raw event plus the already checked decoded history.
-    rows = conn.execute(
-        "SELECT CASE WHEN typeof(seq)='integer' THEN seq END AS seq,"
-        " CASE WHEN typeof(digest)='text' AND length(CAST(digest AS BLOB))=64"
-        " THEN digest END AS digest,"
-        " CASE WHEN typeof(event)='blob' AND length(event) BETWEEN 1 AND ?"
-        " THEN event END AS event"
-        " FROM protected_native_audit_events WHERE study=?"
-        " ORDER BY seq LIMIT ?",
-        (MAX_EVENT_BYTES, identifier, ledger.MAX_EVENTS + 1))
-    events = []
-    actual_bytes = 0
-    for sequence, item in enumerate(rows, 1):
-        content = item["event"]
-        audit._require(sequence <= count and item["seq"] == sequence
-                       and isinstance(content, bytes)
-                       and len(content) == lengths[sequence - 1],
-                       "invalid native study event record")
-        digest = audit._digest(item["digest"])
-        actual_bytes += len(content)
-        audit._require(actual_bytes <= claimed_bytes
-                       and actual_bytes <= MAX_STUDY_BYTES,
-                       "native study event byte limit exceeded")
-        event = ledger._load(content)
-        audit._require(isinstance(event, dict) and event.get("sha256") == digest,
-                       "native event digest index mismatch")
-        events.append(event)
-    audit._require(len(events) == count,
-                   "native protected audit event count mismatch")
-    audit._require(actual_bytes == claimed_bytes,
-                   "native study event byte count mismatch")
-    return events
-
+    return event_storage.read(
+        conn, "native", study=identifier, expected_count=count,
+        expected_bytes=claimed_bytes, max_events=ledger.MAX_EVENTS,
+        max_event_bytes=MAX_EVENT_BYTES, max_history_bytes=MAX_STUDY_BYTES,
+        decode=ledger._load)
 
 def _load(conn, row):
     """Replay exact canonical ledger, check native table and audit bindings."""
