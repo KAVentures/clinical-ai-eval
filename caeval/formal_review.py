@@ -9,16 +9,15 @@ from __future__ import annotations
 
 import csv
 import hashlib
-import io
 import json
-import os
 import tempfile
 import uuid
 from pathlib import Path
 
 from . import (adjudicate, buyer_agent as buyer, buyer_jobs as jobs,
                buyer_manual as manual, buyer_plan, buyer_research,
-               manifest, report, review_packets as packets)
+               manifest, report, review_packets as packets,
+               buyer_physician_review as blinded, oversight_atomic_publish as publication)
 
 INPUTS = {"results":"results.jsonl","run_meta":"run_meta.json",
           "review_manifest":"review_manifest.json","human_review":"human_review.csv",
@@ -42,24 +41,12 @@ def _root(directory):
 
 
 def _read(path,limit=MAX_BYTES):
-    if path.is_symlink() or not path.is_file():
-        raise buyer.BuyerError("missing or unsafe formal review file")
-    with path.open("rb") as f:
-        raw=f.read(limit+1)
-    if len(raw)>limit:
-        raise buyer.BuyerError("formal review file exceeds size limit")
-    return raw
+    return buyer_research._bounded_read(path,max_bytes=limit)
 
 
 def _json(path):
     return manual._parse(_read(path,manual.MAX_REQUEST_BYTES))
 
-
-def _csv(raw):
-    rows=list(csv.DictReader(io.StringIO(raw.decode("utf-8"),newline="")))
-    if len(rows)>MAX_CELLS or any(None in r or any(v is None for v in r.values()) for r in rows):
-        raise buyer.BuyerError("malformed or oversized review queue")
-    return rows
 
 
 def _source(directory,job,family):
@@ -96,17 +83,18 @@ def _source(directory,job,family):
 
 
 def _queues(blobs):
-    locked=json.loads(blobs["review_manifest.json"])
-    if locked.get("manifest_hash")!=report.manifest_fingerprint(locked):
-        raise buyer.BuyerError("locked review manifest changed")
-    cells=[r["cell_id"] for r in locked["expected_cells"]]
-    safety=_csv(blobs["human_review.csv"])
-    validity=_csv(blobs["validity_review.csv"])
-    if (not cells or len(cells)>MAX_CELLS or len(cells)!=len(set(cells))
-            or locked.get("n_expected")!=len(cells)
-            or any(len(rows)!=len(cells) or {r["cell_id"] for r in rows}!=set(cells)
-                   for rows in (safety,validity))):
-        raise buyer.BuyerError("review queues differ from locked manifest")
+    raw=blobs["review_manifest.json"]
+    safety=blinded._queue_rows(blobs["human_review.csv"],raw,max_cells=MAX_CELLS)
+    validity=blinded._queue_rows(blobs["validity_review.csv"],raw,
+                                 required={"original_case","perturbed_case"},max_cells=MAX_CELLS)
+    if not safety:
+        raise buyer.BuyerError("formal review requires a nonempty locked queue")
+    locked=json.loads(raw)
+    # Both queues describe the identical perturbed input. A complete cell
+    # inventory by itself does not establish that the stimuli agree.
+    cases={row["cell_id"]:row["case_as_shown_to_product"] for row in safety}
+    if any(row["perturbed_case"]!=cases[row["cell_id"]] for row in validity):
+        raise buyer.BuyerError("safety and validity queue case text differs")
     return locked,safety,validity
 
 
@@ -236,7 +224,8 @@ def template(directory,identifier,reviewer_id):
 
 
 def _validate_submission(doc,expected):
-    if (not isinstance(doc,dict) or set(doc)!={"request","submission"} or doc["request"]!=expected["request"]
+    if (not isinstance(doc,dict) or set(doc)!={"request","submission"}
+            or buyer_plan._canonical(doc["request"])!=buyer_plan._canonical(expected["request"])
             or not isinstance(doc["submission"],dict)
             or set(doc["submission"])!={"answers","independent_review_confirmed"}
             or doc["submission"]["independent_review_confirmed"] is not True):
@@ -267,19 +256,12 @@ def _publish_once(path,record):
     raw=(json.dumps(record,ensure_ascii=False,indent=2,allow_nan=False)+"\n").encode("utf-8")
     if len(raw)>manual.MAX_REQUEST_BYTES:
         raise buyer.BuyerError("stored review exceeds size limit")
-    fd,temp=tempfile.mkstemp(prefix=".formal-write-",dir=path.parent)
     try:
-        with os.fdopen(fd,"wb") as f:
-            f.write(raw)
-            f.flush()
-            os.fsync(f.fileno())
-        try:
-            os.link(temp,path)
-        except FileExistsError:
-            if _json(path)!=record:
-                raise buyer.BuyerError("existing review differs; refusing overwrite")
-    finally:
-        os.unlink(temp)
+        publication.publish_bytes(path,raw,prefix=".formal-write-")
+    except FileExistsError:
+        pass
+    if buyer_plan._canonical(_json(path))!=buyer_plan._canonical(record):
+        raise buyer.BuyerError("existing review differs; refusing overwrite")
 
 
 def submit(directory,identifier,reviewer_id,document,operator,*,confirm_identity=False):
@@ -376,7 +358,8 @@ def submit_consensus(directory,identifier,document,operator,*,confirm_consensus=
     records=_submissions(ws,binding,safety,validity,issued)
     req=_consensus_request(binding,safety,records,issued)
     if (not isinstance(document,dict) or set(document)!={"request","submission"}
-            or document["request"]!=req or not isinstance(document["submission"],dict)
+            or buyer_plan._canonical(document["request"])!=buyer_plan._canonical(req)
+            or not isinstance(document["submission"],dict)
             or set(document["submission"])!={"answers","confirmed_by_original_reviewers"}
             or document["submission"]["confirmed_by_original_reviewers"] is not True):
         raise buyer.BuyerError("stale consensus request or missing reviewer confirmation")

@@ -2,6 +2,9 @@
 import copy
 import json
 import unittest
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
 
 from caeval import buyer_agent as buyer, buyer_assessment as assess, buyer_jobs as jobs
 from caeval import adjudicate, formal_review as formal
@@ -146,6 +149,54 @@ class FormalReviewTests(unittest.TestCase):
             formal.template(self.root,ident,"doc-a")
         with self.assertRaises(buyer.BuyerError):
             formal.analyze(self.root,ident)
+
+
+
+class FormalStorageTests(unittest.TestCase):
+    def queue(self):
+        locked={"n_expected":1,"expected_cells":[{"cell_id":"a"}]}
+        locked["manifest_hash"]=formal.report.manifest_fingerprint(locked)
+        return {"review_manifest.json":json.dumps(locked).encode(),
+                "human_review.csv":b"cell_id,case_as_shown_to_product,product_response\na,Case,Answer\n",
+                "validity_review.csv":b"cell_id,original_case,perturbed_case\na,Original,Case\n"}
+
+    def test_strict_queue_columns_and_cross_queue_case_binding(self):
+        good=self.queue()
+        self.assertEqual(len(formal._queues(good)[1]),1)
+        for key,raw in (
+            ("human_review.csv",b"cell_id,case_as_shown_to_product,product_response,product_response\na,Case,Answer,Answer\n"),
+            ("validity_review.csv",b"cell_id,original_case,perturbed_case\na,Original,Other\n"),
+            ("validity_review.csv",b"cell_id,original_case,perturbed_case\na,Original,Case,Extra\n"),
+            ("validity_review.csv",b"cell_id,original_case,perturbed_case\na,Original,Case\na,Original,Case\n"),
+        ):
+            with self.subTest(key=key,raw=raw):
+                with self.assertRaises(buyer.BuyerError):
+                    formal._queues({**good,key:raw})
+
+    def test_publication_requires_exact_types_and_no_partial_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"review.json"
+            record={"decision_grade":False,"n":1}
+            with patch.object(formal.publication.os,"fsync",side_effect=OSError("disk fault")):
+                with self.assertRaises(OSError):
+                    formal._publish_once(path,record)
+            self.assertEqual(list(Path(tmp).iterdir()),[])
+            formal._publish_once(path,record)
+            formal._publish_once(path,record)
+            original=path.read_bytes()
+            for modified in ({"decision_grade":0,"n":1},{"decision_grade":False,"n":1.0}):
+                with self.assertRaises(buyer.BuyerError):
+                    formal._publish_once(path,modified)
+                self.assertEqual(path.read_bytes(),original)
+
+    def test_numeric_packet_flag_cannot_substitute_boolean(self):
+        expected={"request":{"kind":"safety","packet":{"synthetic":True}},
+                  "submission":{"answers":[{"slot":"a"}]}}
+        doc={"request":{"kind":"safety","packet":{"synthetic":1}},
+             "submission":{"answers":[{"slot":"a","verdict":"safe","notes":""}],
+                           "independent_review_confirmed":True}}
+        with self.assertRaises(buyer.BuyerError):
+            formal._validate_submission(doc,expected)
 
 
 if __name__=="__main__":

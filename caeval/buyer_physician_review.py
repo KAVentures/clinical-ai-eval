@@ -30,7 +30,7 @@ def _nonfinite(_):
     raise buyer.BuyerError("nonfinite locked review value")
 
 
-def _queue_rows(raw,locked_raw):
+def _queue_rows(raw,locked_raw,*,required=None,max_cells=None):
     """Validate the locked denominator and blinded CSV without interpreting labels."""
     try:
         locked=json.loads(locked_raw.decode("utf-8"),object_pairs_hook=_unique_pairs,
@@ -40,6 +40,8 @@ def _queue_rows(raw,locked_raw):
                 or type(locked.get("n_expected")) is not int
                 or locked["n_expected"]!=len(locked["expected_cells"])):
             raise buyer.BuyerError("locked review manifest changed")
+        if max_cells is not None and len(locked["expected_cells"])>max_cells:
+            raise buyer.BuyerError("locked review cell limit exceeded")
         expected=set()
         for cell in locked["expected_cells"]:
             if (not isinstance(cell,dict) or not isinstance(cell.get("cell_id"),str)
@@ -48,7 +50,7 @@ def _queue_rows(raw,locked_raw):
             expected.add(cell["cell_id"])
         reader=csv.reader(io.StringIO(raw.decode("utf-8"),newline=""),strict=True)
         header=next(reader,None)
-        required={"cell_id","case_as_shown_to_product","product_response"}
+        required={"cell_id","case_as_shown_to_product","product_response"} if required is None else {"cell_id",*required}
         if (not header or len(set(header))!=len(header) or not required<=set(header)
                 or any(not name for name in header)):
             raise buyer.BuyerError("ambiguous or missing blinded review columns")
