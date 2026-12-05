@@ -24,11 +24,15 @@ def inspect_connection(conn):
             "SELECT name FROM sqlite_master WHERE type='table' AND name IN (?,?,?)",TABLES)}
         actions=tuple(native.AUDIT_PREFIX+k for k in native.KINDS)
         places=",".join("?" for _ in actions)
-        logs=conn.execute("SELECT object_id,actor,action FROM audit WHERE outcome='ok' AND action IN ("+
-                          places+") ORDER BY seq LIMIT ?",
-                          (*actions,native.MAX_STUDIES*ledger.MAX_EVENTS+1)).fetchall()
+        # The inventory needs only the bounded study identifiers. Each
+        # study's actual actor/action history is checked in native replay.
+        logs=conn.execute(
+            "SELECT CASE WHEN typeof(object_id)='text' AND length(CAST(object_id AS BLOB))=64"
+            " THEN object_id END AS object_id FROM audit WHERE outcome='ok' AND action IN ("+
+            places+") ORDER BY seq LIMIT ?",
+            (*actions,native.MAX_STUDIES*ledger.MAX_EVENTS+1)).fetchall()
         audit._require(len(logs)<=native.MAX_STUDIES*ledger.MAX_EVENTS,"native study audit inventory exceeds limit")
-        log_ids={r["object_id"] for r in logs}
+        log_ids={audit._digest(r["object_id"]) for r in logs}
         if not tables:
             audit._require(not logs,"native protected audit log exists without tables")
             identifiers=[]
