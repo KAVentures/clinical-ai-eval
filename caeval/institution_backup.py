@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import shutil
 import sqlite3
@@ -230,12 +231,36 @@ def _backup_pin(value):
     return value
 
 
+def _manifest_bytes(path):
+    """Read one bounded, regular, single-link manifest without following links."""
+    try:
+        initial=path.lstat()
+    except FileNotFoundError:
+        raise buyer.BuyerError("missing or oversized backup manifest") from None
+    if (not stat.S_ISREG(initial.st_mode) or initial.st_nlink!=1
+            or initial.st_size>MAX_MANIFEST):
+        raise buyer.BuyerError("missing or oversized backup manifest")
+    flags=(os.O_RDONLY|getattr(os,"O_BINARY",0)|getattr(os,"O_NOFOLLOW",0)
+           |getattr(os,"O_NONBLOCK",0))
+    with _open_stream(path,flags,"rb") as stream:
+        before=os.fstat(stream.fileno())
+        if _source_identity(before)!=_source_identity(initial):
+            raise buyer.BuyerError("backup manifest changed during read")
+        raw=stream.read(MAX_MANIFEST+1)
+        if len(raw)>MAX_MANIFEST:
+            raise buyer.BuyerError("backup manifest exceeds limit")
+        after=os.fstat(stream.fileno())
+        if (len(raw)!=initial.st_size
+                or _source_identity(after)!=_source_identity(initial)
+                or _source_identity(path.lstat())!=_source_identity(initial)):
+            raise buyer.BuyerError("backup manifest changed during read")
+    return raw
+
+
 def _manifest(path,expected_backup_id=None):
     if expected_backup_id is not None:
         _backup_pin(expected_backup_id)
-    p=path/MANIFEST
-    if p.is_symlink() or not p.is_file() or p.stat().st_size>MAX_MANIFEST:
-        raise buyer.BuyerError("missing or oversized backup manifest")
+    raw=_manifest_bytes(path/MANIFEST)
     def unique(pairs):
         obj={}
         for k,v in pairs:
@@ -243,15 +268,16 @@ def _manifest(path,expected_backup_id=None):
                 raise buyer.BuyerError("duplicate backup manifest field")
             obj[k]=v
         return obj
-    with p.open("rb") as f:
-        raw=f.read(MAX_MANIFEST+1)
-    if len(raw)>MAX_MANIFEST:
-        raise buyer.BuyerError("backup manifest exceeds limit")
     def invalid_constant(value):
         raise buyer.BuyerError("nonfinite backup manifest value refused")
+    def finite_float(value):
+        number=float(value)
+        if not math.isfinite(number):
+            invalid_constant(value)
+        return number
     try:
         doc=json.loads(raw.decode("utf-8"),object_pairs_hook=unique,
-                       parse_constant=invalid_constant)
+                       parse_constant=invalid_constant,parse_float=finite_float)
     except (ValueError,TypeError,RecursionError) as exc:
         raise buyer.BuyerError("invalid backup manifest encoding or structure") from exc
     if not isinstance(doc,dict) or set(doc)!={"schema","source_root","directories","files","backup_id"} or doc["schema"]!=SCHEMA:

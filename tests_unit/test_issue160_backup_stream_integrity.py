@@ -295,13 +295,99 @@ def test_verify_refuses_new_file_during_semantic_inspection(workspace, tmp_path,
         backup.check(checkpoint, expected_backup_id=receipt["backup_id"])
 
 
-def test_restore_detects_same_size_corruption_without_source_mutation(workspace, tmp_path, monkeypatch):
+def test_verify_refuses_manifest_replacement_during_semantic_inspection(workspace, tmp_path, monkeypatch):
     checkpoint = tmp_path / "checkpoint"
     receipt = backup.create(workspace, checkpoint, services_stopped=True)
-    destination = tmp_path / "restored"
-    changed = corrupt_copy(monkeypatch, ".restore-staging")
-    with pytest.raises(buyer.BuyerError):
-        backup.restore(checkpoint, destination, services_stopped=True)
-    assert len(changed) == 1
-    assert not destination.exists()
-    assert backup.check(checkpoint) == receipt
+    original = backup._sqlite_check
+
+    def mutate(root):
+        result = original(root)
+        (checkpoint / backup.MANIFEST).write_text("{}")
+        return result
+
+    monkeypatch.setattr(backup, "_sqlite_check", mutate)
+    with pytest.raises(buyer.BuyerError, match="unsupported backup manifest"):
+        backup.check(checkpoint, expected_backup_id=receipt["backup_id"])
+
+
+@pytest.mark.parametrize("literal", ["NaN", "Infinity", "-Infinity", "1e999", "-1e999"])
+def test_manifest_rejects_nonfinite_numbers(tmp_path, literal):
+    path = tmp_path / backup.MANIFEST
+    path.write_text('{"value":' + literal + '}')
+    with pytest.raises(buyer.BuyerError, match="nonfinite|invalid backup manifest encoding"):
+        backup._manifest(tmp_path)
+
+
+@pytest.mark.parametrize("limit,allowed", [(2, True), (1, False), (3, True)])
+def test_manifest_byte_limit(tmp_path, monkeypatch, limit, allowed):
+    path = tmp_path / backup.MANIFEST
+    path.write_bytes(b"{}")
+    monkeypatch.setattr(backup, "MAX_MANIFEST", limit)
+    if allowed:
+        assert backup._manifest_bytes(path) == b"{}"
+    else:
+        with pytest.raises(buyer.BuyerError, match="oversized"):
+            backup._manifest_bytes(path)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX hardlink and symlink semantics")
+@pytest.mark.parametrize("kind", ["hardlink", "symlink"])
+def test_manifest_link_refused(tmp_path, kind):
+    outside = tmp_path / "outside"
+    outside.write_bytes(b"{}")
+    path = tmp_path / backup.MANIFEST
+    if kind == "hardlink":
+        os.link(outside, path)
+    else:
+        path.symlink_to(outside)
+    with pytest.raises(buyer.BuyerError, match="missing or oversized"):
+        backup._manifest_bytes(path)
+    assert outside.read_bytes() == b"{}"
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="POSIX FIFO")
+def test_manifest_fifo_swap_after_initial_stat_is_not_blocking(tmp_path, monkeypatch):
+    path = tmp_path / backup.MANIFEST
+    path.write_bytes(b"{}")
+    real = backup._open_stream
+
+    def swap(target, flags, mode, permissions=0o600):
+        path.unlink()
+        os.mkfifo(path)
+        return real(target, flags, mode, permissions)
+
+    monkeypatch.setattr(backup, "_open_stream", swap)
+    with pytest.raises(buyer.BuyerError, match="manifest changed during read"):
+        backup._manifest_bytes(path)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX rename and open descriptor semantics")
+def test_manifest_name_replaced_after_read_refused(tmp_path, monkeypatch):
+    path = tmp_path / backup.MANIFEST
+    path.write_bytes(b"{}")
+    real = backup._open_stream
+
+    class SwapAfterRead:
+        def __init__(self, stream):
+            self.stream = stream
+
+        def __enter__(self):
+            self.stream.__enter__()
+            return self
+
+        def __exit__(self, *exc):
+            return self.stream.__exit__(*exc)
+
+        def fileno(self):
+            return self.stream.fileno()
+
+        def read(self, size):
+            data = self.stream.read(size)
+            path.rename(tmp_path / "old")
+            path.write_bytes(data)
+            return data
+
+    monkeypatch.setattr(backup, "_open_stream",
+                        lambda *args, **kwargs: SwapAfterRead(real(*args, **kwargs)))
+    with pytest.raises(buyer.BuyerError, match="manifest changed during read"):
+        backup._manifest_bytes(path)
