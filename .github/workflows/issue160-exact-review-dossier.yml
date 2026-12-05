@@ -30,7 +30,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python -m pip install -e ".[dev]"
-      - run: python -m pytest -q tests_unit/test_issue160_exact_review_dossier.py tests_unit/test_issue160_main_consolidation.py tests_unit/test_issue160_detached_index_contracts.py tests_unit/test_issue160_exact_review_worklist.py tests_unit/test_issue160_exact_question_review.py tests_unit/test_issue160_retained_consistency_oracle.py tests_unit/test_issue160_local_rerun_projection_oracle.py
+      - run: python -m pytest -q tests_unit/test_issue160_exact_review_dossier.py tests_unit/test_issue160_main_consolidation.py tests_unit/test_issue160_detached_index_contracts.py tests_unit/test_issue160_exact_review_worklist.py tests_unit/test_issue160_exact_question_review.py tests_unit/test_issue160_retained_consistency_oracle.py tests_unit/test_issue160_local_rerun_projection_oracle.py tests_unit/test_issue160_native_review_requirement_crosswalk.py
   native:
     if: github.ref == 'refs/heads/integration/issue-160-exact-review-dossier-188'
     runs-on: ubuntu-24.04
@@ -142,6 +142,35 @@ jobs:
           print("ISSUE160_EXACT_QUESTION_PLAN_SHA256=" + qp["sha256"])
           print("ISSUE160_EXACT_QUESTION_EMPTY_REPORT_SHA256=" + empty["sha256"])
           print("ISSUE160_EXACT_QUESTION_SUMMARY=" + gate.canonical({k:q[k] for k in ("question_count", "reference_count", "references_without_active_notes", "closed_question_count")}).decode("ascii"))
+          from tools import issue160_native_review_requirement_crosswalk as crosswalk
+          from tools import issue160_provisional_requirement_handoff as handoff
+          docs = Path("docs")
+          frozen = docs / "issue160"
+          old = gate.read_json(docs / "issue_160_combined_capability_spec.json")
+          expanded = gate.read_json(frozen / "frozen-provisional-capability-spec-188.json")
+          projection = gate.read_json(frozen / "retained-capability-provider-tree-188.json")
+          issue = gate.read_json(frozen / "frozen-master-epic-text-160.json")
+          routing = gate.read_json(frozen / "frozen-master-epic-routing-188.json")
+          issue_pin = "690f0778fe1930cb543299205cb0a689b14cf816ce238049b1e191517daf352f"
+          routing_pin = "d5066abc5149cb4aff4e19ef3bb321fdeba2f03e448bb6194f2db2962d80e736"
+          requirement_inputs = (issue, issue_pin, routing, routing_pin,
+              "f8f634f34a5d43a3709a22773afaa00b13cc41b4a26d79cfc448bb5099ee729a",
+              "../candidate", old, "507276d121f87051f6ee5769bc83329336f7be1f02d00c092f95828a93115ecb",
+              expanded, "7c3a7c0839c3d465108a1c246bac323d323e60a0fa4b71949c9fc8e8412c3c8d",
+              projection, "ed80627e6a7dfbc22232b0b18eb0ed8b16a50c8d3e980519242673d02befab58")
+          linked = crosswalk.capture(inputs, requirement_inputs, authorized=True)
+          assert crosswalk.verify(linked, linked["sha256"], inputs, requirement_inputs, authorized=True) == linked
+          linked_p = linked["payload"]
+          assert linked_p["path_count"] == 14 and linked_p["proposal_reference_count"] == 18
+          assert len(linked_p["paths_without_selected_capability_overlap"]) == 8
+          assert linked_p["capability_count"] == 53 and linked_p["capabilities_with_unresolved_selected_paths"] == 3
+          assert linked_p["requirement_count"] == 98
+          assert linked_p["requirement_navigation_counts"] == {"direct": 11, "prerequisite_only": 85, "no_joined_path": 2}
+          assert linked_p["closed_requirement_count"] == linked_p["closed_dependency_count"] == 0
+          assert all(linked_p[k] is False for k in crosswalk.FLAGS)
+          keys = ("path_count", "proposal_reference_count", "capability_count", "capabilities_with_unresolved_selected_paths", "requirement_count", "requirement_navigation_counts", "path_rows_sha256", "capability_rows_sha256", "requirement_rows_sha256")
+          print("ISSUE160_NATIVE_REVIEW_REQUIREMENT_CROSSWALK_SHA256=" + linked["sha256"])
+          print("ISSUE160_NATIVE_REVIEW_REQUIREMENT_CROSSWALK_SUMMARY=" + gate.canonical({k: linked_p[k] for k in keys}).decode("ascii"))
           PY
   historical:
     # The exact #188 checkout already has matching historical evidence.
