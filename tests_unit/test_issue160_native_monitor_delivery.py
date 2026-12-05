@@ -291,13 +291,33 @@ class NativeMonitorDeliveryTests(unittest.TestCase):
         self.assertTrue(status["attention_required"])
         self.assertFalse(status["clinical_safety_established"])
         self.assertFalse(status["deployment_authorized"])
-        self.assertFalse(committee.snapshot(self.root, self.observer, snap)["current"])
+        historical = committee.snapshot(self.root, self.observer, snap)
+        self.assertEqual(historical["snapshot_id"], snap)
+        # The committee inventory is a minimized coverage projection, not
+        # the full monitor event ledger. The incident may cease requiring
+        # attention without changing the coarse alert count or attention flag.
+        frozen_monitors = historical["payload"]["lifecycle_inventory"]["lifecycle_monitors"]
+        current_monitors = committee.overview(self.root, self.observer)["lifecycle_inventory"]["lifecycle_monitors"]
+        self.assertEqual(frozen_monitors, current_monitors)
         alerts_b = expected_alerts(b["plan"], [
             ("missing_window:0", "missing_window", "moderate"),
             ("missing_window:1", "missing_window", "moderate"),
         ])
         self.delivered(b, self.cycle(b), initial_b, alerts_b, self.feed(b, alerts_b))
         self.assertFalse(set(threshold_only) & set(alerts_b))
+        # A genuinely changed coverage date and completed window roster
+        # makes the frozen committee evidence stale. This is separate
+        # from review of a relay delivery or an incident action.
+        self.day = "2020-01-22"
+        ended_a = dict(threshold_only)
+        ended_a.update(expected_alerts(a["plan"], [
+            ("missing_window:2", "missing_window", "moderate"),
+            ("schedule_ended", "schedule_ended", "moderate"),
+        ]))
+        self.delivered(a, self.cycle(a), threshold_only, ended_a, self.feed(a, ended_a))
+        self.assertFalse(committee.snapshot(self.root, self.observer, snap)["current"])
+        with self.assertRaises(access.AccessDenied):
+            committee.disposition(self.root, self.admin, snap, "defer", "Synthetic stale coverage")
 
     def test_real_transport_interruption_retry_scope_and_revocation(self):
         self.initialize()
