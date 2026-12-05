@@ -224,6 +224,27 @@ class InstitutionTests(unittest.TestCase):
         with access.db(self.root) as conn:
             self.assertEqual(conn.execute("SELECT count(*) FROM assignments").fetchone()[0],1)
 
+    def test_idempotent_review_retry_rejects_ambiguous_or_unbounded_stored_payload(self):
+        token=self.login("doc-a")
+        actor=access.session(self.root,token)
+        verdicts=[{"slot":"b"*64,"verdict":"cannot_judge","notes":"\u0000"*4000}]
+        args=(self.root,actor,"job-example","missing_information","a"*64,verdicts)
+        first=access.submit(*args)
+        self.assertEqual(access.submit(*args),first)
+        with access.db(self.root) as conn:
+            original=conn.execute("SELECT payload FROM submissions").fetchone()[0]
+        duplicate=original.replace('"decision_grade": false','"decision_grade": false,"decision_grade": false')
+        self.assertNotEqual(original,duplicate)
+        for raw in (duplicate,b"\xff","x"*40000):
+            with self.subTest(length=len(raw)):
+                with access.db(self.root) as conn:
+                    conn.execute("UPDATE submissions SET payload=?",(raw,))
+                with self.assertRaises(access.AccessDenied):
+                    access.submit(*args)
+        with access.db(self.root) as conn:
+            conn.execute("UPDATE submissions SET payload=?",(original,))
+        self.assertEqual(access.submit(*args),first)
+
     def test_immutable_authenticated_submission_and_csrf(self):
         token=self.login("doc-a")
         actor=access.session(self.root,token)

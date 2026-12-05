@@ -14,7 +14,7 @@ from pathlib import Path
 
 from . import adjudicate, buyer_agent as buyer, buyer_jobs as jobs, buyer_plan, buyer_research, manifest
 from . import buyer_physician_review as review, institution_access as access
-from . import institution_worker_write as writes
+from . import institution_worker_write as writes, institution_review_storage as storage
 
 MAX_REVIEWERS = 30
 
@@ -32,15 +32,6 @@ def _snapshot(directory, actor, job_id, family, digest, slots):
         return _snapshot_locked(conn,actor,job_id,family,digest,slots)
 
 
-def _unique_pairs(pairs):
-    result={}
-    for key,value in pairs:
-        if key in result:
-            raise ValueError("duplicate review field")
-        result[key]=value
-    return result
-
-
 def _snapshot_locked(conn,actor,job_id,family,digest,slots):
     """Read one bounded snapshot of the account-bound review set.
 
@@ -51,11 +42,8 @@ def _snapshot_locked(conn,actor,job_id,family,digest,slots):
     because exploratory statistics do not use confidential reviewer notes.
     """
     _authorise(conn,actor)
-    maximum=8192+len(slots)*25000
-    query="""SELECT s.reviewer,s.manifest,s.digest,
-        CASE WHEN typeof(s.payload)='text'
-             AND length(CAST(s.payload AS BLOB)) BETWEEN 1 AND ?
-             THEN CAST(s.payload AS BLOB) END AS payload,
+    maximum=storage.byte_limit(len(slots))
+    query="SELECT s.reviewer,s.manifest,s.digest,"+storage.PROJECTION+""",
         a.manifest AS assigned_manifest
         FROM submissions s LEFT JOIN assignments a ON a.reviewer=s.reviewer
         AND a.job=s.job AND a.family=s.family
@@ -65,33 +53,11 @@ def _snapshot_locked(conn,actor,job_id,family,digest,slots):
     for row in rows:
         if len(records)>=MAX_REVIEWERS:
             raise access.AccessDenied("reviewer limit exceeded")
-        try:
-            if not isinstance(row["payload"],bytes):
-                raise ValueError("invalid review storage")
-            payload=json.loads(row["payload"].decode("utf-8"),object_pairs_hook=_unique_pairs)
-        except (ValueError,TypeError,RecursionError) as exc:
-            raise access.AccessDenied("review payload malformed or exceeds storage bounds") from exc
-        expected={"schema":"institution-review/1","reviewer":row["reviewer"],
-                  "job":job_id,"family":family,"manifest":digest,
-                  "identity":"authenticated_local_account",
-                  "clinical_credentials_verified":False,"adjudicated":False,"decision_grade":False}
-        if (row["manifest"]!=digest or row["assigned_manifest"]!=digest
-                or not isinstance(payload,dict)
-                or set(payload)!=set(expected)|{"verdicts"}
-                or any(payload.get(k)!=v for k,v in expected.items())
-                or buyer_plan._digest(payload)!=row["digest"]):
+        if row["manifest"]!=digest or row["assigned_manifest"]!=digest:
             raise access.AccessDenied("review provenance or integrity mismatch")
+        payload=storage.decode(row["payload"],reviewer=row["reviewer"],job=job_id,
+                               family=family,manifest=digest,digest=row["digest"],slots=slots)
         verdicts=payload["verdicts"]
-        if not isinstance(verdicts,list) or len(verdicts)!=len(slots):
-            raise access.AccessDenied("review coverage mismatch")
-        seen=set()
-        for v in verdicts:
-            if (not isinstance(v,dict) or set(v)!={"slot","verdict","notes"}
-                    or not isinstance(v["slot"],str) or v["slot"] not in slots
-                    or v["slot"] in seen or v["verdict"] not in review.VERDICTS
-                    or not isinstance(v["notes"],str) or len(v["notes"])>4000):
-                raise access.AccessDenied("invalid stored review verdict")
-            seen.add(v["slot"])
         records.append((row["digest"],{"verdicts":[{"slot":v["slot"],"verdict":v["verdict"]}
                                                  for v in verdicts]}))
     return records

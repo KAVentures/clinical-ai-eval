@@ -310,7 +310,7 @@ def review_template(directory, actor, job_id, family):
 
 
 def submit(directory, actor, job_id, family, manifest_hash, verdicts):
-    from . import institution_worker_write as writes
+    from . import institution_worker_write as writes, institution_review_storage as storage
     doc = review_template(directory, actor, job_id, family)
     req = doc["request"]
     if req["manifest_hash"] != manifest_hash:
@@ -337,16 +337,16 @@ def submit(directory, actor, job_id, family, manifest_hash, verdicts):
         if _assigned(conn, actor, job_id, family) != manifest_hash:
             raise AccessDenied("review assignment changed")
         key=(actor["user_id"],job_id,family)
-        previous=conn.execute("SELECT manifest,digest,payload FROM submissions"
-                              " WHERE reviewer=? AND job=? AND family=?",key).fetchone()
+        previous=conn.execute("SELECT s.manifest,s.digest,"+storage.PROJECTION+
+                              " FROM submissions s WHERE reviewer=? AND job=? AND family=?",
+                              (storage.byte_limit(len(seen)),*key)).fetchone()
         if previous is not None:
-            try:
-                stored=json.loads(previous["payload"])
-                if (previous["manifest"]!=manifest_hash or previous["digest"]!=digest
-                        or stored!=payload or buyer_plan._digest(stored)!=digest):
-                    raise AccessDenied("review already submitted or stored evidence changed; no overwrite")
-            except (ValueError,TypeError,RecursionError) as exc:
-                raise AccessDenied("review already submitted or stored evidence changed; no overwrite") from exc
+            if previous["manifest"]!=manifest_hash or previous["digest"]!=digest:
+                raise AccessDenied("review already submitted or stored evidence changed; no overwrite")
+            stored=storage.decode(previous["payload"],reviewer=key[0],job=job_id,family=family,
+                                  manifest=manifest_hash,digest=digest,slots=seen)
+            if stored!=payload:
+                raise AccessDenied("review already submitted or stored evidence changed; no overwrite")
         else:
             encoded=json.dumps(payload,ensure_ascii=False)
             expected=key+(manifest_hash,digest,encoded)

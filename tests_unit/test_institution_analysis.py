@@ -153,6 +153,20 @@ class AnalysisTests(unittest.TestCase):
                 analysis.analyze(self.root,self.admin,self.job,self.family)
             source.assert_not_called()
 
+    def test_rehashed_numeric_false_flags_are_not_accepted_as_boolean_provenance(self):
+        for field in ("clinical_credentials_verified","adjudicated","decision_grade"):
+            with self.subTest(field=field):
+                with access.db(self.root) as conn:
+                    old=conn.execute("SELECT payload,digest FROM submissions WHERE reviewer='doc-a'").fetchone()
+                    material=json.loads(old["payload"])
+                    material[field]=0
+                    conn.execute("UPDATE submissions SET payload=?,digest=? WHERE reviewer='doc-a'",
+                                 (json.dumps(material),buyer_plan._digest(material)))
+                with self.assertRaisesRegex(access.AccessDenied,"provenance or integrity"):
+                    analysis._snapshot(self.root,self.admin,self.job,self.family,self.digest,self.slots)
+                with access.db(self.root) as conn:
+                    conn.execute("UPDATE submissions SET payload=?,digest=? WHERE reviewer='doc-a'",tuple(old))
+
     def test_insufficient_reviews_refused(self):
         with access.db(self.root) as conn:
             conn.execute("DELETE FROM submissions WHERE reviewer='doc-b'")
