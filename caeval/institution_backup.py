@@ -442,6 +442,32 @@ def _restore_audit(conn,access,action,object_id):
         raise buyer.BuyerError("restore audit append differs from intended operation")
 
 
+def _restore_write_roster(conn,tables):
+    """Count original rows affected by the fixed restore operations.
+
+    All counts are taken before any revocation. Including foreign-key
+    session cascades and explicit grant/audit writes lets restore detect
+    extra trigger side effects without reading bearer tokens or payloads.
+    """
+    queries={
+        "sessions":("sessions","SELECT count(*) FROM sessions"),
+        "federated_sessions":("federated_sessions","SELECT count(*) FROM federated_sessions"),
+        "agent_grants":("agent_grants","SELECT count(*) FROM agent_grants"),
+        "evaluator_service_grants":("evaluator_service_grants","SELECT count(*) FROM evaluator_service_grants"),
+        "evaluator_active":("evaluator_service_grants","SELECT count(*) FROM evaluator_service_grants WHERE revoked=0"),
+        "ingestion_active":("lifecycle_ingestion_grants","SELECT count(*) FROM lifecycle_ingestion_grants WHERE revoked_seq IS NULL"),
+        "monitoring_schedules":("monitoring_schedules","SELECT count(*) FROM monitoring_schedules"),
+        "queued_collections":("research_collections","SELECT count(*) FROM research_collections WHERE state='queued'"),
+    }
+    return {name:conn.execute(query).fetchone()[0] if table in tables else 0
+            for name,(table,query) in queries.items()}
+
+
+def _restore_change(conn,sql,expected,message):
+    if conn.execute(sql).rowcount!=expected:
+        raise buyer.BuyerError(message)
+
+
 def _restore_access_authority(conn,access,backup_id):
     """Perform and verify the stopped-workspace authority transition."""
     # Reserve the write transaction before capturing the original roster.
@@ -455,24 +481,44 @@ def _restore_access_authority(conn,access,backup_id):
     if "research_collections" in tables:
         queued_studies=[r[0] for r in conn.execute(
             "SELECT DISTINCT study FROM research_collections WHERE state='queued' ORDER BY study")]
-    conn.execute("DELETE FROM sessions")
+    roster=_restore_write_roster(conn,tables)
+    initial_changes=conn.total_changes
+    expected_writes=(roster["sessions"]+roster["federated_sessions"]
+                     +roster["agent_grants"]+roster["evaluator_service_grants"]
+                     +roster["evaluator_active"]+2*roster["ingestion_active"]
+                     +roster["monitoring_schedules"]+len(queued_studies)
+                     +roster["queued_collections"]+1)
+    _restore_change(conn,"DELETE FROM sessions",roster["sessions"],
+                    "restored sessions remain or session inventory changed")
     # Restore is a new trust boundary: preserve history, not live grants.
     if "agent_grants" in tables:
-        conn.execute("UPDATE agent_grants SET revoked=1")
+        _restore_change(conn,"UPDATE agent_grants SET revoked=1",roster["agent_grants"],
+                        "restored agent grants remain active or inventory changed")
     if "evaluator_service_grants" in tables:
         grants=conn.execute("SELECT id FROM evaluator_service_grants WHERE revoked=0").fetchall()
-        conn.execute("UPDATE evaluator_service_grants SET revoked=1")
+        if len(grants)!=roster["evaluator_active"]:
+            raise buyer.BuyerError("restored evaluator service grant inventory changed")
+        _restore_change(conn,"UPDATE evaluator_service_grants SET revoked=1",
+                        roster["evaluator_service_grants"],
+                        "restored evaluator service grants remain active or inventory changed")
         for grant in grants:
             _restore_audit(conn,access,"evaluator-service-grant-revoked",grant["id"])
     from . import monitor_ingestion
-    monitor_ingestion.revoke_restored_grants(conn)
+    if monitor_ingestion.revoke_restored_grants(conn)!=roster["ingestion_active"]:
+        raise buyer.BuyerError("restored monitoring ingestion grant inventory changed")
     if "monitoring_schedules" in tables:
-        conn.execute("UPDATE monitoring_schedules SET enabled=0")
+        _restore_change(conn,"UPDATE monitoring_schedules SET enabled=0",
+                        roster["monitoring_schedules"],
+                        "restored monitoring schedules remain enabled or inventory changed")
     if "research_collections" in tables:
-        conn.execute("UPDATE research_studies SET state='collection_cancelled' WHERE id IN (SELECT study FROM research_collections WHERE state='queued')")
-        conn.execute("UPDATE research_collections SET state='cancelled' WHERE state='queued'")
+        _restore_change(conn,"UPDATE research_studies SET state='collection_cancelled' WHERE id IN (SELECT study FROM research_collections WHERE state='queued')",
+                        len(queued_studies),"restored research collection study was not cancelled")
+        _restore_change(conn,"UPDATE research_collections SET state='cancelled' WHERE state='queued'",
+                        roster["queued_collections"],"restored research collections remain active")
     _restore_audit(conn,access,"workspace-restored",backup_id)
     _verify_restored_authority(conn,tables,queued_studies)
+    if conn.total_changes-initial_changes!=expected_writes:
+        raise buyer.BuyerError("unexpected database writes during restore; publication refused")
 
 
 def restore(backup,destination,*,services_stopped=False,expected_backup_id=None):

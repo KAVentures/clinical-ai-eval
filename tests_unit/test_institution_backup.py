@@ -184,6 +184,72 @@ class RestoreAuthorityTests(unittest.TestCase):
             self.assertEqual(conn.execute("SELECT revoked FROM evaluator_service_grants").fetchone()[0],0)
 
 
+    def test_revocation_cannot_discard_grant_history(self):
+        from caeval import agent_grants
+        access.provision(self.root,"operator","operator","Synthetic test password!")
+        with access.db(self.root) as conn:
+            agent_grants._schema(conn)
+            conn.execute("INSERT INTO agent_grants VALUES(?,?,?,?,?,?,?,?,?)",
+                         ("a"*64,"b"*64,"operator","[]","c"*64,"d"*64,9999999999,1,0))
+            conn.execute("""CREATE TRIGGER fixture_delete_revoked_grant
+              AFTER UPDATE OF revoked ON agent_grants
+              WHEN NEW.revoked=1 BEGIN DELETE FROM agent_grants WHERE id=NEW.id; END""")
+        out=self.create()
+        with self.assertRaisesRegex(buyer.BuyerError,"unexpected database writes"):
+            backup.restore(self.destination,self.restored,services_stopped=True)
+        self.assertFalse(self.restored.exists())
+        self.assertEqual(backup.check(self.destination),out)
+        with access.db(self.root) as conn:
+            self.assertEqual(conn.execute("SELECT id,revoked FROM agent_grants").fetchone()[0],"a"*64)
+            self.assertEqual(conn.execute("SELECT revoked FROM agent_grants").fetchone()[0],0)
+
+    def test_revocation_cannot_disable_unrelated_account(self):
+        access.provision(self.root,"operator","operator","Synthetic test password!")
+        old=access.login(self.root,"operator","Synthetic test password!")
+        with access.db(self.root) as conn:
+            conn.execute("""CREATE TRIGGER fixture_disable_account_after_session_delete
+              AFTER DELETE ON sessions BEGIN UPDATE users SET enabled=0 WHERE id=OLD.user_id; END""")
+        out=self.create()
+        with self.assertRaisesRegex(buyer.BuyerError,"unexpected database writes"):
+            backup.restore(self.destination,self.restored,services_stopped=True)
+        self.assertFalse(self.restored.exists())
+        self.assertEqual(backup.check(self.destination),out)
+        self.assertEqual(access.session(self.root,old)["user_id"],"operator")
+
+    def test_legitimate_session_cascade_and_grant_history_are_preserved(self):
+        from caeval import agent_grants,evaluator_service
+        access.provision(self.root,"operator","operator","Synthetic test password!")
+        with access.db(self.root) as conn:
+            agent_grants._schema(conn)
+            evaluator_service._schema(conn)
+            conn.execute("INSERT INTO federated_identities VALUES(?,?,?)",
+                         ("fixture-issuer","a"*64,"operator"))
+            conn.execute("INSERT INTO sessions VALUES(?,?,?,?)",
+                         ("session-fixture","operator","csrf-fixture",9999999999))
+            conn.execute("INSERT INTO federated_sessions VALUES(?,?,?)",
+                         ("session-fixture","fixture-issuer","a"*64))
+            for n,flag in (("a",0),("b",1)):
+                conn.execute("INSERT INTO agent_grants VALUES(?,?,?,?,?,?,?,?,?)",
+                             (n*64,n*64,"operator","[]","c"*64,"d"*64,9999999999,1,flag))
+                conn.execute("INSERT INTO evaluator_service_grants VALUES(?,?,?,?,?,?)",
+                             (n*64,n*64,"operator","c"*64,9999999999,flag))
+        out=self.create()
+        result=backup.restore(self.destination,self.restored,services_stopped=True)
+        self.assertTrue(result["sessions_revoked"])
+        self.assertTrue(result["agent_grants_revoked"])
+        self.assertTrue(result["evaluator_service_grants_revoked"])
+        with access.db(self.restored) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM sessions").fetchone()[0],0)
+            self.assertEqual(conn.execute("SELECT count(*) FROM federated_sessions").fetchone()[0],0)
+            self.assertEqual(conn.execute("SELECT count(*) FROM federated_identities").fetchone()[0],1)
+            for table in ("agent_grants","evaluator_service_grants"):
+                self.assertEqual([tuple(r) for r in conn.execute(
+                    "SELECT id,revoked FROM "+table+" ORDER BY id")],[("a"*64,1),("b"*64,1)])
+            self.assertEqual([r[0] for r in conn.execute(
+                "SELECT object_id FROM audit WHERE action='evaluator-service-grant-revoked'")],["a"*64])
+        self.assertEqual(backup.check(self.destination),out)
+
+
 class RestoreAuthorityPredicateTests(unittest.TestCase):
     def setUp(self):
         self.conn=sqlite3.connect(":memory:")
