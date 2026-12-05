@@ -98,12 +98,57 @@ def _id(binding):
     })
 
 
+# SQL projections are constant, never derived from user input. Do not fetch
+# unbounded text or BLOBs even when an offline database is corrupt.
+_STUDY_ID_COLUMN = (
+    "CASE WHEN typeof(s.id)='text' AND length(CAST(s.id AS BLOB))=64"
+    " THEN s.id END AS id"
+)
+_STUDY_COLUMNS = (
+    _STUDY_ID_COLUMN + ","
+    " CASE WHEN typeof(s.owner)='text' AND length(CAST(s.owner AS BLOB)) BETWEEN 1 AND 96"
+    " THEN s.owner END AS owner,"
+    " CASE WHEN typeof(s.plan_sha256)='text' AND length(CAST(s.plan_sha256 AS BLOB))=64"
+    " THEN s.plan_sha256 END AS plan_sha256,"
+    " CASE WHEN typeof(s.binding)='blob' AND length(s.binding) BETWEEN 1 AND ?"
+    " THEN s.binding END AS binding,"
+    " CASE WHEN typeof(s.binding_sha256)='text' AND length(CAST(s.binding_sha256 AS BLOB))=64"
+    " THEN s.binding_sha256 END AS binding_sha256,"
+    " CASE WHEN typeof(s.head)='text' AND length(CAST(s.head AS BLOB))=64"
+    " THEN s.head END AS head,"
+    " CASE WHEN typeof(s.event_count)='integer' THEN s.event_count END AS event_count,"
+    " CASE WHEN typeof(s.event_bytes)='integer' THEN s.event_bytes END AS event_bytes,"
+    " CASE WHEN typeof(s.phase)='text' AND length(CAST(s.phase AS BLOB)) BETWEEN 1 AND 16"
+    " THEN s.phase END AS phase"
+)
+
+
 def _row(conn, identifier):
-    row = conn.execute("SELECT * FROM protected_native_audit_studies WHERE id=?",
-                       (audit._digest(identifier),)).fetchone()
+    row = conn.execute(
+        "SELECT " + _STUDY_COLUMNS + " FROM protected_native_audit_studies s WHERE s.id=?",
+        (MAX_EVENT_BYTES, audit._digest(identifier))).fetchone()
     if row is None:
         raise access.AccessDenied("protected audit study unavailable")
     return row
+
+
+def _study_ids(conn, *, owner=None, reviewer=None):
+    """Enumerate only bounded IDs before loading a single private binding."""
+    audit._require(owner is None or reviewer is None, "invalid native study inventory filter")
+    sql = "SELECT " + _STUDY_ID_COLUMN + " FROM protected_native_audit_studies s"
+    params = ()
+    if owner is not None:
+        sql += " WHERE s.owner=?"
+        params = (audit._token(owner),)
+    elif reviewer is not None:
+        sql += (" JOIN protected_native_audit_reviewers r ON s.id=r.study"
+                " WHERE r.reviewer=?")
+        params = (audit._token(reviewer),)
+    stored = conn.execute(sql + " ORDER BY s.id LIMIT ?", (*params, MAX_STUDIES + 1)).fetchall()
+    audit._require(len(stored) <= MAX_STUDIES, "native study inventory exceeds limit")
+    ids = [audit._digest(row["id"]) for row in stored]
+    audit._require(len(ids) == len(set(ids)), "duplicate native study inventory identity")
+    return ids
 
 
 def _manager(conn, actor, row, *, mutate=False):
@@ -405,22 +450,18 @@ def manager_index(directory, actor):
         _schema(conn)
         conn.execute("BEGIN IMMEDIATE")
         _actor(conn,actor,"admin","operator")
-        if actor["role"] == "admin":
-            stored = conn.execute("SELECT * FROM protected_native_audit_studies ORDER BY id").fetchall()
-        else:
-            stored = conn.execute("SELECT * FROM protected_native_audit_studies WHERE owner=? ORDER BY id",
-                                  (actor["user_id"],)).fetchall()
-        audit._require(len(stored) <= MAX_STUDIES,"native study inventory exceeds limit")
+        identifiers = _study_ids(conn, owner=None if actor["role"] == "admin" else actor["user_id"])
         rows = []
-        for row in stored:
+        for identifier in identifiers:
             try:
+                row = _row(conn, identifier)
                 binding,state,_ = _load(conn,row)
                 rows.append({"native_study_id":row["id"],"phase":state.phase,
                              "checkpoint_sha256":_checkpoint(row,state)["sha256"],
                              "head_sha256":state.head,"review_progress":state.status()["review_progress"],
                              "custodian_can_mutate":row["owner"] == actor["user_id"]})
             except (ValueError,TypeError,RuntimeError,KeyError,AttributeError,sqlite3.Error):
-                rows.append({"native_study_id":row["id"],"phase":"unavailable",
+                rows.append({"native_study_id":identifier,"phase":"unavailable",
                              "checkpoint_sha256":None,"head_sha256":None,"review_progress":None,
                              "custodian_can_mutate":False})
         access._audit(conn,actor["user_id"],AUDIT_PREFIX+"manager-index-viewed")
@@ -441,14 +482,11 @@ def reviewer_index(directory, actor):
         _schema(conn)
         conn.execute("BEGIN IMMEDIATE")
         _actor(conn,actor,"reviewer")
-        stored = conn.execute(
-            "SELECT s.* FROM protected_native_audit_studies s "
-            "JOIN protected_native_audit_reviewers r ON s.id=r.study "
-            "WHERE r.reviewer=? ORDER BY s.id",(actor["user_id"],)).fetchall()
-        audit._require(len(stored) <= MAX_STUDIES,"native reviewer inventory exceeds limit")
+        identifiers = _study_ids(conn, reviewer=actor["user_id"])
         rows = []
-        for row in stored:
+        for identifier in identifiers:
             try:
+                row = _row(conn, identifier)
                 role = _assigned(conn,actor,row)
                 binding,state,_ = _load(conn,row)
                 if state.phase == "review":
@@ -460,7 +498,7 @@ def reviewer_index(directory, actor):
                 rows.append({"native_study_id":row["id"],"own_role":role,
                              "own_available_assignments":count,"status":status})
             except (ValueError,TypeError,RuntimeError,KeyError,AttributeError,sqlite3.Error):
-                rows.append({"native_study_id":row["id"],"own_role":None,
+                rows.append({"native_study_id":identifier,"own_role":None,
                              "own_available_assignments":None,"status":"unavailable"})
         access._audit(conn,actor["user_id"],AUDIT_PREFIX+"reviewer-index-viewed")
         return audit._seal(REVIEWER_SCHEMA,{
