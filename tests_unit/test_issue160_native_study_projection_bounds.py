@@ -191,3 +191,51 @@ def test_native_audit_actor_projection_and_count_boundary(database, monkeypatch)
             native._audit_rows(conn, ident)
     conn.execute("UPDATE audit SET actor='owner' WHERE seq=1")
     assert len(native._audit_rows(conn, ident)) == 3
+
+
+@pytest.mark.parametrize("column,raw", [
+    ("owner", b"owner\xff"),
+    ("owner", b"owner\x00"),
+    ("owner", b"-invalid"),
+    ("owner", b"invalid actor"),
+    ("plan_sha256", b"a" * 63 + b"\xff"),
+    ("plan_sha256", b"a" * 63 + b"\x00"),
+    ("binding_sha256", b"A" * 64),
+    ("head", b"a" * 63 + b"\xff"),
+    ("phase", b"review\xff"),
+])
+def test_corrupt_text_is_rejected_before_driver_decodes_it(database, column, raw):
+    conn, rows = database
+    ident = rows[0][0]
+    conn.execute("UPDATE protected_native_audit_studies SET " + column +
+                 "=CAST(? AS TEXT) WHERE id=?", (raw, ident))
+    assert native._row(conn, ident)[column] is None
+    assert tuple(native._row(conn, rows[1][0])) == rows[1]
+
+
+def test_inventory_rejects_non_utf8_study_identifier(database):
+    conn, rows = database
+    raw = list(rows[0])
+    raw[0] = b"a" * 63 + b"\xff"
+    raw[2] = d("invalid-text-plan")
+    raw[4] = d("invalid-text-binding")
+    conn.execute("INSERT INTO protected_native_audit_studies VALUES"
+                 "(CAST(? AS TEXT),?,?,?,?,?,?,?,?)", raw)
+    with pytest.raises(audit.AuditError):
+        native._study_ids(conn)
+    assert native._study_ids(conn, owner="other") == [rows[1][0]]
+
+
+def test_roster_and_audit_refuse_non_utf8_identity(database):
+    conn, ident = make_roster(database)
+    conn.execute("UPDATE protected_native_audit_reviewers SET reviewer=CAST(? AS TEXT)"
+                 " WHERE study=? AND reviewer='reviewer-c'", (b"reviewer-\xff", ident))
+    with pytest.raises(audit.AuditError):
+        native._reviewer_roster(conn, ident)
+    conn.execute("CREATE TABLE audit(seq INTEGER PRIMARY KEY,actor TEXT,action TEXT,"
+                 "object_id TEXT,outcome TEXT)")
+    conn.execute("INSERT INTO audit(actor,action,object_id,outcome)"
+                 " VALUES(CAST(? AS TEXT),?,?,'ok')",
+                 (b"owner\xff", native.AUDIT_PREFIX + "freeze", ident))
+    with pytest.raises(audit.AuditError):
+        native._audit_rows(conn, ident)
