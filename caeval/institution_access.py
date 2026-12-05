@@ -108,33 +108,63 @@ def provision(directory, user_id, role, password):
     manual._identifier(user_id)
     if role not in ROLES or not isinstance(password, str) or len(password) < 14:
         raise AccessDenied("known role and password of at least 14 characters required")
+    from . import institution_worker_write as writes
     salt = secrets.token_hex(16)
     digest = _password(password, salt)
     with db(directory) as conn:
         conn.execute("BEGIN IMMEDIATE")
         try:
-            conn.execute("INSERT INTO users(id,role,salt,password_hash) VALUES(?,?,?,?)",
-                         (user_id, role, salt, digest))
+            expected=(user_id,role,salt,digest,1)
+            def verify():
+                saved=conn.execute("SELECT id,role,salt,password_hash,enabled FROM users WHERE id=?",
+                                   (user_id,)).fetchone()
+                return saved is not None and tuple(saved)==expected
+            writes.one(conn,"INSERT INTO users(id,role,salt,password_hash) VALUES(?,?,?,?)",
+                       expected[:4],verify,label="institutional account creation")
         except sqlite3.IntegrityError as exc:
             raise AccessDenied("account already exists") from exc
-        _audit(conn, "local-admin", "account-created", user_id)
+        writes.audit(conn,"local-admin","account-created",user_id)
     return {"user_id": user_id, "role": role}
 
 
+def _delete_sessions(conn, predicate, params):
+    """Check exact session deletion plus native federated-session cascades."""
+    # The predicate is selected only by the internal caller.
+    if predicate not in ("user_id=?","digest=?","expires<=?"):
+        raise AccessDenied("unsupported session deletion")
+    count=conn.execute("SELECT count(*) FROM sessions WHERE "+predicate,params).fetchone()[0]
+    cascades=conn.execute("SELECT count(*) FROM federated_sessions WHERE digest IN"
+                          " (SELECT digest FROM sessions WHERE "+predicate+")",params).fetchone()[0]
+    initial=conn.total_changes
+    if (conn.execute("DELETE FROM sessions WHERE "+predicate,params).rowcount!=count
+            or conn.execute("SELECT 1 FROM sessions WHERE "+predicate+" LIMIT 1",params).fetchone()
+            or conn.total_changes-initial!=count+cascades):
+        raise AccessDenied("session deletion changed unexpected records")
+
+
 def disable(directory, user_id):
+    from . import institution_worker_write as writes
     manual._identifier(user_id)
     with db(directory) as conn:
         conn.execute("BEGIN IMMEDIATE")
-        if conn.execute("UPDATE users SET enabled=0 WHERE id=?", (user_id,)).rowcount != 1:
+        before=conn.execute("SELECT * FROM users WHERE id=?",(user_id,)).fetchone()
+        if before is None:
             raise AccessDenied("unknown account")
-        conn.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
-        _audit(conn, "local-admin", "account-disabled", user_id)
+        expected={**dict(before),"enabled":0}
+        def verify():
+            after=conn.execute("SELECT * FROM users WHERE id=?",(user_id,)).fetchone()
+            return after is not None and dict(after)==expected
+        writes.one(conn,"UPDATE users SET enabled=0 WHERE id=?",(user_id,),verify,
+                   label="institutional account disable")
+        _delete_sessions(conn,"user_id=?",(user_id,))
+        writes.audit(conn,"local-admin","account-disabled",user_id)
 
 
 def login(directory, user_id, password):
     """Serialize throttled authentication; generic failures, including unknown IDs."""
     if not isinstance(user_id, str) or len(user_id) > 128 or not isinstance(password, str):
         raise AccessDenied("invalid credentials")
+    from . import institution_worker_write as writes
     key = hashlib.sha256(user_id.encode()).hexdigest()
     now = int(time.time())
     denied = False
@@ -142,7 +172,7 @@ def login(directory, user_id, password):
     with db(directory) as conn:
         conn.execute("BEGIN IMMEDIATE")
         conn.execute("DELETE FROM failures WHERE at<?", (now-WINDOW_SECONDS,))
-        conn.execute("DELETE FROM sessions WHERE expires<=?", (now,))
+        _delete_sessions(conn,"expires<=?",(now,))
         n = conn.execute("SELECT count(*) FROM failures WHERE user_key=?", (key,)).fetchone()[0]
         total = conn.execute("SELECT count(*) FROM failures").fetchone()[0]
         if n >= MAX_FAILURES or total >= 100:
@@ -157,15 +187,24 @@ def login(directory, user_id, password):
             except (ValueError, AccessDenied):
                 valid = False
             if not valid or not row or not row["enabled"] or row["role"] == "vendor":
-                conn.execute("INSERT INTO failures(user_key,at) VALUES(?,?)", (key, now))
-                _audit(conn, "anonymous", "login", "", "denied")
+                def verify_failure():
+                    saved=conn.execute("SELECT user_key,at FROM failures WHERE rowid=last_insert_rowid()").fetchone()
+                    return saved is not None and tuple(saved)==(key,now)
+                writes.one(conn,"INSERT INTO failures(user_key,at) VALUES(?,?)",
+                           (key,now),verify_failure,label="login failure checkpoint")
+                writes.audit(conn,"anonymous","login","",outcome="denied")
                 denied = True
             else:
                 token = secrets.token_urlsafe(32)
                 conn.execute("DELETE FROM failures WHERE user_key=?", (key,))
-                conn.execute("INSERT INTO sessions VALUES(?,?,?,?)",
-                             (_digest(token), user_id, secrets.token_urlsafe(32), now+SESSION_SECONDS))
-                _audit(conn, user_id, "login")
+                expected=(_digest(token),user_id,secrets.token_urlsafe(32),now+SESSION_SECONDS)
+                def verify_session():
+                    saved=conn.execute("SELECT digest,user_id,csrf,expires FROM sessions WHERE digest=?",
+                                       (expected[0],)).fetchone()
+                    return saved is not None and tuple(saved)==expected
+                writes.one(conn,"INSERT INTO sessions VALUES(?,?,?,?)",expected,verify_session,
+                           label="login session creation")
+                writes.audit(conn,user_id,"login","")
     if denied:
         raise AccessDenied("invalid credentials or temporarily throttled")
     return token
@@ -189,10 +228,15 @@ def session(directory, token):
 
 
 def logout(directory, token):
+    from . import institution_worker_write as writes
     actor = session(directory, token)
     with db(directory) as conn:
-        conn.execute("DELETE FROM sessions WHERE digest=?", (_digest(token),))
-        _audit(conn, actor["user_id"], "logout")
+        conn.execute("BEGIN IMMEDIATE")
+        row=conn.execute("SELECT user_id FROM sessions WHERE digest=?",(_digest(token),)).fetchone()
+        if row is None or row["user_id"]!=actor["user_id"]:
+            raise AccessDenied("session changed before logout")
+        _delete_sessions(conn,"digest=?",(_digest(token),))
+        writes.audit(conn,actor["user_id"],"logout","")
 
 
 def require(actor, *roles):
@@ -200,8 +244,17 @@ def require(actor, *roles):
         raise AccessDenied("role not permitted")
 
 
+def _active_account(conn,actor,*roles):
+    """Check local authority again at the actual metadata release boundary."""
+    require(actor,*roles)
+    user=conn.execute("SELECT role,enabled FROM users WHERE id=?",(actor["user_id"],)).fetchone()
+    if not user or user["enabled"]!=1 or user["role"]!=actor["role"]:
+        raise AccessDenied("active authorised account required")
+
+
 def assign(directory, reviewer_id, job_id, family):
     """Trusted local administrator assigns one immutable package to a reviewer."""
+    from . import institution_worker_write as writes
     manual._identifier(reviewer_id)
     doc = review.template(directory, job_id, family)
     digest = doc["request"]["manifest_hash"]
@@ -214,15 +267,23 @@ def assign(directory, reviewer_id, job_id, family):
                            (reviewer_id, job_id, family)).fetchone()
         if old and old["manifest"] != digest:
             raise AccessDenied("assignment bound to different evidence; use a fresh job")
-        conn.execute("INSERT OR IGNORE INTO assignments VALUES(?,?,?,?)",
-                     (reviewer_id, job_id, family, digest))
-        _audit(conn, "local-admin", "review-assigned", job_id)
+        if old is None:
+            expected=(reviewer_id,job_id,family,digest)
+            def verify():
+                saved=conn.execute("SELECT reviewer,job,family,manifest FROM assignments"
+                                   " WHERE reviewer=? AND job=? AND family=?",expected[:3]).fetchone()
+                return saved is not None and tuple(saved)==expected
+            writes.one(conn,"INSERT INTO assignments VALUES(?,?,?,?)",expected,verify,
+                       label="physician review assignment")
+        writes.audit(conn,"local-admin","review-assigned",job_id)
     return {"reviewer": reviewer_id, "job": job_id, "family": family, "manifest": digest}
 
 
 def assignments(directory, actor):
     require(actor, "reviewer")
     with db(directory) as conn:
+        conn.execute("BEGIN")
+        _active_account(conn,actor,"reviewer")
         rows = conn.execute("""SELECT a.job,a.family,a.manifest,
           CASE WHEN s.digest IS NULL THEN 0 ELSE 1 END AS submitted
           FROM assignments a LEFT JOIN submissions s ON a.reviewer=s.reviewer
@@ -242,16 +303,24 @@ def _assigned(conn, actor, job_id, family):
 
 
 def review_template(directory, actor, job_id, family):
+    from . import institution_worker_write as writes
     with db(directory) as conn:
         bound = _assigned(conn, actor, job_id, family)
     doc = review.template(directory, job_id, family)
     if doc["request"]["manifest_hash"] != bound:
         raise AccessDenied("assigned evidence changed")
-    event(directory, actor["user_id"], "review-opened", job_id)
+    # Package reconstruction can be slow. Revalidate the active local
+    # reviewer and exact assignment immediately before releasing case text.
+    with db(directory) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if _assigned(conn,actor,job_id,family)!=bound:
+            raise AccessDenied("review assignment changed during evidence preparation")
+        writes.audit(conn,actor["user_id"],"review-opened",job_id)
     return doc
 
 
 def submit(directory, actor, job_id, family, manifest_hash, verdicts):
+    from . import institution_worker_write as writes, institution_review_storage as storage
     doc = review_template(directory, actor, job_id, family)
     req = doc["request"]
     if req["manifest_hash"] != manifest_hash:
@@ -277,24 +346,42 @@ def submit(directory, actor, job_id, family, manifest_hash, verdicts):
         conn.execute("BEGIN IMMEDIATE")
         if _assigned(conn, actor, job_id, family) != manifest_hash:
             raise AccessDenied("review assignment changed")
-        previous = conn.execute("SELECT digest FROM submissions WHERE reviewer=? AND job=? AND family=?",
-                                (actor["user_id"],job_id,family)).fetchone()
-        if previous and previous["digest"] != digest:
-            raise AccessDenied("review already submitted; no overwrite")
-        conn.execute("INSERT OR IGNORE INTO submissions VALUES(?,?,?,?,?,?)",
-                     (actor["user_id"],job_id,family,manifest_hash,digest,json.dumps(payload,ensure_ascii=False)))
-        _audit(conn, actor["user_id"], "review-submitted", job_id)
+        key=(actor["user_id"],job_id,family)
+        previous=conn.execute("SELECT s.manifest,s.digest,"+storage.PROJECTION+
+                              " FROM submissions s WHERE reviewer=? AND job=? AND family=?",
+                              (storage.byte_limit(len(seen)),*key)).fetchone()
+        if previous is not None:
+            if previous["manifest"]!=manifest_hash or previous["digest"]!=digest:
+                raise AccessDenied("review already submitted or stored evidence changed; no overwrite")
+            stored=storage.decode(previous["payload"],reviewer=key[0],job=job_id,family=family,
+                                  manifest=manifest_hash,digest=digest,slots=seen)
+            if stored!=payload:
+                raise AccessDenied("review already submitted or stored evidence changed; no overwrite")
+        else:
+            encoded=json.dumps(payload,ensure_ascii=False)
+            expected=key+(manifest_hash,digest,encoded)
+            def verify():
+                saved=conn.execute("SELECT reviewer,job,family,manifest,digest,payload FROM submissions"
+                                   " WHERE reviewer=? AND job=? AND family=?",key).fetchone()
+                return saved is not None and tuple(saved)==expected
+            writes.one(conn,"INSERT INTO submissions VALUES(?,?,?,?,?,?)",expected,verify,
+                       label="physician review submission")
+        writes.audit(conn,actor["user_id"],"review-submitted",job_id)
     return {"digest":digest,"decision_grade":False}
 
 
 def audit(directory, actor):
     require(actor,"admin")
     with db(directory) as conn:
+        conn.execute("BEGIN")
+        _active_account(conn,actor,"admin")
         return [dict(r) for r in conn.execute("SELECT * FROM audit ORDER BY seq DESC LIMIT 200")]
 
 
 def summary(directory, actor):
-    require(actor,"admin","operator","observer")
+    from . import institution_worker_write as writes
+    with db(directory) as conn:
+        _active_account(conn,actor,"admin","operator","observer")
     # Deliberately omit raw responses, model credentials, case text, reviewer
     # identities, individual verdicts and supplier-sensitive reports.
     result=[]
@@ -302,5 +389,8 @@ def summary(directory, actor):
         row=jobs.status(directory,stored["id"])
         result.append({"job":row["id"],"status":row["status"],"mode":row["mode"],
                        "n_packages":len(row["result"].get("packages",[]))})
-    event(directory,actor["user_id"],"job-summary-opened")
+    with db(directory) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _active_account(conn,actor,"admin","operator","observer")
+        writes.audit(conn,actor["user_id"],"job-summary-opened","")
     return result

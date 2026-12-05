@@ -17,6 +17,7 @@ from pathlib import Path
 
 from . import buyer_agent as buyer, buyer_assessment as assessment, buyer_manual as manual
 from . import buyer_research, claim, manifest, pipeline, project, selection, packsource, maturity, executors
+from . import buyer_queue_transition
 
 MAX_JOBS = 200
 TIMEOUT_SECONDS = 1800
@@ -51,8 +52,12 @@ def _db(directory):
 
 def _public(row):
     obj = dict(row)
-    obj["result"] = json.loads(obj["result"])
-    obj["real_judges"] = bool(obj["real_judges"])
+    if type(obj["real_judges"]) is not int or obj["real_judges"] not in (0,1):
+        raise buyer.BuyerError("invalid queued evaluator network policy")
+    obj["result"]=manual._parse(obj["result"].encode("utf-8")) if isinstance(obj["result"],str) else None
+    if not isinstance(obj["result"],dict):
+        raise buyer.BuyerError("invalid queued evaluation result")
+    obj["real_judges"]=bool(obj["real_judges"])
     obj["decision_grade"] = False
     obj["response_provenance"] = "operator_attested_unverified"
     return obj
@@ -77,16 +82,18 @@ def enqueue(directory, assessment_id, *, service_request=None, cohort_job=None, 
             prior=db.execute("SELECT * FROM jobs WHERE id=?",(job,)).fetchone()
             if prior is not None:
                 if (prior["assessment_id"]!=assessment_id or prior["mode"]!=record["mode"]
-                        or bool(prior["real_judges"])!=real or prior["status"]!="queued"):
+                        or type(prior["real_judges"]) is not int or prior["real_judges"]!=int(real)
+                        or prior["status"]!="queued" or prior["started_at"] is not None
+                        or prior["finished_at"] is not None or prior["result"]!="{}"):
                     raise buyer.BuyerError("existing service job differs; investigate before recovery")
                 return _public(prior)
         if db.execute("SELECT count(*) FROM jobs").fetchone()[0] >= MAX_JOBS:
             raise buyer.BuyerError("job limit reached")
-        db.execute("INSERT INTO jobs(id,assessment_id,status,mode,real_judges) VALUES (?,?,?,?,?)",
-                   (job, assessment_id, "queued", record["mode"], int(real)))
-        row = db.execute("SELECT * FROM jobs WHERE id=?", (job,)).fetchone()
+        row=buyer_queue_transition.insert_queued(db,"evaluation",
+              {"id":job,"assessment_id":assessment_id,"mode":record["mode"],"real_judges":int(real)})
+        result=_public(row)
         db.commit()
-        return _public(row)
+        return result
 
 
 def _get(db, job_id):
@@ -124,23 +131,32 @@ def _read_inputs(job, binding):
         raise buyer.BuyerError("unexpected execution input inventory")
     if {p.name for p in (job / "pack").iterdir()} != {p.split("/",1)[1] for p in pack_files}:
         raise buyer.BuyerError("execution case pack inventory changed")
-    for name, digest in files.items():
-        p = job / name
-        if p.is_symlink() or not p.is_file() or p.stat().st_size > manual.MAX_REQUEST_BYTES:
-            raise buyer.BuyerError("invalid execution input")
-        if assessment._sha(p.read_bytes()) != digest:
+    captured={}
+    for name,digest in files.items():
+        raw=buyer_research._bounded_read(job/name,max_bytes=manual.MAX_REQUEST_BYTES)
+        if assessment._sha(raw)!=digest:
             raise buyer.BuyerError("execution input changed")
-    for rel, digest in binding["scientific_definitions"].items():
-        if manifest.hash_file(manifest.definition_file(rel)) != digest:
+        captured[name]=raw
+    definitions=binding["scientific_definitions"]
+    required_definitions=set(manifest.DEFINITION_SOURCES)|set(manifest.EXECUTOR_DEFINITION_SOURCES["generic_paired_text"])
+    if not isinstance(definitions,dict) or set(definitions)!=required_definitions:
+        raise buyer.BuyerError("execution scientific definition inventory changed")
+    for rel,digest in definitions.items():
+        if not digest or manifest.hash_file(manifest.definition_file(rel))!=digest:
             raise buyer.BuyerError("scientific definition changed")
-    cfg = project.load(job)
+    # Prepared project YAML is canonical JSON; consume the captured bytes
+    # directly, rather than reopening an already verified mutable pathname.
+    data=manual._parse(captured["project.yaml"])
+    if not isinstance(data,dict):
+        raise buyer.BuyerError("invalid captured execution project")
+    cfg=project.Project(path=job,data=data)
     cfg.require_valid()
-    panel = pipeline.load_panel(job / "panel.toml")
-    pipeline.assess_panel(panel)
-    cases, desc = packsource.resolve({"source":str(job / "pack")},"clinician_vignette")
-    if desc["content_hash"] != binding["pack_content_hash"]:
+    panel=assessment._panel_snapshot(captured["panel.toml"])
+    cases,desc=manual._resolve_pack_snapshot("pack",{name.split("/",1)[1]:captured[name]
+                                                     for name in pack_files})
+    if desc["content_hash"]!=binding["pack_content_hash"]:
         raise buyer.BuyerError("execution pack content changed")
-    responses = json.loads((job / "responses.json").read_text(encoding="utf-8"))
+    responses=manual._parse(captured["responses.json"])
     if not isinstance(responses,dict) or any(not isinstance(v,str) or not v.strip() for v in responses.values()):
         raise buyer.BuyerError("invalid collected response mapping")
     return cfg,panel,cases,desc,responses
@@ -217,8 +233,8 @@ def _verify(directory, row):
         seen.update(ids)
         review = read_json("review_manifest")
         review_ids=[r["cell_id"] for r in review["expected_cells"]]
-        if (review["n_expected"] != len(review_ids) or len(review_ids)!=len(set(review_ids))
-                or not set(review_ids)<=ids):
+        if (type(review["n_expected"]) is not int or review["n_expected"]!=len(review_ids)
+                or len(review_ids)!=len(set(review_ids)) or not set(review_ids)<=ids):
             raise buyer.BuyerError("invalid review coverage")
         packages.append({"family_id": family, "manifest_hash": meta["manifest_hash"],
                          "claim": derived.effective_claim, "review_count": review["n_expected"],
@@ -233,7 +249,7 @@ def status(directory, job_id):
         row = _public(_get(db, job_id))
     if row["status"] == "completed":
         try:
-            if _verify(directory, row) != row["result"]:
+            if assessment.buyer_plan._canonical(_verify(directory,row))!=assessment.buyer_plan._canonical(row["result"]):
                 raise buyer.BuyerError("execution result changed")
         except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError):
             row.update(status="invalid", result={"reason": "package integrity or binding changed"})
@@ -242,12 +258,14 @@ def status(directory, job_id):
 
 def cancel(directory, job_id):
     with _db(directory) as db:
-        _get(db, job_id)
-        if db.execute("UPDATE jobs SET status='cancelled', finished_at=CURRENT_TIMESTAMP "
-                      "WHERE id=? AND status='queued'", (job_id,)).rowcount != 1:
+        db.execute("BEGIN IMMEDIATE")
+        row=_get(db,job_id)
+        if row["status"]!="queued":
             raise buyer.BuyerError("only queued jobs can be cancelled")
+        _public(row)
+        buyer_queue_transition.transition(db,"evaluation",job_id,"queued","cancelled")
         db.commit()
-    return status(directory, job_id)
+    return status(directory,job_id)
 
 
 def execute(directory, job_id, *, allow_model_calls=False):
@@ -268,14 +286,14 @@ def execute(directory, job_id, *, allow_model_calls=False):
             raise buyer.BuyerError("only queued jobs may execute")
         if row["real_judges"] and not allow_model_calls:
             raise buyer.BuyerError("real judges require explicit operator approval for model calls")
-        db.execute("UPDATE jobs SET status='running', started_at=CURRENT_TIMESTAMP WHERE id=?", (job_id,))
+        claimed_row=buyer_queue_transition.transition(db,"evaluation",job_id,"queued","running")
         db.commit()
     final, result = "failed", {"reason": "execution or verification failed"}
     try:
         record = assessment.check(directory, row["assessment_id"])
         expected, files = assessment._material(directory, record["submission_id"],
                                                 record["panel_id"], record["governance"], conditions_hash=record.get("conditions_hash"))
-        if expected != record or record["mode"] != row["mode"]:
+        if assessment.buyer_plan._canonical(expected)!=assessment.buyer_plan._canonical(record) or record["mode"]!=row["mode"]:
             raise buyer.BuyerError("assessment changed before execution")
         job = _job_path(directory, job_id)
         job.mkdir(mode=0o700)
@@ -294,12 +312,16 @@ def execute(directory, job_id, *, allow_model_calls=False):
         env = os.environ.copy()
         package_parent = str(Path(__file__).resolve().parents[1])
         env["PYTHONPATH"] = package_parent + os.pathsep + env.get("PYTHONPATH", "")
+        with _db(directory) as db:
+            buyer_queue_transition.check_running(db,"evaluation",job_id,claimed_row)
         proc = subprocess.run([sys.executable, "-m", "caeval.cli", "run", "--project", "."],
                               cwd=job, env=env, stdin=subprocess.DEVNULL,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                               timeout=TIMEOUT_SECONDS, check=False)
         if proc.returncode != 0:
             raise buyer.BuyerError("canonical runner failed")
+        with _db(directory) as db:
+            buyer_queue_transition.check_running(db,"evaluation",job_id,claimed_row)
         result = _verify(directory, row)
         final = "completed"
     except subprocess.TimeoutExpired:
@@ -308,7 +330,8 @@ def execute(directory, job_id, *, allow_model_calls=False):
         pass
     finally:
         with _db(directory) as db:
-            db.execute("UPDATE jobs SET status=?, result=?, finished_at=CURRENT_TIMESTAMP WHERE id=? AND status='running'",
-                       (final, json.dumps(result), job_id))
+            db.execute("BEGIN IMMEDIATE")
+            buyer_queue_transition.transition(db,"evaluation",job_id,"running",final,
+                                              serialized=json.dumps(result),claimed_row=claimed_row)
             db.commit()
     return status(directory, job_id)

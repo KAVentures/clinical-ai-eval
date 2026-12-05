@@ -12,6 +12,7 @@ import time
 from . import (institution_research as studio, institution_access as access,
                buyer_connector as connector, buyer_manual as manual, buyer_plan,
                formal_review as formal, adapters, citation_trace_protocol)
+from . import institution_worker_write as writes
 
 MAX_CALLS=200
 MAX_PROMPT_BYTES=64*1024
@@ -98,6 +99,29 @@ def _job(conn,identifier):
     return job
 
 
+def _state_change(conn,identifier,old,new,*,study=False,receipt_hash=None):
+    """Compare every retained field except the explicitly authorized transition."""
+    table,key=("research_studies","id") if study else ("research_collections","study")
+    before=conn.execute("SELECT * FROM "+table+" WHERE "+key+"=?",(identifier,)).fetchone()
+    if before is None or before["state"]!=old:
+        raise access.AccessDenied("research collection state changed")
+    expected=dict(before)
+    expected["state"]=new
+    if receipt_hash is None:
+        sql="UPDATE "+table+" SET state=? WHERE "+key+"=? AND state=?"
+        params=(new,identifier,old)
+    else:
+        if study or old!="running" or new!="raw_collected":
+            raise access.AccessDenied("invalid receipt transition")
+        expected["receipt_hash"]=receipt_hash
+        sql="UPDATE "+table+" SET state=?,receipt_hash=? WHERE "+key+"=? AND state=?"
+        params=(new,receipt_hash,identifier,old)
+    def verify():
+        after=conn.execute("SELECT * FROM "+table+" WHERE "+key+"=?",(identifier,)).fetchone()
+        return after is not None and dict(after)==expected
+    writes.one(conn,sql,params,verify,label="research collection state transition")
+
+
 def queue(directory,actor,identifier,connector_id,plan_hash,*,confirmed=False):
     if confirmed is not True:
         raise access.AccessDenied("explicit exact plan and local collection approval required")
@@ -114,17 +138,28 @@ def queue(directory,actor,identifier,connector_id,plan_hash,*,confirmed=False):
         protocol.read(conn,row)
         _,_,_,_,_,binding=_material(directory,row,connector_id)
         digest=buyer_plan._digest(binding)
-        conn.execute("INSERT INTO research_collections(study,binding,binding_hash,state) VALUES(?,?,?,?)",
-                     (identifier,json.dumps(binding),digest,"queued"))
-        conn.execute("UPDATE research_studies SET state='collecting' WHERE id=?",(identifier,))
-        access._audit(conn,actor["user_id"],"research-collection-queued",identifier)
+        encoded=json.dumps(binding)
+        def verify():
+            saved=conn.execute("SELECT study,binding,binding_hash,state,receipt_hash"
+                               " FROM research_collections WHERE study=?",(identifier,)).fetchone()
+            return saved is not None and tuple(saved)==(identifier,encoded,digest,"queued",None)
+        writes.one(conn,"INSERT INTO research_collections(study,binding,binding_hash,state) VALUES(?,?,?,?)",
+                   (identifier,encoded,digest,"queued"),verify,label="research collection queue")
+        _state_change(conn,identifier,"planned","collecting",study=True)
+        writes.audit(conn,actor["user_id"],"research-collection-queued",identifier)
         return digest
 
 
 def _record(conn,identifier,index,slot,status,answer):
     payload={"slot":slot,"status":status,"answer":answer}
-    conn.execute("INSERT INTO research_collection_outcomes VALUES(?,?,?,?,?,?)",
-                 (identifier,slot,index,status,answer,buyer_plan._digest(payload)))
+    expected=(identifier,slot,index,status,answer,buyer_plan._digest(payload))
+    def verify():
+        saved=conn.execute("SELECT study,slot,ordinal,status,answer,digest"
+                           " FROM research_collection_outcomes WHERE study=? AND slot=?",
+                           (identifier,slot)).fetchone()
+        return saved is not None and tuple(saved)==expected
+    writes.one(conn,"INSERT INTO research_collection_outcomes VALUES(?,?,?,?,?,?)",
+               expected,verify,label="research collection outcome checkpoint")
 
 
 def _outcomes(conn,identifier,binding,*,complete=True):
@@ -177,8 +212,8 @@ def execute(directory,identifier,approved_binding,*,allow_candidate_calls=False)
         headers=adapters.expand_env(cfg["headers"])
         if any(not isinstance(v,str) or len(v)>8192 or "\r" in v or "\n" in v for v in headers.values()):
             raise access.AccessDenied("invalid credential header")
-        conn.execute("UPDATE research_collections SET state='running' WHERE study=?",(identifier,))
-        access._audit(conn,"local-admin","research-collection-started",identifier)
+        _state_change(conn,identifier,"queued","running")
+        writes.audit(conn,"local-admin","research-collection-started",identifier)
     deadline=time.monotonic()+MAX_RUNTIME
     used,failures=0,0
     stopped=False
@@ -236,10 +271,9 @@ def execute(directory,identifier,approved_binding,*,allow_candidate_calls=False)
                  "decision_grade":False}
         receipt["receipt_hash"]=buyer_plan._digest(receipt)
         formal._publish_once(root/"collection-receipt.json",receipt)
-        conn.execute("UPDATE research_collections SET state='raw_collected',receipt_hash=? WHERE study=?",
-                     (receipt["receipt_hash"],identifier))
-        conn.execute("UPDATE research_studies SET state='raw_collected' WHERE id=?",(identifier,))
-        access._audit(conn,"local-admin","research-collection-finished",identifier)
+        _state_change(conn,identifier,"running","raw_collected",receipt_hash=receipt["receipt_hash"])
+        _state_change(conn,identifier,"collecting","raw_collected",study=True)
+        writes.audit(conn,"local-admin","research-collection-finished",identifier)
         return {"receipt_hash":receipt["receipt_hash"],"counts":receipt["counts"]}
 
 
@@ -252,9 +286,9 @@ def cancel(directory,actor,identifier):
         job=_job(conn,identifier)
         if row["state"]!="collecting" or job["state"]!="queued":
             raise access.AccessDenied("only queued work can be cancelled")
-        conn.execute("UPDATE research_collections SET state='cancelled' WHERE study=?",(identifier,))
-        conn.execute("UPDATE research_studies SET state='collection_cancelled' WHERE id=?",(identifier,))
-        access._audit(conn,actor["user_id"],"research-collection-cancelled",identifier)
+        _state_change(conn,identifier,"queued","cancelled")
+        _state_change(conn,identifier,"collecting","collection_cancelled",study=True)
+        writes.audit(conn,actor["user_id"],"research-collection-cancelled",identifier)
 
 
 def abandon(directory,identifier,*,worker_stopped=False):
@@ -267,9 +301,9 @@ def abandon(directory,identifier,*,worker_stopped=False):
         job=_job(conn,identifier)
         if row["state"]!="collecting" or job["state"]!="running":
             raise access.AccessDenied("only interrupted running collection can be abandoned")
-        conn.execute("UPDATE research_collections SET state='interrupted' WHERE study=?",(identifier,))
-        conn.execute("UPDATE research_studies SET state='collection_interrupted' WHERE id=?",(identifier,))
-        access._audit(conn,"local-admin","research-collection-abandoned",identifier)
+        _state_change(conn,identifier,"running","interrupted")
+        _state_change(conn,identifier,"collecting","collection_interrupted",study=True)
+        writes.audit(conn,"local-admin","research-collection-abandoned",identifier)
 
 
 def receipt(directory,conn,row):

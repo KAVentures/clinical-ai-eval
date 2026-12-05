@@ -1,11 +1,12 @@
 """Institutional fixed synthetic image-text ledger, restricted to saved plans."""
-import json
 from . import (buyer_plan, buyer_manual as manual, institution_access as access,
                institution_setup as setup, research_buyer_coverage as bridge,
                image_text_readiness as image)
+from . import institution_synthetic_storage as storage
 
 EVENT="synthetic-image-text-assessment-recorded"
 MAX_RECORDS=200
+MAX_STORED_BYTES=2*image.MAX_FILE
 
 
 def _schema(conn):
@@ -24,13 +25,15 @@ def prepare(directory,actor,plan_id):
 
 
 def _check_inventory(conn):
-    rows=conn.execute("SELECT id,audit_seq FROM synthetic_image_text_reports").fetchall()
-    live={r["id"] for r in rows}
-    events=conn.execute("SELECT object_id,seq FROM audit WHERE action=? AND outcome='ok'",(EVENT,)).fetchall()
-    by_id={e["object_id"]:e["seq"] for e in events}
-    if (len(by_id)!=len(events) or live != set(by_id)
-            or any(by_id[r["id"]]!=r["audit_seq"] for r in rows)):
-        raise access.AccessDenied("synthetic assessment inventory differs from audit history")
+    storage.check_inventory(conn,"image_text",MAX_RECORDS)
+
+
+def _row(conn,identifier):
+    return storage.row(conn,"image_text",identifier,MAX_STORED_BYTES)
+
+
+def _rows(conn,*,audit_order=False):
+    yield from storage.rows(conn,"image_text",MAX_STORED_BYTES,MAX_RECORDS,audit_order=audit_order)
 
 
 def submit(directory,actor,plan_id,responses,*,confirmed=False):
@@ -48,8 +51,11 @@ def submit(directory,actor,plan_id,responses,*,confirmed=False):
         doc={"schema":"institution-synthetic-image-text/1","plan_id":plan_id,
              "vendor_id":p["vendor_id"],"submitted_by":actor["user_id"],
              "package":package,"decision_grade":False}
+        encoded=buyer_plan._canonical(doc)
+        if len(encoded)>MAX_STORED_BYTES:
+            raise access.AccessDenied("synthetic assessment storage limit")
         ident=buyer_plan._digest(doc)
-        old=conn.execute("SELECT * FROM synthetic_image_text_reports WHERE id=?",(ident,)).fetchone()
+        old=_row(conn,ident)
         if old:
             _read(directory,conn,old)
             return ident
@@ -58,38 +64,22 @@ def submit(directory,actor,plan_id,responses,*,confirmed=False):
         access._audit(conn,actor["user_id"],EVENT,ident)
         seq=conn.execute("SELECT last_insert_rowid()").fetchone()[0]
         conn.execute("INSERT INTO synthetic_image_text_reports VALUES(?,?,?,?)",
-                     (ident,plan_id,buyer_plan._canonical(doc).decode("utf-8"),seq))
+                     (ident,plan_id,encoded.decode("utf-8"),seq))
         return ident
 
 
 def _read(directory,conn,row):
-    doc=json.loads(row["payload"])
-    if (doc.get("schema")!="institution-synthetic-image-text/1" or doc.get("decision_grade") is not False
-            or buyer_plan._digest(doc)!=row["id"] or doc["plan_id"]!=row["plan_id"]):
-        raise access.AccessDenied("synthetic report integrity mismatch")
-    audit=conn.execute("SELECT seq,actor FROM audit WHERE action=? AND object_id=? AND outcome='ok'",
-                      (EVENT,row["id"])).fetchall()
-    if len(audit)!=1 or audit[0]["seq"]!=row["audit_seq"] or audit[0]["actor"]!=doc["submitted_by"]:
-        raise access.AccessDenied("synthetic report audit mismatch")
-    p=buyer_plan.load(directory,row["plan_id"],include_freshness=False)
-    if (p["vendor_id"]!=doc["vendor_id"] or {k:p["plan"]["target"][k] for k in ("name","version")}!=doc["package"]["plan"]["target"]):
-        raise access.AccessDenied("saved buyer plan mismatch")
-    image.verify(doc["package"])
-    try:
-        bridge._buyer_plan(directory,row["plan_id"])
-        current=True
-    except (ValueError,RuntimeError,OSError,KeyError,TypeError):
-        current=False
-    return {**doc,"id":row["id"],"scope_current":current}
+    return storage.read(directory,conn,"image_text",row,MAX_STORED_BYTES,image.verify)
 
 
 def detail(directory,actor,identifier):
     with access.db(directory) as conn:
         setup._actor(conn,actor)
         _schema(conn)
+        conn.execute("BEGIN IMMEDIATE")
+        setup._actor(conn,actor)
         _check_inventory(conn)
-        manual._identifier(identifier,digest=True)
-        row=conn.execute("SELECT * FROM synthetic_image_text_reports WHERE id=?",(identifier,)).fetchone()
+        row=_row(conn,identifier)
         if not row:
             raise access.AccessDenied("unknown synthetic assessment")
         result=_read(directory,conn,row)
@@ -102,9 +92,12 @@ def inventory(directory,actor):
     with access.db(directory) as conn:
         committee._actor(conn,actor)
         _schema(conn)
+        if not conn.in_transaction:
+            conn.execute("BEGIN")
+        committee._actor(conn,actor)
         _check_inventory(conn)
         result=[]
-        for row in conn.execute("SELECT * FROM synthetic_image_text_reports ORDER BY audit_seq").fetchall():
+        for row in _rows(conn,audit_order=True):
             item={"id":row["id"],"state":"unavailable","synthetic":True,"decision_grade":False}
             try:
                 d=_read(directory,conn,row)

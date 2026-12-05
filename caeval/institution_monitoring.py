@@ -19,6 +19,7 @@ from . import buyer_agent as buyer, buyer_connector as connector, buyer_jobs as 
 from . import buyer_assessment as assessment, buyer_manual as manual, buyer_plan
 from . import institution_access as access, institution_lifecycle as lifecycle
 from . import buyer_research, manifest, project
+from . import institution_worker_write as writes
 
 MAX_SCHEDULES=100
 MAX_OCCURRENCES=500
@@ -130,9 +131,14 @@ def create(directory,actor,spec,*,confirmed=False):
         binding={**material,"id":identifier,"pilot_id":pilot["id"],"interval_seconds":interval,
                  "first_due":first,"alert_delta":float(delta),"owner":actor["user_id"]}
         digest=buyer_plan._digest(binding)
-        conn.execute("INSERT INTO monitoring_schedules(id,binding,digest,owner,next_due) VALUES(?,?,?,?,?)",
-                     (identifier,json.dumps(binding),digest,actor["user_id"],first))
-        access._audit(conn,actor["user_id"],"monitoring-schedule-frozen",identifier)
+        encoded=json.dumps(binding)
+        def verify():
+            saved=conn.execute("SELECT id,binding,digest,owner,next_due,enabled"
+                               " FROM monitoring_schedules WHERE id=?",(identifier,)).fetchone()
+            return saved is not None and tuple(saved)==(identifier,encoded,digest,actor["user_id"],first,1)
+        writes.one(conn,"INSERT INTO monitoring_schedules(id,binding,digest,owner,next_due) VALUES(?,?,?,?,?)",
+                   (identifier,encoded,digest,actor["user_id"],first),verify,label="monitoring schedule registration")
+        writes.audit(conn,actor["user_id"],"monitoring-schedule-frozen",identifier)
     return {"id":identifier,"binding_hash":digest,"decision_grade":False}
 
 
@@ -143,10 +149,26 @@ def _schedule(conn,identifier):
         raise access.AccessDenied("unknown schedule")
     row=dict(row)
     b=json.loads(row["binding"])
-    if buyer_plan._digest(b)!=row["digest"] or b["id"]!=identifier or b["owner"]!=row["owner"]:
+    if (buyer_plan._digest(b)!=row["digest"] or b["id"]!=identifier or b["owner"]!=row["owner"]
+            or type(row["enabled"]) is not int or row["enabled"] not in (0,1)
+            or type(row["next_due"]) is not int):
         raise access.AccessDenied("schedule binding changed")
     row["binding"]=b
     return row
+
+
+def _schedule_update(conn,identifier,field,value):
+    if field not in ("enabled","next_due"):
+        raise access.AccessDenied("unsupported schedule transition")
+    before=conn.execute("SELECT * FROM monitoring_schedules WHERE id=?",(identifier,)).fetchone()
+    if before is None:
+        raise access.AccessDenied("unknown schedule")
+    expected={**dict(before),field:value}
+    def verify():
+        after=conn.execute("SELECT * FROM monitoring_schedules WHERE id=?",(identifier,)).fetchone()
+        return after is not None and dict(after)==expected
+    writes.one(conn,"UPDATE monitoring_schedules SET "+field+"=? WHERE id=?",
+               (value,identifier),verify,label="monitoring schedule transition")
 
 
 def disable(directory,actor,identifier):
@@ -155,8 +177,8 @@ def disable(directory,actor,identifier):
         conn.execute("BEGIN IMMEDIATE")
         _account(conn,actor,("admin",))
         _schedule(conn,identifier)
-        conn.execute("UPDATE monitoring_schedules SET enabled=0 WHERE id=?",(identifier,))
-        access._audit(conn,actor["user_id"],"monitoring-schedule-disabled",identifier)
+        _schedule_update(conn,identifier,"enabled",0)
+        writes.audit(conn,actor["user_id"],"monitoring-schedule-disabled",identifier)
 
 
 def _current(directory,b):
@@ -294,23 +316,46 @@ def _report(directory,b,job_id,collection_id):
             "interpretation":"Descriptive fixed-pack matched-cell changes only; no statistical equivalence, clinical safety or deployment authorization."}
 
 
-def _active(directory,identifier,digest):
+def _active(directory,identifier,digest,*,occurrence=None,collection_id=None,job_id=None):
     with access.db(directory) as conn:
         _schema(conn)
         lifecycle._schema(conn)
+        conn.execute("BEGIN")
         row=_schedule(conn,identifier)
         _eligible(conn,row)
         if row["digest"]!=digest:
             raise access.AccessDenied("schedule changed")
+        if occurrence is not None:
+            current=conn.execute("SELECT schedule_id,state,collection_id,job_id"
+                                 " FROM monitoring_occurrences WHERE id=?",(occurrence,)).fetchone()
+            if current is None or tuple(current)!=(identifier,"running",collection_id,job_id):
+                raise access.AccessDenied("monitoring occurrence or child binding changed")
+
+
+def _occurrence_update(conn,occurrence,changes):
+    if not changes or set(changes)-{"state","collection_id","job_id","report","report_digest"}:
+        raise access.AccessDenied("unsupported monitoring occurrence transition")
+    before=conn.execute("SELECT * FROM monitoring_occurrences WHERE id=?",(occurrence,)).fetchone()
+    if before is None or before["state"]!="running":
+        raise access.AccessDenied("occurrence no longer running")
+    expected={**dict(before),**changes}
+    sql="UPDATE monitoring_occurrences SET "+",".join(key+"=?" for key in changes)+" WHERE id=? AND state='running'"
+    def verify():
+        after=conn.execute("SELECT * FROM monitoring_occurrences WHERE id=?",(occurrence,)).fetchone()
+        return after is not None and dict(after)==expected
+    writes.one(conn,sql,(*changes.values(),occurrence),verify,label="monitoring occurrence transition")
 
 
 def _checkpoint(directory,occurrence,collection_id,job_id):
     with access.db(directory) as conn:
         _schema(conn)
         conn.execute("BEGIN IMMEDIATE")
-        if conn.execute("UPDATE monitoring_occurrences SET collection_id=?,job_id=? WHERE id=? AND state='running'",
-                        (collection_id,job_id,occurrence)).rowcount!=1:
-            raise access.AccessDenied("occurrence no longer running")
+        before=conn.execute("SELECT collection_id,job_id FROM monitoring_occurrences WHERE id=?",
+                            (occurrence,)).fetchone()
+        if (before is None or before["collection_id"] not in (None,collection_id)
+                or before["job_id"] not in (None,job_id)):
+            raise access.AccessDenied("monitoring child identity changed")
+        _occurrence_update(conn,occurrence,{"collection_id":collection_id,"job_id":job_id})
 
 
 def run_due(directory,identifier,approved_digest,*,allow_candidate_calls=False,allow_model_calls=False):
@@ -336,30 +381,39 @@ def run_due(directory,identifier,approved_digest,*,allow_candidate_calls=False,a
         skipped=(now-row["next_due"])//b["interval_seconds"]
         due=row["next_due"]+skipped*b["interval_seconds"]
         occurrence="occ-"+uuid.uuid4().hex
-        conn.execute("INSERT INTO monitoring_occurrences(id,schedule_id,due,skipped_intervals,state) VALUES(?,?,?,?,?)",
-                     (occurrence,identifier,due,skipped,"running"))
-        conn.execute("UPDATE monitoring_schedules SET next_due=? WHERE id=?",(due+b["interval_seconds"],identifier))
-        access._audit(conn,row["owner"],"monitoring-occurrence-claimed",occurrence)
+        material=(occurrence,identifier,due,skipped,"running")
+        def verify():
+            saved=conn.execute("SELECT id,schedule_id,due,skipped_intervals,state,collection_id,job_id,report,report_digest"
+                               " FROM monitoring_occurrences WHERE id=?",(occurrence,)).fetchone()
+            return saved is not None and tuple(saved)==material+(None,None,None,None)
+        writes.one(conn,"INSERT INTO monitoring_occurrences(id,schedule_id,due,skipped_intervals,state) VALUES(?,?,?,?,?)",
+                   material,verify,label="monitoring occurrence claim")
+        _schedule_update(conn,identifier,"next_due",due+b["interval_seconds"])
+        writes.audit(conn,row["owner"],"monitoring-occurrence-claimed",occurrence)
     state="failed"
     result={"reason":"collection, scientific execution or verification failed","decision_grade":False}
     collection_id=job_id=None
     try:
         _current(directory,b)
-        _active(directory,identifier,approved_digest)
+        _active(directory,identifier,approved_digest,occurrence=occurrence,
+                    collection_id=collection_id,job_id=job_id)
         collection=connector.queue(directory,b["exchange_id"],b["connector_id"])
         collection_id=collection["id"]
         _checkpoint(directory,occurrence,collection_id,None)
         if collection["binding"]!=b["connector_binding"]:
             raise buyer.BuyerError("collection binding changed")
-        _active(directory,identifier,approved_digest)
+        _active(directory,identifier,approved_digest,occurrence=occurrence,
+                    collection_id=collection_id,job_id=job_id)
         collected=connector.execute(directory,collection_id,collection["binding_hash"],row["owner"],
-                                    before_call=lambda: _active(directory,identifier,approved_digest))
+                                    before_call=lambda: _active(directory,identifier,approved_digest,occurrence=occurrence,
+                    collection_id=collection_id,job_id=job_id))
         if collected["state"]!="complete_unscored":
             state="incomplete" if collected["state"]=="incomplete" else "failed"
             result={"reason":"candidate collection did not complete","decision_grade":False}
         else:
             _current(directory,b)
-            _active(directory,identifier,approved_digest)
+            _active(directory,identifier,approved_digest,occurrence=occurrence,
+                    collection_id=collection_id,job_id=job_id)
             prepared=assessment.prepare(directory,collected["receipt"]["submission_id"],b["panel_id"],b["governance"],
                                         conditions_hash=b.get("conditions_hash"))
             if (prepared["scientific_definitions"]!=b["scientific_definitions"]
@@ -370,11 +424,13 @@ def run_due(directory,identifier,approved_digest,*,allow_candidate_calls=False,a
             job=jobs.enqueue(directory,prepared["assessment_id"])
             job_id=job["id"]
             _checkpoint(directory,occurrence,collection_id,job_id)
-            _active(directory,identifier,approved_digest)
+            _active(directory,identifier,approved_digest,occurrence=occurrence,
+                    collection_id=collection_id,job_id=job_id)
             completed=jobs.execute(directory,job_id,allow_model_calls=allow_model_calls)
             if completed["status"]=="completed":
                 result=_report(directory,b,job_id,collection_id)
-                _active(directory,identifier,approved_digest)
+                _active(directory,identifier,approved_digest,occurrence=occurrence,
+                    collection_id=collection_id,job_id=job_id)
                 state="completed"
     except (OSError,ValueError,RuntimeError,KeyError,TypeError,AttributeError):
         pass
@@ -393,10 +449,9 @@ def run_due(directory,identifier,approved_digest,*,allow_candidate_calls=False,a
         with access.db(directory) as conn:
             _schema(conn)
             conn.execute("BEGIN IMMEDIATE")
-            conn.execute("""UPDATE monitoring_occurrences SET state=?,collection_id=?,job_id=?,report=?,report_digest=?
-                          WHERE id=? AND state='running'""",
-                         (state,collection_id,job_id,json.dumps(result),buyer_plan._digest(result),occurrence))
-            access._audit(conn,row["owner"],"monitoring-occurrence-"+state,occurrence)
+            _occurrence_update(conn,occurrence,{"state":state,"collection_id":collection_id,
+                "job_id":job_id,"report":json.dumps(result),"report_digest":buyer_plan._digest(result)})
+            writes.audit(conn,row["owner"],"monitoring-occurrence-"+state,occurrence)
     return {"id":occurrence,"status":state,"skipped_intervals":skipped,"job_id":job_id,"decision_grade":False}
 
 

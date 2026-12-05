@@ -271,11 +271,10 @@ def _source(directory,conn,actor,req,plan,source_id):
                 "complete_roster":evidence["report"]["roster_complete"]}
     else:
         from . import institution_fhir as fhir, institution_hl7 as hl7, institution_image_text as image
-        module,table={"fhir":(fhir,"synthetic_fhir_reports"),"hl7":(hl7,"synthetic_hl7_reports"),
-                      "image_text":(image,"synthetic_image_text_reports")}[kind]
+        module={"fhir":fhir,"hl7":hl7,"image_text":image}[kind]
         module._schema(conn)
         module._check_inventory(conn)
-        row=conn.execute("SELECT * FROM "+table+" WHERE id=?",(source_id,)).fetchone()
+        row=module._row(conn,source_id)
         if not row:
             raise access.AccessDenied("synthetic source missing")
         doc=module._read(directory,conn,row)

@@ -148,6 +148,51 @@ class UnifiedAssessmentTests(unittest.TestCase):
         rows=u.status(self.root,self.actors["observer"],ident)["requirements"]
         self.assertEqual(next(r for r in rows if r["requirement"]["id"]=="fhir-a")["state"],"source_unavailable")
 
+    def test_all_synthetic_modalities_reject_corrupt_storage_in_locked_programme(self):
+        from caeval import (institution_hl7 as hl7_service, hl7_readiness as hl7,
+                            institution_image_text as image_service, image_text_readiness as image)
+        from tests_unit.test_hl7_readiness import exact as hl7_exact
+
+        pid=self.plan()
+        admin,operator,observer=(self.actors[x] for x in ("admin","operator","observer"))
+        modules={"fhir":fhir_service,"hl7":hl7_service,"image_text":image_service}
+        programme=self.freeze({"programme_id":"all-synthetic","plans":[pid],
+            "requirements":[{"id":kind,"kind":kind,"plan_id":pid,"family":None}
+                            for kind in modules]})
+        sources={"fhir":self.fhir_source(pid)}
+        plan=hl7_service.prepare(self.root,operator,pid)["plan"]
+        sources["hl7"]=hl7_service.submit(self.root,operator,pid,hl7_exact(plan),confirmed=True)
+        plan=image_service.prepare(self.root,operator,pid)["plan"]
+        response=image.template(plan)
+        for actual,expected in zip(response["responses"],plan["rows"]):
+            actual.update(status=expected["expected_status"],value=expected["expected_value"])
+        sources["image_text"]=image_service.submit(self.root,operator,pid,response,confirmed=True)
+        for kind,ident in sources.items():
+            self.lock(programme,kind,ident)
+        good=u.status(self.root,observer,programme)
+        self.assertTrue(good["all_planned_sources_available"])
+        self.assertFalse(good["deployment_authorized"])
+        for kind,module in modules.items():
+            with self.subTest(kind=kind):
+                ident=sources[kind]
+                table="synthetic_"+kind+"_reports"
+                with access.db(self.root) as conn:
+                    original=module._row(conn,ident)["payload"]
+                    conn.execute("UPDATE "+table+" SET payload=CAST(zeroblob(?) AS TEXT) WHERE id=?",
+                                 (module.MAX_STORED_BYTES+1,ident))
+                    self.assertIsNone(module._row(conn,ident)["payload"])
+                self.assertEqual(module.inventory(self.root,observer)[0]["state"],"unavailable")
+                with self.assertRaises(access.AccessDenied):
+                    module.detail(self.root,operator,ident)
+                status=u.status(self.root,observer,programme)
+                self.assertFalse(status["all_planned_sources_available"])
+                self.assertFalse(status["deployment_authorized"])
+                failed=next(r for r in status["requirements"] if r["requirement"]["kind"]==kind)
+                self.assertEqual(failed["state"],"source_unavailable")
+                with access.db(self.root) as conn:
+                    conn.execute("UPDATE "+table+" SET payload=? WHERE id=?",(original.decode("utf-8"),ident))
+                self.assertEqual(u.status(self.root,observer,programme),good)
+
     def test_audit_deletion_and_export_tampering(self):
         pid=self.plan()
         ident=self.freeze(self.spec(pid))

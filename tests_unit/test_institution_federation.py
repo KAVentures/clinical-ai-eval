@@ -122,6 +122,77 @@ class FederationTests(unittest.TestCase):
         with access.db(self.root) as conn:
             self.assertEqual(conn.execute("SELECT count(*) FROM federated_sessions").fetchone()[0],0)
 
+    def test_federated_account_creation_rolls_back_if_binding_or_audit_missing(self):
+        for trigger in (
+            "BEFORE INSERT ON federated_identities",
+            "BEFORE INSERT ON audit WHEN NEW.action='federated-account-created'",
+        ):
+            with self.subTest(trigger=trigger):
+                with access.db(self.root) as conn:
+                    conn.execute("CREATE TRIGGER fixture_fault "+trigger+" BEGIN SELECT RAISE(IGNORE); END")
+                with self.assertRaises(access.AccessDenied):
+                    federation.provision(self.root,"new-doc","reviewer",self.issuer,"new-subject")
+                with access.db(self.root) as conn:
+                    self.assertIsNone(conn.execute("SELECT 1 FROM users WHERE id='new-doc'").fetchone())
+                    self.assertIsNone(conn.execute("SELECT 1 FROM federated_identities WHERE user_id='new-doc'").fetchone())
+                    conn.execute("DROP TRIGGER fixture_fault")
+        result=federation.provision(self.root,"new-doc","reviewer",self.issuer,"new-subject")
+        self.assertEqual(result["login"],"federated_only")
+
+    def test_federated_session_binding_or_audit_failure_rolls_back_rotation(self):
+        token=self.login()
+        for trigger in (
+            "BEFORE INSERT ON federated_sessions",
+            "BEFORE INSERT ON audit WHEN NEW.action='federated-login'",
+        ):
+            with self.subTest(trigger=trigger):
+                with access.db(self.root) as conn:
+                    conn.execute("CREATE TRIGGER fixture_fault "+trigger+" BEGIN SELECT RAISE(IGNORE); END")
+                with self.assertRaises(access.AccessDenied):
+                    self.idp.login(self.root,self.headers(),previous=token)
+                self.assertEqual(self.idp.session(self.root,self.headers(),token)["user_id"],"clinician-a")
+                with access.db(self.root) as conn:
+                    self.assertEqual(conn.execute("SELECT count(*) FROM sessions").fetchone()[0],1)
+                    self.assertEqual(conn.execute("SELECT count(*) FROM federated_sessions").fetchone()[0],1)
+                    conn.execute("DROP TRIGGER fixture_fault")
+        new=self.idp.login(self.root,self.headers(),previous=token)
+        with self.assertRaises(access.AccessDenied):
+            self.idp.session(self.root,self.headers(),token)
+        self.assertEqual(self.idp.session(self.root,self.headers(),new)["user_id"],"clinician-a")
+        with self.assertRaises(access.AccessDenied):
+            access.session(self.root,new)
+
+    def test_federated_logout_cannot_acknowledge_suppressed_revocation(self):
+        token=self.login()
+        with access.db(self.root) as conn:
+            conn.execute("CREATE TRIGGER fixture_fault BEFORE DELETE ON sessions BEGIN SELECT RAISE(IGNORE); END")
+        with self.assertRaisesRegex(access.AccessDenied,"session deletion"):
+            self.idp.logout(self.root,self.headers(),token)
+        self.assertEqual(self.idp.session(self.root,self.headers(),token)["user_id"],"clinician-a")
+        with access.db(self.root) as conn:
+            conn.execute("DROP TRIGGER fixture_fault")
+        self.idp.logout(self.root,self.headers(),token)
+        with access.db(self.root) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM sessions").fetchone()[0],0)
+            self.assertEqual(conn.execute("SELECT count(*) FROM federated_sessions").fetchone()[0],0)
+
+    def test_gateway_secret_reader_refuses_truncated_or_linked_file(self):
+        path=self.base/"gateway.key"
+        path.write_text(self.secret+"\n")
+        path.chmod(0o600)
+        self.assertEqual(federation.read_secret(path),self.secret)
+        path.write_text(self.secret+" "*64+"x")
+        with self.assertRaises(access.AccessDenied):
+            federation.read_secret(path)
+        path.write_text(self.secret+"\n")
+        linked=self.base/"gateway-linked.key"
+        try:
+            os.link(path,linked)
+        except (OSError,NotImplementedError):
+            self.skipTest("hard links unavailable")
+        with self.assertRaises(access.AccessDenied):
+            federation.read_secret(path)
+
     def test_no_duplicate_subject_or_existing_account_takeover(self):
         for args in (("new","admin",self.issuer,"sub-a"),
                      ("local-admin","admin",self.issuer,"new-sub"),

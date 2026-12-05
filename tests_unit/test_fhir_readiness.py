@@ -174,5 +174,62 @@ class FhirBrowserTests(unittest.TestCase):
             service.detail(self.root,self.actors["operator"],ident)
 
 
+class BoundedNativeFhirTests(unittest.TestCase):
+    setUp=FhirBrowserTests.setUp
+    fixture=FhirBrowserTests.fixture
+    request=FhirBrowserTests.request
+    post=FhirBrowserTests.post
+
+    def recorded(self):
+        self.fixture()
+        return service.submit(self.root,self.actors["operator"],self.pid,exact(self.plan),confirmed=True)
+
+    def test_native_projection_caps_corrupt_payload_before_decoder(self):
+        ident=self.recorded()
+        with access.db(self.root) as conn:
+            original=service._row(conn,ident)["payload"]
+            self.assertIsInstance(original,bytes)
+            for expression in ("X'FF'", "CAST(zeroblob(2097153) AS TEXT)", "''"):
+                conn.execute("UPDATE synthetic_fhir_reports SET payload="+expression)
+                self.assertIsNone(service._row(conn,ident)["payload"])
+            conn.execute("UPDATE synthetic_fhir_reports SET payload=CAST(X'FF' AS TEXT)")
+            self.assertEqual(service._row(conn,ident)["payload"],b"\xff")
+        self.assertEqual(service.inventory(self.root,self.actors["observer"])[0]["state"],"unavailable")
+        with self.assertRaises(access.AccessDenied):
+            service.detail(self.root,self.actors["operator"],ident)
+        with access.db(self.root) as conn:
+            conn.execute("UPDATE synthetic_fhir_reports SET payload=?",(original.decode("utf-8"),))
+        self.assertEqual(service.detail(self.root,self.actors["operator"],ident)["id"],ident)
+
+    def test_native_reader_rejects_duplicate_fields_with_unchanged_semantics(self):
+        ident=self.recorded()
+        with access.db(self.root) as conn:
+            original=service._row(conn,ident)["payload"].decode("utf-8")
+            duplicate=original.replace('"decision_grade":false','"decision_grade":false,"decision_grade":false',1)
+            self.assertNotEqual(original,duplicate)
+            self.assertEqual(json.loads(original),json.loads(duplicate))
+            conn.execute("UPDATE synthetic_fhir_reports SET payload=?",(duplicate,))
+        self.assertEqual(service.inventory(self.root,self.actors["observer"])[0]["state"],"unavailable")
+        with self.assertRaises(access.AccessDenied):
+            service.detail(self.root,self.actors["operator"],ident)
+        with self.assertRaises(access.AccessDenied):
+            service.submit(self.root,self.actors["operator"],self.pid,exact(self.plan),confirmed=True)
+
+    def test_native_inventory_refuses_surplus_audits_without_exposing_values(self):
+        ident=self.recorded()
+        with access.db(self.root) as conn:
+            conn.execute("INSERT INTO audit(at,actor,action,object_id,outcome) VALUES(1,'operator',?,?,'ok')",
+                         (service.EVENT,ident))
+            with self.assertRaisesRegex(access.AccessDenied,"inventory differs"):
+                service._check_inventory(conn)
+
+    def test_native_inventory_refuses_malformed_identity_before_projection(self):
+        ident=self.recorded()
+        with access.db(self.root) as conn:
+            conn.execute("UPDATE synthetic_fhir_reports SET id=CAST(X'FF' AS TEXT) WHERE id=?",(ident,))
+            with self.assertRaisesRegex(access.AccessDenied,"invalid synthetic assessment identity"):
+                service._check_inventory(conn)
+
+
 if __name__=="__main__":
     unittest.main()

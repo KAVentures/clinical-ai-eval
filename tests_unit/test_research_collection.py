@@ -92,6 +92,74 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(receipt["outcomes"][0]["answer"],row["note"])
         self.assertEqual(len(self.calls),1)
 
+    def test_suppressed_start_audit_rolls_back_before_first_network_call(self):
+        spec,_,_=fixture()
+        ident,plan=self.create("scribe",spec)
+        digest=self.queue(ident,plan)
+        with access.db(self.root) as conn:
+            conn.execute("""CREATE TRIGGER fixture_ignore_start BEFORE INSERT ON audit
+              WHEN NEW.action='research-collection-started'
+              BEGIN SELECT RAISE(IGNORE); END""")
+        with self.assertRaisesRegex(access.AccessDenied,"audit append differs"):
+            collect.execute(self.root,ident,digest,allow_candidate_calls=True)
+        self.assertEqual(self.calls,[])
+        with access.db(self.root) as conn:
+            self.assertEqual(collect._job(conn,ident)["state"],"queued")
+            conn.execute("DROP TRIGGER fixture_ignore_start")
+        self.assertEqual(collect.execute(self.root,ident,digest,allow_candidate_calls=True)["counts"]["complete"],1)
+        self.assertEqual(len(self.calls),1)
+
+    def test_suppressed_outcome_checkpoint_stops_additional_network_calls(self):
+        ident,plan=self.create("robustness",robustness_spec())
+        digest=self.queue(ident,plan)
+        with access.db(self.root) as conn:
+            conn.execute("""CREATE TRIGGER fixture_ignore_outcome
+              BEFORE INSERT ON research_collection_outcomes BEGIN SELECT RAISE(IGNORE); END""")
+        with self.assertRaisesRegex(access.AccessDenied,"outcome checkpoint"):
+            collect.execute(self.root,ident,digest,allow_candidate_calls=True)
+        self.assertEqual(len(self.calls),1)
+        with access.db(self.root) as conn:
+            self.assertEqual(collect._job(conn,ident)["state"],"running")
+            self.assertEqual(conn.execute("SELECT count(*) FROM research_collection_outcomes").fetchone()[0],0)
+        with self.assertRaises(access.AccessDenied):
+            collect.execute(self.root,ident,digest,allow_candidate_calls=True)
+        self.assertEqual(len(self.calls),1)
+
+    def test_outcome_checkpoint_cannot_modify_previous_evidence(self):
+        ident,plan=self.create("robustness",robustness_spec())
+        digest=self.queue(ident,plan)
+        with access.db(self.root) as conn:
+            conn.execute("""CREATE TRIGGER fixture_change_prior
+              AFTER INSERT ON research_collection_outcomes WHEN NEW.ordinal=1
+              BEGIN UPDATE research_collection_outcomes SET answer='changed'
+              WHERE study=NEW.study AND ordinal=0; END""")
+        with self.assertRaisesRegex(access.AccessDenied,"outcome checkpoint"):
+            collect.execute(self.root,ident,digest,allow_candidate_calls=True)
+        self.assertEqual(len(self.calls),2)
+        with access.db(self.root) as conn:
+            rows=conn.execute("SELECT ordinal,answer FROM research_collection_outcomes").fetchall()
+            self.assertEqual([tuple(r) for r in rows],[(0,"Patient reports headache.")])
+            self.assertEqual(collect._job(conn,ident)["state"],"running")
+
+    def test_cancel_requires_both_state_transitions_and_audit(self):
+        spec,_,_=fixture()
+        ident,plan=self.create("scribe",spec)
+        self.queue(ident,plan)
+        with access.db(self.root) as conn:
+            conn.execute("""CREATE TRIGGER fixture_ignore_cancel BEFORE UPDATE OF state ON research_studies
+              WHEN NEW.state='collection_cancelled' BEGIN SELECT RAISE(IGNORE); END""")
+        with self.assertRaisesRegex(access.AccessDenied,"state transition"):
+            collect.cancel(self.root,self.actor["operator"],ident)
+        with access.db(self.root) as conn:
+            self.assertEqual(collect._job(conn,ident)["state"],"queued")
+            self.assertEqual(studio._row(conn,ident)["state"],"collecting")
+            self.assertEqual(conn.execute("SELECT count(*) FROM audit WHERE action='research-collection-cancelled'").fetchone()[0],0)
+            conn.execute("DROP TRIGGER fixture_ignore_cancel")
+        collect.cancel(self.root,self.actor["operator"],ident)
+        with access.db(self.root) as conn:
+            self.assertEqual(collect._job(conn,ident)["state"],"cancelled")
+        self.assertEqual(self.calls,[])
+
     def test_failure_circuit_breaker_and_complete_denominator(self):
         ident,plan=self.create("robustness",robustness_spec())
         digest=self.queue(ident,plan)

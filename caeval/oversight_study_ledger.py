@@ -15,6 +15,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from . import oversight_audit as audit
+from . import oversight_event_storage as event_storage
 from . import oversight_evaluator_qualification as qualification
 
 SCHEMA = "protected-oversight-ledger/1"
@@ -28,6 +29,10 @@ MAX_EVENT_BYTES = 16 * 1024 * 1024
 MAX_LEDGER_BYTES = 64 * 1024 * 1024
 APPLICATION_ID = 0x43414556
 DB_VERSION = 1
+EVENTS_DDL = (
+    "CREATE TABLE events(seq INTEGER PRIMARY KEY, digest TEXT NOT NULL"
+    " UNIQUE, event BLOB NOT NULL)"
+)
 
 KINDS = frozenset(("freeze", "screening", "draw", "reviews", "finalize"))
 
@@ -50,10 +55,10 @@ def _bytes(value):
 def _load(raw):
     require(isinstance(raw, bytes) and len(raw) <= MAX_EVENT_BYTES,
             "invalid ledger event bytes")
-    from .oversight_audit_cli import _unique, _constant
+    from .oversight_audit_cli import _unique, _constant, _finite_float
     try:
         value = json.loads(raw.decode("ascii"), object_pairs_hook=_unique,
-                           parse_constant=_constant)
+                           parse_constant=_constant, parse_float=_finite_float)
     except (ValueError, UnicodeError, RecursionError):
         raise LedgerError("invalid ledger event encoding") from None
     require(_bytes(value) == raw, "noncanonical ledger event")
@@ -318,6 +323,51 @@ def _safe_path(path, *, existing):
     return path
 
 
+def _validate_schema(conn):
+    """Refuse an altered version-1 event table before reading or writing it.
+
+    Native version-1 databases have one application table and its implicit
+    unique index. SQLite-owned objects (including ANALYZE statistics) may
+    exist. Filter the exact reserved prefix, not a LIKE pattern in which
+    the underscore accidentally matches arbitrary application identifiers.
+    An externally pinned event chain establishes logical history, not the
+    safety of an arbitrarily altered physical database schema.
+    """
+    # Only comparison booleans cross the SQL boundary; an unexpected
+    # object can have arbitrarily large SQL text or a long identifier.
+    # Two rows suffice to distinguish the one expected application object
+    # from any surplus, without materializing the full schema roster.
+    schema = conn.execute(
+        "SELECT type='table' AND name='events',"
+        " tbl_name='events' AND sql=? FROM sqlite_master"
+        " WHERE substr(lower(name),1,7) <> 'sqlite_' LIMIT 2",
+        (EVENTS_DDL,)
+    ).fetchall()
+    require(len(schema) == 1 and schema[0][0] == 1,
+            "unexpected study database schema objects")
+    # The version is deliberately coupled to the native DDL. Other SQL
+    # layouts, including lookalike tables with authentic copied rows, are
+    # not a native version-1 database and must not accept further writes.
+    require(schema[0][1] == 1,
+            "unsupported study database event table definition")
+    columns = conn.execute("PRAGMA table_xinfo(events)").fetchall()
+    require(columns == [
+        (0, "seq", "INTEGER", 0, None, 1, 0),
+        (1, "digest", "TEXT", 1, None, 0, 0),
+        (2, "event", "BLOB", 1, None, 0, 0),
+    ], "unsupported study database event table columns")
+    indexes = conn.execute("PRAGMA index_list(events)").fetchall()
+    require(indexes == [(0, "sqlite_autoindex_events_1", 1, "u", 0)],
+            "unsupported study database event table indexes")
+    indexed = conn.execute(
+        "PRAGMA index_xinfo(sqlite_autoindex_events_1)").fetchall()
+    require(indexed == [(0, 1, "digest", 0, "BINARY", 1),
+                        (1, -1, None, 0, "BINARY", 0)],
+            "unsupported study database event table index definition")
+    require(not conn.execute("PRAGMA foreign_key_list(events)").fetchall(),
+            "unsupported study database event table foreign keys")
+
+
 @contextmanager
 def _connect(path, *, write=False, initializing=False):
     path = _safe_path(path, existing=True)
@@ -327,19 +377,19 @@ def _connect(path, *, write=False, initializing=False):
     try:
         conn.execute("PRAGMA trusted_schema=OFF")
         conn.execute("PRAGMA foreign_keys=ON")
+        if not write:
+            conn.execute("PRAGMA query_only=ON")
+        # Validate and consume the same physical schema in one SQLite
+        # snapshot. A write transaction takes its reservation before any
+        # schema or history check. This does not sandbox a hostile file
+        # system or authenticate a caller.
+        conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
         if not initializing:
             require(conn.execute("PRAGMA application_id").fetchone()[0] ==
                     APPLICATION_ID, "wrong study database application")
             require(conn.execute("PRAGMA user_version").fetchone()[0] ==
                     DB_VERSION, "unsupported study database version")
-            schema = conn.execute(
-                "SELECT type,name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'"
-                " ORDER BY type,name").fetchall()
-            require(schema == [("table", "events")],
-                    "unexpected study database schema objects")
-        if not write:
-            conn.execute("PRAGMA query_only=ON")
-        conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            _validate_schema(conn)
         yield conn
         conn.execute("COMMIT")
     except BaseException:
@@ -351,20 +401,10 @@ def _connect(path, *, write=False, initializing=False):
 
 
 def _events(conn):
-    sizes = conn.execute(
-        "SELECT count(*), coalesce(sum(length(event)),0) FROM events").fetchone()
-    require(1 <= sizes[0] <= MAX_EVENTS and sizes[1] <= MAX_LEDGER_BYTES,
-            "invalid ledger history size")
-    rows = conn.execute(
-        "SELECT seq, digest, event FROM events ORDER BY seq").fetchall()
-    result = []
-    for index, (seq, digest, raw) in enumerate(rows, 1):
-        require(seq == index, "database sequence gap")
-        event = _load(raw)
-        require(isinstance(event, dict) and event.get("sha256") == digest,
-                "database digest differs from event")
-        result.append(event)
-    return result
+    return event_storage.read(
+        conn, "standalone", max_events=MAX_EVENTS,
+        max_event_bytes=MAX_EVENT_BYTES, max_history_bytes=MAX_LEDGER_BYTES,
+        decode=_load, require=require)
 
 
 def _insert(conn, event):
@@ -386,9 +426,8 @@ def initialize(path, plan, expected_plan, custodian):
         with _connect(path, write=True, initializing=True) as conn:
             conn.execute("PRAGMA application_id=" + str(APPLICATION_ID))
             conn.execute("PRAGMA user_version=" + str(DB_VERSION))
-            conn.execute(
-                "CREATE TABLE events(seq INTEGER PRIMARY KEY, digest TEXT NOT NULL"
-                " UNIQUE, event BLOB NOT NULL)")
+            conn.execute(EVENTS_DDL)
+            _validate_schema(conn)
             _insert(conn, event)
     except BaseException:
         # Keep a failed/partial initialization visibly unusable. Never

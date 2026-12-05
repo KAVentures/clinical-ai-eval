@@ -7,6 +7,8 @@ Returned responses are self-attested and unscored, not clinical evidence.
 from __future__ import annotations
 
 import json
+import math
+import tempfile
 from pathlib import Path
 
 from . import buyer_agent as buyer, buyer_plan, executors, manifest, packsource, pipeline, selection
@@ -41,27 +43,73 @@ def packs(directory):
                   if p.is_dir() and not p.is_symlink() and buyer.IDENTIFIER.fullmatch(p.name))[:100]
 
 
-def _pack(directory, pack_id):
-    folder = _directory(directory, "approved-packs") / _identifier(pack_id)
+def _pack_inventory(folder):
+    from . import buyer_research
+    # Pin the complete permitted file roster and identities. Optional metadata
+    # appearing or disappearing during capture invalidates the snapshot.
+    inventory={}
+    for name in ("cases.json","cases.jsonl","pack.json"):
+        try:
+            inventory[name]=buyer_research._file_identity((folder/name).lstat())
+        except FileNotFoundError:
+            continue
+    return inventory
+
+
+def _pack_bytes(directory,pack_id):
+    """Snapshot only the three permitted pack inputs under one byte budget."""
+    from . import buyer_research
+    folder=_directory(directory,"approved-packs")/_identifier(pack_id)
     if folder.is_symlink() or not folder.is_dir():
         raise buyer.BuyerError("case pack is not staged in approved-packs")
-    # Only the canonical clinician pack files may be read. No arbitrary paths,
-    # links, external corpus, executable attachment or uploaded pack is accepted.
-    total = 0
-    for name in ("cases.json", "cases.jsonl", "pack.json"):
-        p = folder / name
-        if p.is_symlink() or (p.exists() and not p.is_file()):
-            raise buyer.BuyerError("invalid case pack file")
-        if p.is_file():
-            total += p.stat().st_size
-    if total > MAX_PACK_BYTES:
-        raise buyer.BuyerError("case pack exceeds manual exchange limit")
-    if (folder / "cases.json").exists() and (folder / "cases.jsonl").exists():
+    initial=_pack_inventory(folder)
+    if len(set(initial)&{"cases.json","cases.jsonl"})!=1:
         raise buyer.BuyerError("stage exactly one case file")
-    try:
-        cases, descriptor = packsource.resolve({"source": str(folder)}, "clinician_vignette")
-    except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
-        raise buyer.BuyerError("cannot resolve the staged clinician pack") from exc
+    files={}
+    remaining=MAX_PACK_BYTES
+    for name in initial:
+        raw=buyer_research._bounded_read(folder/name,max_bytes=remaining)
+        files[name]=raw
+        remaining-=len(raw)
+    if _pack_inventory(folder)!=initial:
+        raise buyer.BuyerError("case pack file roster or identity changed during capture")
+    return files
+
+
+def _resolve_pack_snapshot(pack_id,files):
+    """Resolve canonical metadata and content using private captured bytes."""
+    # The folder basename is part of the default pack ID and signature
+    # context. Preserve it in the private copy.
+    if (set(files)-{"cases.json","cases.jsonl","pack.json"}
+            or len(set(files)&{"cases.json","cases.jsonl"})!=1
+            or any(not isinstance(raw,bytes) for raw in files.values())
+            or sum(map(len,files.values()))>MAX_PACK_BYTES):
+        raise buyer.BuyerError("invalid bounded case pack snapshot")
+    # Reject ambiguous JSON before the canonical resolver interprets it.
+    # No new clinical fields or signature policy are defined here.
+    if "pack.json" in files and not isinstance(_parse(files["pack.json"]),dict):
+        raise buyer.BuyerError("case pack metadata must be an object")
+    if "cases.json" in files:
+        if not isinstance(_parse(files["cases.json"]),list):
+            raise buyer.BuyerError("clinician case pack must be an array")
+    else:
+        for line in files["cases.jsonl"].splitlines():
+            if line.strip() and not isinstance(_parse(line),dict):
+                raise buyer.BuyerError("clinician case line must be an object")
+    with tempfile.TemporaryDirectory(prefix="caeval-pack-") as tmp:
+        folder=Path(tmp)/_identifier(pack_id)
+        folder.mkdir(mode=0o700)
+        for name,raw in files.items():
+            (folder/name).write_bytes(raw)
+        try:
+            cases,descriptor=packsource.resolve({"source":str(folder)},"clinician_vignette")
+        except (OSError,ValueError,RuntimeError,KeyError,TypeError) as exc:
+            raise buyer.BuyerError("cannot resolve the staged clinician pack") from exc
+    return cases,descriptor
+
+
+def _pack(directory, pack_id):
+    cases,descriptor=_resolve_pack_snapshot(pack_id,_pack_bytes(directory,pack_id))
     if not isinstance(cases, list) or not 1 <= len(cases) <= MAX_CASES:
         raise buyer.BuyerError("case pack must contain 1–100 clinician vignettes")
     ids = []
@@ -148,12 +196,15 @@ def _write_once(path, record):
             raise buyer.BuyerError("existing exchange differs; refusing overwrite")
 
 
+def _read_bytes(path):
+    # Import lazily to keep the manual exchange and research browser
+    # dependency graph acyclic at module initialization.
+    from . import buyer_research
+    return buyer_research._bounded_read(path,max_bytes=MAX_REQUEST_BYTES)
+
+
 def _read(path):
-    if path.is_symlink() or not path.is_file():
-        raise buyer.BuyerError("exchange artifact not found")
-    with path.open("rb") as handle:
-        raw = handle.read(MAX_REQUEST_BYTES + 1)
-    return _parse(raw)
+    return _parse(_read_bytes(path))
 
 
 def _parse(raw):
@@ -168,8 +219,14 @@ def _parse(raw):
         return obj
     def nonfinite(_):
         raise buyer.BuyerError("non-finite JSON value")
+    def finite_float(value):
+        result=float(value)
+        if not math.isfinite(result):
+            nonfinite(value)
+        return result
     try:
-        return json.loads(raw.decode("utf-8"), object_pairs_hook=unique, parse_constant=nonfinite)
+        return json.loads(raw.decode("utf-8"),object_pairs_hook=unique,
+                          parse_constant=nonfinite,parse_float=finite_float)
     except (ValueError, UnicodeError, RecursionError) as exc:
         raise buyer.BuyerError("invalid exchange JSON") from exc
 
@@ -189,7 +246,7 @@ def _load(directory, exchange_id):
         raise buyer.BuyerError("invalid exchange snapshot")
     if buyer_plan._digest({k: v for k, v in record.items() if k != "exchange_id"}) != identifier:
         raise buyer.BuyerError("exchange integrity mismatch")
-    if _build(directory, record["plan_id"], record["pack_id"]) != record:
+    if buyer_plan._canonical(_build(directory,record["plan_id"],record["pack_id"]))!=buyer_plan._canonical(record):
         raise buyer.BuyerError("plan, pack or scientific definitions changed; prepare again")
     return record
 
@@ -277,7 +334,7 @@ def _submission(directory, submission_id):
         raise buyer.BuyerError("response submission integrity mismatch")
     record = _load(directory, content["exchange_id"])
     expected = _submission_content(record, content.get("submission"))
-    if {k:v for k,v in content.items() if k!="submission_id"} != expected:
+    if buyer_plan._canonical({k:v for k,v in content.items() if k!="submission_id"})!=buyer_plan._canonical(expected):
         raise buyer.BuyerError("stored submission does not reproduce the original answer mapping")
     return content
 
@@ -296,5 +353,4 @@ def responses(directory, submission_id):
 
 
 def import_file(directory, path):
-    with Path(path).expanduser().open("rb") as handle:
-        return import_response(directory, handle.read(MAX_REQUEST_BYTES + 1))
+    return import_response(directory,_read_bytes(Path(path).expanduser()))
