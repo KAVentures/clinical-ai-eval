@@ -11,6 +11,7 @@ import json
 import os
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -672,6 +673,268 @@ class NativeMonitorDeliveryTests(unittest.TestCase):
         self.assertEqual(self.usage(writer)["used"], 1)
         self.assertEqual(self.usage(replacement)["used"], 0)
         self.assertFalse(health.status(a["health"])["attention_required"])
+        self.assertFalse(monitor.detail(self.root, self.admin, a["id"])["status"]["deployment_authorized"])
+
+    def race(self, calls):
+        """Start native transactions together; accept only documented policy errors.
+
+        Each closure calls a public API, which opens its own SQLite
+        connection. No monkeypatched authorization or write lock.
+        A timeout or database error is a test failure, not a refusal.
+        """
+        start = threading.Barrier(len(calls), timeout=15)
+
+        def invoke(name, callback):
+            start.wait()
+            try:
+                return name, True, callback()
+            except ValueError as exc:
+                return name, False, str(exc)
+
+        with ThreadPoolExecutor(max_workers=len(calls)) as pool:
+            futures = [pool.submit(invoke, name, callback) for name, callback in calls.items()]
+            rows = [future.result(timeout=30) for future in futures]
+        self.assertEqual({row[0] for row in rows}, set(calls))
+        return {name: (ok, result) for name, ok, result in rows}
+
+    def race_submissions(self, grant, requests):
+        token = grant["bearer_token"]
+        return self.race({
+            name: lambda request=request: ingestion.submit(self.root, token, request)
+            for name, request in requests.items()
+        })
+
+    def assert_receipt_count(self, grant, count):
+        self.assertEqual(self.usage(grant)["used"], count)
+        with access.db(self.root) as conn:
+            ingestion._inventory(conn)
+            actual = conn.execute(
+                "SELECT count(*) FROM lifecycle_ingestion_requests WHERE grant_id=?",
+                (grant["grant_id"],)).fetchone()[0]
+            self.assertEqual(actual, count)
+
+    def test_native_concurrent_identical_and_conflicting_retries_are_linearizable(self):
+        self.initialize()
+        a, b = self.pipelines["a"], self.pipelines["b"]
+        writer = self.scoped_grant(a, ("report", "incident"), max_uses=4)
+        other = self.scoped_grant(b, ("report", "incident"), max_uses=4)
+        a_missing = expected_alerts(a["plan"], [
+            ("missing_window:0", "missing_window", "moderate")])
+        b_missing = expected_alerts(b["plan"], [
+            ("missing_window:0", "missing_window", "moderate")])
+        self.delivered(a, self.cycle(a), {}, a_missing, self.feed(a, a_missing))
+        self.delivered(b, self.cycle(b), {}, b_missing, self.feed(b, b_missing))
+
+        good = report(a["plan"], n=0)
+        notice = incident(a["plan"])
+        req = self.request_document(
+            "shared-native-retry", ("report", good), ("incident", notice))
+        same = self.race_submissions(writer, {"retry-%d" % i: req for i in range(6)})
+        self.assertTrue(all(ok for ok, _ in same.values()), same)
+        receipt = same["retry-0"][1]
+        self.assertTrue(all(value == receipt for _, value in same.values()))
+        self.assertEqual(receipt["event_digests"], [
+            core.report(a["plan"], good)["digest"], core.incident(a["plan"], notice)["digest"]])
+        self.assert_receipt_count(writer, 1)
+        history = self.verify_receipt_rows(a, (writer,))
+        self.assertEqual([r["kind"] for r in history["events"]], ["report", "incident"])
+        self.assertEqual(len(history["requests"]), 1)
+        self.assertEqual(history["requests"][0]["request_id"], "shared-native-retry")
+        self.assertEqual(json.loads(history["requests"][0]["payload"]), receipt)
+        self.assertEqual(self.native_history(b), {"events": [], "requests": []})
+
+        # A conflicting retry must fail even when the new document
+        # would have been admissible as a fresh independent incident.
+        second_notice = dict(notice, incident_id="new-fictional-incident")
+        mismatched = self.request_document(
+            "shared-native-retry", ("report", good), ("incident", second_notice))
+        retry = self.race_submissions(writer, {
+            "old": req, "old-again": req, "conflict": mismatched,
+        })
+        self.assertEqual(retry["old"], (True, receipt))
+        self.assertEqual(retry["old-again"], (True, receipt))
+        self.assertFalse(retry["conflict"][0])
+        self.assertIn("request identity already used", retry["conflict"][1])
+        self.assertEqual(self.native_history(a), history)
+
+        # Same request ID in a different grant is a different request
+        # namespace, while same-window competing contents remain
+        # mutually exclusive under the immutable monitor record rule.
+        low = report(b["plan"], n=0)
+        high = report(b["plan"], n=2)
+        choices = {
+            "low": self.request_document("shared-native-retry", ("report", low)),
+            "high": self.request_document("shared-native-retry", ("report", high)),
+        }
+        competing = self.race_submissions(other, choices)
+        winners = [name for name, (ok, _) in competing.items() if ok]
+        losers = [name for name, (ok, _) in competing.items() if not ok]
+        self.assertEqual(len(winners), 1)
+        self.assertEqual(len(losers), 1)
+        winner, loser = winners[0], losers[0]
+        self.assertIn("request identity already used", competing[loser][1])
+        b_report = choices[winner]["events"][0]["document"]
+        b_receipt = competing[winner][1]
+        self.assertEqual(b_receipt["event_digests"], [core.report(b["plan"], b_report)["digest"]])
+        self.assert_receipt_count(other, 1)
+        b_history = self.verify_receipt_rows(b, (other,))
+        self.assertEqual(len(b_history["events"]), 1)
+        self.assertEqual(len(b_history["requests"]), 1)
+        self.assertEqual(ingestion.submit(self.root, other["bearer_token"], choices[winner]), b_receipt)
+        # Reusing a different request ID cannot bypass immutable report
+        # content; a failed write cannot leave a receipt or use count.
+        new_id = dict(choices[loser], request_id="different-request")
+        with self.assertRaisesRegex(access.AccessDenied, "immutable monitor record"):
+            ingestion.submit(self.root, other["bearer_token"], new_id)
+        self.assertEqual(self.native_history(b), b_history)
+        self.assertEqual(self.native_history(a), history)
+
+        a_alerts = expected_alerts(a["plan"], [
+            ("incident:fictional-incident", "incident", "serious")])
+        b_alerts = {} if winner == "low" else expected_alerts(b["plan"], [
+            ("threshold:0:adverse", "threshold", "serious"),
+            ("threshold:0:success", "threshold", "serious")])
+        self.delivered(a, self.cycle(a), a_missing, a_alerts, self.feed(a, a_alerts))
+        self.delivered(b, self.cycle(b), b_missing, b_alerts, self.feed(b, b_alerts))
+        self.assertFalse(set(a_alerts) & set(b_alerts))
+        self.assertEqual(relay.inbox(a["relay"])["pending_count"], 2)
+        self.assertEqual(relay.inbox(b["relay"])["pending_count"], 2)
+
+    def test_concurrent_distinct_receipts_cannot_exceed_grant_capacity(self):
+        self.initialize()
+        a, b = self.pipelines["a"], self.pipelines["b"]
+        writer = self.scoped_grant(a, ("report", "check"), max_uses=2)
+        good = report(a["plan"], n=0)
+        sealed = core.report(a["plan"], good)
+        requests = {"request-%d" % i: self.request_document(
+            "request-%d" % i, ("report", good)) for i in range(6)}
+        a_before = expected_alerts(a["plan"], [
+            ("missing_window:0", "missing_window", "moderate")])
+        self.delivered(a, self.cycle(a), {}, a_before, self.feed(a, a_before))
+        b_before = self.native_history(b)
+        results = self.race_submissions(writer, requests)
+        succeeded = {key: value for key, (ok, value) in results.items() if ok}
+        refused = {key: value for key, (ok, value) in results.items() if not ok}
+        self.assertEqual(len(succeeded), 2)
+        self.assertEqual(len(refused), 4)
+        self.assertTrue(all("grant usage limit" in msg for msg in refused.values()))
+        self.assert_receipt_count(writer, 2)
+        history = self.verify_receipt_rows(a, (writer,))
+        self.assertEqual(len(history["events"]), 1)
+        self.assertEqual(history["events"][0]["digest"], sealed["digest"])
+        self.assertEqual(len(history["requests"]), 2)
+        self.assertEqual({row["request_id"] for row in history["requests"]}, set(succeeded))
+        self.assertTrue(all(r["event_digests"] == [sealed["digest"]]
+                            for r in succeeded.values()))
+        self.assertEqual(self.native_history(b), b_before)
+        # Exact prior receipt retries remain available at capacity.
+        # A different previously refused request still cannot write.
+        repeated = self.race_submissions(writer, requests)
+        for key in succeeded:
+            self.assertEqual(repeated[key], (True, succeeded[key]))
+        for key in refused:
+            self.assertFalse(repeated[key][0])
+            self.assertIn("grant usage limit", repeated[key][1])
+        self.assertEqual(self.native_history(a), history)
+        # A check-scoped grant is still allowed to read when all its
+        # write slots have been consumed. The bound worker obtains the
+        # same exact native feed using its separate original grant.
+        self.assertEqual(ingestion.check(self.root, writer["bearer_token"]), self.feed(a, {}))
+        self.delivered(a, self.cycle(a), a_before, {}, self.feed(a, {}))
+        self.assert_receipt_count(writer, 2)
+
+    def test_concurrent_valid_and_rolled_back_batch_share_request_identity(self):
+        self.initialize()
+        a, b = self.pipelines["a"], self.pipelines["b"]
+        writer = self.scoped_grant(a, ("report", "incident"), max_uses=3)
+        good = report(a["plan"], n=0)
+        bad = report(b["plan"], n=0)
+        notice = incident(a["plan"])
+        successful = self.request_document(
+            "contested-request", ("report", good))
+        rejected = self.request_document(
+            "contested-request", ("incident", notice), ("report", bad))
+        results = self.race_submissions(writer, {
+            "valid": successful, "invalid": rejected})
+        self.assertTrue(results["valid"][0], results)
+        self.assertFalse(results["invalid"][0], results)
+        history = self.verify_receipt_rows(a, (writer,))
+        self.assertEqual(len(history["events"]), 1)
+        self.assertEqual(history["events"][0]["kind"], "report")
+        self.assertEqual(len(history["requests"]), 1)
+        self.assertEqual(self.native_history(b), {"events": [], "requests": []})
+        self.assert_receipt_count(writer, 1)
+        # No half-written incident can survive the invalid batch,
+        # regardless of which transaction acquired the lock first.
+        self.feed(a, {})
+        incident_only = self.request_document("fresh-incident", ("incident", notice))
+        self.assertEqual(ingestion.submit(
+            self.root, writer["bearer_token"], incident_only)["event_digests"],
+            [core.incident(a["plan"], notice)["digest"]])
+        new = self.verify_receipt_rows(a, (writer,))
+        self.assertEqual(new["events"][:1], history["events"])
+        self.assertEqual(new["requests"][:1], history["requests"])
+        self.assertEqual(len(new["events"]), 2)
+        self.assertEqual(len(new["requests"]), 2)
+        self.assert_receipt_count(writer, 2)
+
+    def test_native_revocation_races_never_commit_after_revocation_audit(self):
+        self.initialize()
+        a, b = self.pipelines["a"], self.pipelines["b"]
+        unrelated = self.scoped_grant(b, ("report", "check"), max_uses=2)
+        b_before = self.native_history(b)
+        grants, committed = [], {}
+        for i in range(4):
+            grant = self.scoped_grant(a, ("incident", "check"), max_uses=1)
+            grants.append(grant)
+            notice = dict(incident(a["plan"]), incident_id="race-incident-%d" % i)
+            req = self.request_document("revocation-race", ("incident", notice))
+            token = grant["bearer_token"]
+            outcome = self.race({
+                "submit": lambda: ingestion.submit(self.root, token, req),
+                "revoke": lambda: ingestion.revoke(self.root, self.admin, grant["grant_id"]),
+            })
+            self.assertEqual(outcome["revoke"], (True, None))
+            self.assertEqual(self.usage(grant)["state"], "revoked")
+            self.assert_receipt_count(grant, int(outcome["submit"][0]))
+            with self.assertRaises(access.AccessDenied):
+                ingestion.check(self.root, token)
+            with self.assertRaises(access.AccessDenied):
+                ingestion.submit(self.root, token, req)
+            with access.db(self.root) as conn:
+                row = conn.execute(
+                    "SELECT audit_seq,revoked_seq FROM lifecycle_ingestion_grants WHERE id=?",
+                    (grant["grant_id"],)).fetchone()
+                self.assertLess(row["audit_seq"], row["revoked_seq"])
+                receipts = conn.execute(
+                    "SELECT audit_seq FROM lifecycle_ingestion_requests WHERE grant_id=?",
+                    (grant["grant_id"],)).fetchall()
+                self.assertEqual(len(receipts), int(outcome["submit"][0]))
+                if receipts:
+                    self.assertLess(row["audit_seq"], receipts[0]["audit_seq"])
+                    self.assertLess(receipts[0]["audit_seq"], row["revoked_seq"])
+                    expected = core.incident(a["plan"], notice)["digest"]
+                    self.assertEqual(outcome["submit"][1]["event_digests"], [expected])
+                    committed[notice["incident_id"]] = expected
+                else:
+                    self.assertIn("invalid capability", outcome["submit"][1])
+        # Each race allows either legal serialization; never infer that
+        # a scheduler happened to exercise both orders. The audit rows
+        # identify the actual observed linearization for every case.
+        history = self.verify_receipt_rows(a, grants)
+        self.assertEqual(len(history["events"]), len(committed))
+        self.assertEqual(len(history["requests"]), len(committed))
+        self.assertEqual({r["item"]: r["digest"] for r in history["events"]}, committed)
+        self.assertEqual(self.native_history(b), b_before)
+        self.assertEqual(self.usage(unrelated)["state"], "time_active")
+        self.assertEqual(self.usage(unrelated)["used"], 0)
+
+        a_alerts = expected_alerts(a["plan"], [
+            ("missing_window:0", "missing_window", "moderate"),
+            *(("incident:" + key, "incident", "serious") for key in sorted(committed)),
+        ])
+        self.delivered(a, self.cycle(a), {}, a_alerts, self.feed(a, a_alerts))
+        self.assertEqual(self.native_history(a), history)
         self.assertFalse(monitor.detail(self.root, self.admin, a["id"])["status"]["deployment_authorized"])
 
     def test_clock_mismatch_refuses_future_audit_event_without_clearing_outbox(self):

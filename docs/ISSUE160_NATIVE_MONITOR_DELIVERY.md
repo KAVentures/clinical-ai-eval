@@ -94,3 +94,35 @@ acceptance includes that module. These are fictional software
 regressions; neither event timestamps nor external action attestations
 establish source truth or clinical resolution. The production
 monitoring and authorization policy is unchanged.
+
+## Concurrent native transactions and exact alert delivery
+
+Four additional tests exercise the real native SQLite authorization and
+receipt transactions using independent connections and simultaneous
+barrier-started calls. Six identical concurrent requests must produce
+one exact receipt and one committed event pair. Conflicting same-ID
+requests have exactly one winning payload; different-grant namespaces
+remain separate, and a fresh request ID cannot overwrite immutable
+window content. The actual candidate-specific relay receives precisely
+the transitions implied by the committed winning records.
+
+A six-way competition for two request slots must retain two distinct
+receipts and one shared immutable report, with all excess attempts
+refused. At capacity, exact historical retries and authorized reads
+remain possible without consuming additional slots. The invalid
+multi-event batch versus valid same-ID request race must never leave
+a partial incident or receipt regardless of serialization.
+
+Four independent revocation races record the actual ordering of native
+grant issuance, event/receipt and revocation audit sequences. Either
+legal order is allowed: a complete receipt before revocation, or a
+refused submission. No test assumes the operating-system scheduler
+will exercise both orders. No committed receipt may occur after its
+revocation, all later access using that token must fail, and the
+unrelated candidate's grant and event history remain unaffected.
+
+The test harness only classifies native ValueError authorization
+failures as refusals; unexpected exceptions and SQLite lock errors
+are failures. No production authorization or transaction semantics
+are modified. The new tests are synthetic and do not establish
+clinical outcomes, operational safety or institutional approval.
