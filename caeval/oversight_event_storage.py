@@ -102,7 +102,13 @@ def read(conn, source, *, study=None, expected_count=None, expected_bytes=None,
         require(sequence <= count and seq == sequence
                 and isinstance(content, bytes)
                 and len(content) == lengths[sequence - 1], record_message)
-        # SQLite TEXT may contain malformed UTF-8. Retrieve bounded bytes\n        # instead of letting the driver decode untrusted text (and expose\n        # the offending value in an OperationalError). Non-ASCII replacement\n        # characters cannot satisfy the canonical lowercase hex pattern.\n        digest = (digest_bytes.decode("ascii", errors="replace")\n                  if isinstance(digest_bytes, bytes) else None)\n        require(isinstance(digest, str) and audit.HEX.fullmatch(digest) is not None,
+        # SQLite TEXT may contain malformed UTF-8. Retrieve bounded bytes
+        # instead of letting the driver decode untrusted text (and expose
+        # the offending value in an OperationalError). Non-ASCII replacement
+        # characters cannot satisfy the canonical lowercase hex pattern.
+        digest = (digest_bytes.decode("ascii", errors="replace")
+                  if isinstance(digest_bytes, bytes) else None)
+        require(isinstance(digest, str) and audit.HEX.fullmatch(digest) is not None,
                 digest_message)
         actual_bytes += len(content)
         require(actual_bytes <= total and actual_bytes <= max_history_bytes, bytes_message)
