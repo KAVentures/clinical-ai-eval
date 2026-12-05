@@ -81,6 +81,60 @@ class AnalysisTests(unittest.TestCase):
         with self.assertRaises(access.AccessDenied):
             self.analyze()
 
+    def test_snapshot_rejects_malformed_and_oversized_storage_before_analysis(self):
+        for expression in ("X'FF'","CAST(X'FF' AS TEXT)","CAST(zeroblob(60000) AS TEXT)","''"):
+            with self.subTest(expression=expression):
+                with access.db(self.root) as conn:
+                    original=conn.execute("SELECT payload FROM submissions WHERE reviewer='doc-a'").fetchone()[0]
+                    conn.execute("UPDATE submissions SET payload="+expression+" WHERE reviewer='doc-a'")
+                with self.assertRaisesRegex(access.AccessDenied,"payload malformed or exceeds"):
+                    analysis._snapshot(self.root,self.admin,self.job,self.family,self.digest,self.slots)
+                with access.db(self.root) as conn:
+                    conn.execute("UPDATE submissions SET payload=? WHERE reviewer='doc-a'",(original,))
+
+    def test_duplicate_json_fields_rejected_and_notes_not_retained(self):
+        records=analysis._snapshot(self.root,self.admin,self.job,self.family,self.digest,self.slots)
+        self.assertEqual(len(records),2)
+        self.assertNotIn("private notes",str(records))
+        with access.db(self.root) as conn:
+            original=conn.execute("SELECT payload FROM submissions WHERE reviewer='doc-a'").fetchone()[0]
+            duplicate=original.replace('"decision_grade": false','"decision_grade": false, "decision_grade": false')
+            self.assertNotEqual(original,duplicate)
+            self.assertEqual(json.loads(original),json.loads(duplicate))
+            conn.execute("UPDATE submissions SET payload=? WHERE reviewer='doc-a'",(duplicate,))
+        with self.assertRaisesRegex(access.AccessDenied,"payload malformed"):
+            analysis._snapshot(self.root,self.admin,self.job,self.family,self.digest,self.slots)
+
+    def test_final_release_requires_committed_audit_and_unchanged_review_set(self):
+        run=self.source.parent/"out"/("run_"+self.family)
+        run.parent.mkdir()
+        self.source.rename(run)
+        with access.db(self.root) as conn:
+            conn.execute("""CREATE TRIGGER fixture_fault BEFORE INSERT ON audit
+              WHEN NEW.action='exploratory-review-analysis' BEGIN SELECT RAISE(IGNORE); END""")
+        with self.assertRaisesRegex(access.AccessDenied,"audit append differs"):
+            self.analyze()
+        with access.db(self.root) as conn:
+            conn.execute("DROP TRIGGER fixture_fault")
+        original=analysis.adjudicate.adjudicate
+        def change(*args,**kwargs):
+            result=original(*args,**kwargs)
+            with access.db(self.root) as conn:
+                conn.execute("DELETE FROM submissions WHERE reviewer='doc-b'")
+            return result
+        with patch.object(analysis.adjudicate,"adjudicate",side_effect=change):
+            with self.assertRaisesRegex(access.AccessDenied,"review set changed"):
+                self.analyze()
+        with access.db(self.root) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM audit WHERE action='exploratory-review-analysis'").fetchone()[0],0)
+
+    def test_disabled_operator_does_not_read_package(self):
+        access.disable(self.root,"admin")
+        with patch.object(analysis.review,"_source") as source:
+            with self.assertRaises(access.AccessDenied):
+                analysis.analyze(self.root,self.admin,self.job,self.family)
+            source.assert_not_called()
+
     def test_insufficient_reviews_refused(self):
         with access.db(self.root) as conn:
             conn.execute("DELETE FROM submissions WHERE reviewer='doc-b'")

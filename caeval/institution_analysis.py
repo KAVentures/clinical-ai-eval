@@ -14,6 +14,7 @@ from pathlib import Path
 
 from . import adjudicate, buyer_agent as buyer, buyer_jobs as jobs, buyer_plan, manifest
 from . import buyer_physician_review as review, institution_access as access
+from . import institution_worker_write as writes
 
 MAX_REVIEWERS = 30
 
@@ -27,17 +28,49 @@ def _authorise(conn, actor):
 
 def _snapshot(directory, actor, job_id, family, digest, slots):
     with access.db(directory) as conn:
-        _authorise(conn, actor)
-        rows = conn.execute("""SELECT s.*, a.manifest AS assigned_manifest
-            FROM submissions s LEFT JOIN assignments a ON a.reviewer=s.reviewer
-            AND a.job=s.job AND a.family=s.family
-            WHERE s.job=? AND s.family=? ORDER BY s.reviewer LIMIT ?""",
-            (job_id, family, MAX_REVIEWERS+1)).fetchall()
-    if len(rows)>MAX_REVIEWERS:
-        raise access.AccessDenied("reviewer limit exceeded")
+        conn.execute("BEGIN")
+        return _snapshot_locked(conn,actor,job_id,family,digest,slots)
+
+
+def _unique_pairs(pairs):
+    result={}
+    for key,value in pairs:
+        if key in result:
+            raise ValueError("duplicate review field")
+        result[key]=value
+    return result
+
+
+def _snapshot_locked(conn,actor,job_id,family,digest,slots):
+    """Read one bounded snapshot of the account-bound review set.
+
+    Each valid note contains at most 4,000 Unicode codepoints. Allow the
+    worst-case escaped JSON representation, per-item metadata and a
+    generous fixed envelope, without accepting arbitrary SQLite blobs.
+    Stream one payload at a time; retain only verified digests and verdicts
+    because exploratory statistics do not use confidential reviewer notes.
+    """
+    _authorise(conn,actor)
+    maximum=8192+len(slots)*25000
+    query="""SELECT s.reviewer,s.manifest,s.digest,
+        CASE WHEN typeof(s.payload)='text'
+             AND length(CAST(s.payload AS BLOB)) BETWEEN 1 AND ?
+             THEN CAST(s.payload AS BLOB) END AS payload,
+        a.manifest AS assigned_manifest
+        FROM submissions s LEFT JOIN assignments a ON a.reviewer=s.reviewer
+        AND a.job=s.job AND a.family=s.family
+        WHERE s.job=? AND s.family=? ORDER BY s.reviewer LIMIT ?"""
+    rows=conn.execute(query,(maximum,job_id,family,MAX_REVIEWERS+1))
     records=[]
     for row in rows:
-        payload=json.loads(row["payload"])
+        if len(records)>=MAX_REVIEWERS:
+            raise access.AccessDenied("reviewer limit exceeded")
+        try:
+            if not isinstance(row["payload"],bytes):
+                raise ValueError("invalid review storage")
+            payload=json.loads(row["payload"].decode("utf-8"),object_pairs_hook=_unique_pairs)
+        except (ValueError,TypeError,RecursionError) as exc:
+            raise access.AccessDenied("review payload malformed or exceeds storage bounds") from exc
         expected={"schema":"institution-review/1","reviewer":row["reviewer"],
                   "job":job_id,"family":family,"manifest":digest,
                   "identity":"authenticated_local_account",
@@ -59,12 +92,14 @@ def _snapshot(directory, actor, job_id, family, digest, slots):
                     or not isinstance(v["notes"],str) or len(v["notes"])>4000):
                 raise access.AccessDenied("invalid stored review verdict")
             seen.add(v["slot"])
-        records.append((row["digest"],payload))
+        records.append((row["digest"],{"verdicts":[{"slot":v["slot"],"verdict":v["verdict"]}
+                                                 for v in verdicts]}))
     return records
 
 
 def analyze(directory, actor, job_id, family):
-    access.require(actor,"admin","operator")
+    with access.db(directory) as conn:
+        _authorise(conn,actor)
     package, slots=review._source(directory,job_id,family)
     digest=package["manifest_hash"]
     records=_snapshot(directory,actor,job_id,family,digest,slots)
@@ -108,8 +143,6 @@ def analyze(directory, actor, job_id, family):
     after,after_slots=review._source(directory,job_id,family)
     if after["manifest_hash"]!=digest or after_slots!=slots:
         raise access.AccessDenied("assessment changed during analysis")
-    if _snapshot(directory,actor,job_id,family,digest,slots)!=records:
-        raise access.AccessDenied("review set changed; rerun analysis")
     result={
         "schema":"institution-exploratory-review-analysis/1",
         "job_id":job_id,"family_id":family,"manifest_hash":digest,
@@ -127,7 +160,13 @@ def analyze(directory, actor, job_id, family):
                        "The review queue is selected and not a population-representative sample.",
                        "Missing and contested verdicts are not safe; operating points apply only to judged cells."],
     }
-    access.event(directory,actor["user_id"],"exploratory-review-analysis",job_id)
+    # The final identity and review snapshot must be checked in the same
+    # transaction as the release audit. No expensive computation under it.
+    with access.db(directory) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if _snapshot_locked(conn,actor,job_id,family,digest,slots)!=records:
+            raise access.AccessDenied("review set changed; rerun analysis")
+        writes.audit(conn,actor["user_id"],"exploratory-review-analysis",job_id)
     return result
 
 
