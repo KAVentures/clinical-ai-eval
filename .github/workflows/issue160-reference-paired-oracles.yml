@@ -1,0 +1,44 @@
+name: Issue 160 independent reference and paired oracles
+on:
+  push:
+    branches: [integration/issue-160-independent-reference-and-paired-oracles]
+    paths:
+      - .github/workflows/issue160-reference-paired-oracles.yml
+      - tests_unit/test_issue160_reference_error_enumeration.py
+      - tests_unit/test_issue160_paired_joint_cell_enumeration.py
+      - tests_unit/test_issue160_small_frame_coverage_campaign.py
+      - caeval/oversight_audit.py
+      - caeval/oversight_reference_sensitivity.py
+      - caeval/oversight_paired_evaluator.py
+      - caeval/oversight_evaluator_qualification.py
+      - caeval/oversight_finite_population.py
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: issue160-reference-paired-oracles-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  focused:
+    if: github.ref == 'refs/heads/integration/issue-160-independent-reference-and-paired-oracles'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -e ".[dev]"
+      - name: Replay independent finite-frame statistical acceptance
+        run: |
+          set -euo pipefail
+          python -m pytest -q \
+            tests_unit/test_issue160_reference_error_enumeration.py \
+            tests_unit/test_issue160_paired_joint_cell_enumeration.py \
+            tests_unit/test_issue160_small_frame_coverage_campaign.py
