@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from . import oversight_audit as audit
+from . import oversight_atomic_publish as publication
 
 MAX_BYTES = 32 * 1024 * 1024
 
@@ -42,23 +43,18 @@ def _read(path):
 
 
 def _write(path, value):
-    """Create an exclusive private output; never overwrite existing evidence.
+    """Publish complete private JSON without overwriting existing evidence.
 
-    This is not a transactional evidence store. A process or disk failure can
-    leave a partial output. Treat the independently pinned digest and replay
-    as prerequisites for using any resulting document.
+    A directory-sync error after publication may leave a complete final
+    file. Verify its independently expected digest before adoption; do
+    not overwrite it. A hard interruption may leave an unpublished
+    private temporary file, not a partial final destination.
     """
     data = (json.dumps(value, sort_keys=True, indent=2, ensure_ascii=True,
                        allow_nan=False) + "\n").encode("ascii")
     if len(data) > MAX_BYTES:
         raise audit.AuditError("output exceeds limit")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-    flags |= getattr(os, "O_BINARY", 0)
-    fd = os.open(path, flags, 0o600)
-    with os.fdopen(fd, "wb") as stream:
-        stream.write(data)
-        stream.flush()
-        os.fsync(stream.fileno())
+    publication.publish_bytes(path, data, prefix=".audit-unpublished-")
 
 
 def _seed_file(path):

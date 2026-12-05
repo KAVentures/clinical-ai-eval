@@ -9,9 +9,9 @@ import json
 import os
 from pathlib import Path
 import stat
-import tempfile
 
 from . import oversight_audit as audit
+from . import oversight_atomic_publish as publication
 from . import oversight_audit_cli as native_io
 from . import oversight_replay_package as package
 
@@ -58,21 +58,4 @@ def write(path, value):
                        "replay output directory must be owner-only")
     data = audit._canonical(value) + b"\n"
     audit._require(len(data) <= package.MAX_PACKAGE_BYTES, "replay output exceeds limit")
-    fd, tmp_name = tempfile.mkstemp(prefix=".replay-unpublished-", dir=parent)
-    tmp = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(data)
-            stream.flush()
-            os.fsync(stream.fileno())
-        # os.link is atomic and refuses an existing destination, including
-        # symlinks. No caller-supplied file may be replaced.
-        os.link(tmp, p)
-    finally:
-        tmp.unlink(missing_ok=True)
-    if os.name == "posix":
-        dfd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-        try:
-            os.fsync(dfd)
-        finally:
-            os.close(dfd)
+    publication.publish_bytes(p, data, prefix=".replay-unpublished-")

@@ -278,7 +278,8 @@ def test_file_boundary_rejects_bad_json_and_never_overwrites_evidence(tmp_path, 
         c.invoke(paired_cli, "analyze", *case[3], output=link, expected=2)
         assert target.read_bytes() == original and link.is_symlink()
     oversized = c.fresh("oversized")
-    oversized.write_bytes(b" " * 2049)
-    monkeypatch.setattr(audit_cli, "MAX_BYTES", 2048)
+    limit = max(p.stat().st_size for p in tmp_path.iterdir() if p.is_file()) + 1
+    oversized.write_bytes(b" " * (limit + 1))
+    monkeypatch.setattr(audit_cli, "MAX_BYTES", limit)
     c.refuse(advanced_cli, "analyze-reference",
              *replace(observed["cases"][3][3], "reviews", oversized))

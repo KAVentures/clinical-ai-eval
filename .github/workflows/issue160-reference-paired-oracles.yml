@@ -11,6 +11,12 @@ on:
       - tests_unit/test_issue160_allocation_power_handoff_oracle.py
       - tests_unit/test_issue160_ledger_schema_recovery.py
       - caeval/oversight_study_ledger.py
+      - tests_unit/test_issue160_atomic_evidence_publication.py
+      - tests_unit/test_oversight_audit_cli.py
+      - tests_unit/test_oversight_replay.py
+      - caeval/oversight_atomic_publish.py
+      - caeval/oversight_audit_cli.py
+      - caeval/oversight_replay_io.py
       - caeval/oversight_audit.py
       - caeval/oversight_reference_sensitivity.py
       - caeval/oversight_paired_evaluator.py
@@ -48,4 +54,7 @@ jobs:
             tests_unit/test_issue160_small_frame_coverage_campaign.py \
             tests_unit/test_issue160_reference_paired_cli_parity.py \
             tests_unit/test_issue160_allocation_power_handoff_oracle.py \
-            tests_unit/test_issue160_ledger_schema_recovery.py
+            tests_unit/test_issue160_ledger_schema_recovery.py \
+            tests_unit/test_issue160_atomic_evidence_publication.py \
+            tests_unit/test_oversight_audit_cli.py \
+            tests_unit/test_oversight_replay.py
