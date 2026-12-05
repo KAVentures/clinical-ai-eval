@@ -1,0 +1,104 @@
+name: Issue 160 exact master epic requirement handoff
+on:
+  push:
+    branches: [integration/issue-160-exact-review-dossier-188]
+    paths:
+      - .github/workflows/issue160-epic-requirement-handoff.yml
+      - tools/issue160_provisional_requirement_handoff.py
+      - tests_unit/test_issue160_provisional_requirement_handoff.py
+      - docs/issue160/frozen-master-epic-text-160.json
+      - docs/issue160/frozen-master-epic-routing-188.json
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: issue160-epic-requirement-handoff-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  focused:
+    if: github.ref == 'refs/heads/integration/issue-160-exact-review-dossier-188'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -e ".[dev]"
+      - run: python -m pytest -q tests_unit/test_issue160_provisional_requirement_handoff.py tests_unit/test_issue160_provisional_capability_review.py
+  native:
+    if: github.ref == 'refs/heads/integration/issue-160-exact-review-dossier-188'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: review-tooling
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 584969aa48e0d53f2f479d281f89ccb8ad3df6fd
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Replay exact source inventory and every frozen checklist route
+        working-directory: review-tooling
+        run: |
+          set -euo pipefail
+          umask 077
+          dest="$(mktemp -d "$RUNNER_TEMP/issue160-handoff.XXXXXXXX")"
+          trap 'rm -rf "$dest"' EXIT
+          test "$(git -C ../candidate rev-parse HEAD)" = "584969aa48e0d53f2f479d281f89ccb8ad3df6fd"
+          test "$(git hash-object docs/issue_160_combined_capability_spec.json)" = "7b605f585ab6eed9ef19beca7766fbc3e18d3a5e"
+          test "$(git hash-object docs/issue160/frozen-provisional-capability-spec-188.json)" = "c8beb37137c84a0ffa38cfce690c4b1b0362b543"
+          test "$(git hash-object docs/issue160/retained-capability-provider-tree-188.json)" = "df4dff36c709493279cb3d9a0ed026e8bd80aec6"
+          test "$(git hash-object docs/issue160/frozen-master-epic-text-160.json)" = "96ae716c5c4ac8b5684760886568de46ec6c1e2d"
+          test "$(git hash-object docs/issue160/frozen-master-epic-routing-188.json)" = "d9faecd6ea895117e3613a4b0adf2a99724dc695"
+          test "$(git hash-object tools/issue160_provisional_capability_review.py)" = "101c532cc5dbbfca654f58db1e8605a88debd745"
+          python -B - "$dest" <<'PY'
+          from pathlib import Path
+          from tools import issue160_capability_gate as capability
+          from tools import issue160_integration_gate as gate
+          from tools import issue160_provisional_requirement_handoff as handoff
+          docs = Path("docs")
+          base = docs / "issue160"
+          old = gate.read_json(docs / "issue_160_combined_capability_spec.json")
+          new = gate.read_json(base / "frozen-provisional-capability-spec-188.json")
+          obs = gate.read_json(base / "retained-capability-provider-tree-188.json")
+          issue = gate.read_json(base / "frozen-master-epic-text-160.json")
+          routing = gate.read_json(base / "frozen-master-epic-routing-188.json")
+          old_pin = "507276d121f87051f6ee5769bc83329336f7be1f02d00c092f95828a93115ecb"
+          new_pin = "7c3a7c0839c3d465108a1c246bac323d323e60a0fa4b71949c9fc8e8412c3c8d"
+          obs_pin = "ed80627e6a7dfbc22232b0b18eb0ed8b16a50c8d3e980519242673d02befab58"
+          native_pin = "f8f634f34a5d43a3709a22773afaa00b13cc41b4a26d79cfc448bb5099ee729a"
+          inputs = (issue, gate.digest(issue), routing, gate.digest(routing), native_pin,
+                    "../candidate", old, old_pin, new, new_pin, obs, obs_pin)
+          result = handoff.capture(*inputs, authorized=True)
+          assert handoff.verify(result, result["sha256"], *inputs, authorized=True) == result
+          p = result["payload"]
+          assert p["requirement_count"] == 98
+          assert p["capability_count"] == p["linked_capability_count"] == 53
+          assert p["requirement_capability_link_count"] == 297
+          assert p["unlinked_capability_ids"] == []
+          assert p["closed_requirement_count"] == p["assigned_owner_count"] == 0
+          assert p["stage_a_exit_established"] is False
+          assert all(p[k] is False for k in handoff.FLAGS)
+          keys = ("issue_observation_sha256", "routing_sha256", "native_capability_replay_sha256",
+                  "candidate_checkout", "candidate_complete_tree_sha256", "requirement_count",
+                  "requirement_stage_counts", "next_evidence_route_counts", "capability_count",
+                  "linked_capability_count", "requirement_capability_link_count",
+                  "declared_prerequisite_link_count", "proposed_package_count", "requirements_sha256",
+                  "capability_reverse_index_sha256", "proposed_packages_sha256",
+                  "closed_requirement_count", "assigned_owner_count", "stage_a_exit_established")
+          print("ISSUE160_REQUIREMENT_HANDOFF_SHA256=" + result["sha256"])
+          print("ISSUE160_REQUIREMENT_HANDOFF_SUMMARY=" + gate.canonical({k: p[k] for k in keys}).decode("ascii"))
+          PY
