@@ -108,6 +108,16 @@ def _roster(reviewers,validity_reviewer):
     return sorted(ids),vid
 
 
+def _review_policy(meta,ids,vid,operator):
+    if operator in ids+[vid]:
+        raise buyer.BuyerError("issuing operator cannot be a reviewer")
+    predeclared=meta.get("clinical_review") or {}
+    assigned=predeclared.get("reviewers") or []
+    excluded=set(predeclared.get("excluded_roles") or [])
+    if (assigned and not set(ids)<=set(assigned)) or excluded.intersection(ids+[vid]):
+        raise buyer.BuyerError("roster conflicts with source project reviewer restrictions")
+
+
 def prepare(directory,job,family,reviewers,validity_reviewer,operator,*,confirm_roster=False):
     if confirm_roster is not True:
         raise buyer.BuyerError("explicit independent roster confirmation required")
@@ -118,11 +128,7 @@ def prepare(directory,job,family,reviewers,validity_reviewer,operator,*,confirm_
     pkg,blobs=_source(directory,job,family)
     locked,safety,validity=_queues(blobs)
     meta=json.loads(blobs["run_meta.json"])
-    predeclared=meta.get("clinical_review") or {}
-    assigned=predeclared.get("reviewers") or []
-    excluded=set(predeclared.get("excluded_roles") or [])
-    if (assigned and not set(ids)<=set(assigned)) or excluded.intersection(ids+[vid]):
-        raise buyer.BuyerError("roster conflicts with source project reviewer restrictions")
+    _review_policy(meta,ids,vid,operator)
     synthetic=pkg["claim"]=="demonstration" or not adjudicate.panel_can_anchor_l2(meta["panel"])
     root=_root(directory)
     if sum(p.is_dir() for p in root.iterdir())>=MAX_ROSTERS:
@@ -156,16 +162,41 @@ def prepare(directory,job,family,reviewers,validity_reviewer,operator,*,confirm_
             "n_reviewers":len(ids),"n_cells":len(safety),"decision_grade":False}
 
 
+def _validate_binding(binding,identifier):
+    fields={"schema","id","job","family","source_manifest","source_claim",
+            "review_manifest","run_id","reviewers","validity_reviewer","issuing_operator",
+            "synthetic","inputs","identity_proof","decision_grade","packets","binding_hash"}
+    if (not isinstance(binding,dict) or set(binding)!=fields
+            or binding["schema"]!="formal-review-handoff/1" or binding["id"]!=identifier
+            or binding["decision_grade"] is not False or type(binding["synthetic"]) is not bool
+            or binding["identity_proof"]!="trusted_operator_attestation_only"
+            or not isinstance(binding["source_claim"],str)
+            or not isinstance(binding["run_id"],str)
+            or not isinstance(binding["inputs"],dict) or not isinstance(binding["packets"],dict)):
+        raise buyer.BuyerError("invalid formal review binding authority or schema")
+    for field in ("job","family","issuing_operator"):
+        manual._identifier(binding[field])
+    for field in ("source_manifest","review_manifest","binding_hash"):
+        manual._identifier(binding[field],digest=True)
+    ids,vid=_roster(binding["reviewers"],binding["validity_reviewer"])
+    if ids!=binding["reviewers"] or binding["issuing_operator"] in ids+[vid]:
+        raise buyer.BuyerError("invalid formal review roster or issuing operator")
+    if set(binding["inputs"])!=set(INPUTS.values()) or set(binding["packets"])!=set(ids+[vid]):
+        raise buyer.BuyerError("formal review input or packet inventory changed")
+    for value in (*binding["inputs"].values(),*binding["packets"].values()):
+        manual._identifier(value,digest=True)
+    if buyer_plan._digest({k:v for k,v in binding.items() if k!="binding_hash"})!=binding["binding_hash"]:
+        raise buyer.BuyerError("formal review binding changed")
+    return ids,vid
+
+
 def _load(directory,identifier):
     manual._identifier(identifier)
     ws=_root(directory)/identifier
     if ws.is_symlink() or not ws.is_dir():
         raise buyer.BuyerError("unknown formal review handoff")
     binding=_json(ws/"binding.json")
-    if (binding.get("schema")!="formal-review-handoff/1" or binding.get("id")!=identifier
-            or buyer_plan._digest({k:v for k,v in binding.items() if k!="binding_hash"})!=binding.get("binding_hash")):
-        raise buyer.BuyerError("formal review binding changed")
-    ids,vid=_roster(binding["reviewers"],binding["validity_reviewer"])
+    ids,vid=_validate_binding(binding,identifier)
     pkg,source=_source(directory,binding["job"],binding["family"])
     if (pkg["manifest_hash"]!=binding["source_manifest"] or pkg["claim"]!=binding["source_claim"]
             or set(binding["inputs"])!=set(INPUTS.values())):
@@ -174,8 +205,10 @@ def _load(directory,identifier):
     if blobs!=source or {name:_sha(raw) for name,raw in blobs.items()}!=binding["inputs"]:
         raise buyer.BuyerError("frozen review source changed")
     locked,safety,validity=_queues(blobs)
+    meta=json.loads(blobs["run_meta.json"])
+    _review_policy(meta,ids,vid,binding["issuing_operator"])
     if (locked["manifest_hash"]!=binding["review_manifest"] or locked["run_id"]!=binding["run_id"]
-            or binding["synthetic"] != (pkg["claim"]=="demonstration" or not adjudicate.panel_can_anchor_l2(json.loads(blobs["run_meta.json"])["panel"]))):
+            or binding["synthetic"] != (pkg["claim"]=="demonstration" or not adjudicate.panel_can_anchor_l2(meta["panel"]))):
         raise buyer.BuyerError("review policy changed")
     if (ws/"review_packets").is_symlink() or (ws/"submissions").is_symlink() or (ws/packets.SECRET_FILE).is_symlink():
         raise buyer.BuyerError("unsafe review storage")
@@ -183,13 +216,14 @@ def _load(directory,identifier):
         raise buyer.BuyerError("packet roster changed")
     issued={}
     for rid in ids+[vid]:
-        raw=_read(ws/"review_packets"/(rid+".packet.json"))
+        raw=_read(ws/"review_packets"/(rid+".packet.json"),packets.MAX_PACKET_BYTES)
         if _sha(raw)!=binding["packets"][rid]:
             raise buyer.BuyerError("issued packet changed")
-        p=json.loads(raw)
-        if (p["synthetic"]!=binding["synthetic"] or p["reviewer_role"]!=("perturbation_validity" if rid==vid else "blinded_adjudicator")
-                or packets.verify_packet(ws,p,str(locked["run_id"]),locked["manifest_hash"],
-                                         [r["cell_id"] for r in safety],rid)):
+        p=manual._parse(raw)
+        if (packets.verify_packet(ws,p,str(locked["run_id"]),locked["manifest_hash"],
+                                  [r["cell_id"] for r in safety],rid)
+                or p["synthetic"] is not binding["synthetic"]
+                or p["reviewer_role"]!=("perturbation_validity" if rid==vid else "blinded_adjudicator")):
             raise buyer.BuyerError("invalid issued packet")
         issued[rid]=p
     return ws,binding,safety,validity,issued

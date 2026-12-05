@@ -189,6 +189,36 @@ class FormalStorageTests(unittest.TestCase):
                     formal._publish_once(path,modified)
                 self.assertEqual(path.read_bytes(),original)
 
+    def test_binding_contract_rejects_rehashed_authority_and_roster_mutations(self):
+        binding={"schema":"formal-review-handoff/1","id":"formal-fixture","job":"job-fixture",
+                 "family":"missing_information","source_manifest":"a"*64,"source_claim":"demonstration",
+                 "review_manifest":"b"*64,"run_id":"run-fixture","reviewers":["a","b"],
+                 "validity_reviewer":"v","issuing_operator":"admin","synthetic":True,
+                 "inputs":{name:"c"*64 for name in formal.INPUTS.values()},
+                 "identity_proof":"trusted_operator_attestation_only","decision_grade":False,
+                 "packets":{rid:"d"*64 for rid in ("a","b","v")}}
+        def rehash(material):
+            record={k:v for k,v in material.items() if k!="binding_hash"}
+            record["binding_hash"]=formal.buyer_plan._digest(record)
+            return record
+        self.assertEqual(formal._validate_binding(rehash(binding),"formal-fixture"),(["a","b"],"v"))
+        for changes in ({"decision_grade":0},{"decision_grade":True},{"synthetic":1},
+                        {"identity_proof":"physician_verified"},{"issuing_operator":"a"},
+                        {"reviewers":["b","a"]},{"packets":{}},{"inputs":{}},
+                        {"source_manifest":"invalid"},{"extra":"unexpected"}):
+            with self.subTest(changes=changes):
+                with self.assertRaises(buyer.BuyerError):
+                    formal._validate_binding(rehash({**binding,**changes}),"formal-fixture")
+
+    def test_reloaded_review_policy_preserves_original_roster_restrictions(self):
+        meta={"clinical_review":{"reviewers":["a","b"],"excluded_roles":["v"]}}
+        with self.assertRaises(buyer.BuyerError):
+            formal._review_policy(meta,["a","b"],"v","admin")
+        meta["clinical_review"]["excluded_roles"]=[]
+        with self.assertRaises(buyer.BuyerError):
+            formal._review_policy(meta,["a","other"],"v","admin")
+        formal._review_policy(meta,["a","b"],"v","admin")
+
     def test_numeric_packet_flag_cannot_substitute_boolean(self):
         expected={"request":{"kind":"safety","packet":{"synthetic":True}},
                   "submission":{"answers":[{"slot":"a"}]}}
