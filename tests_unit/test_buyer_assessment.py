@@ -124,6 +124,34 @@ class AssessmentHandoffTests(unittest.TestCase):
         with self.assertRaises(buyer.BuyerError):
             assess.prepare(self.root, incomplete["submission_id"], "mock", self.gov)
 
+    def test_execution_verifier_consumes_exact_captured_response_and_panel(self):
+        from caeval import buyer_jobs as jobs,buyer_research
+        result=self.prepare()
+        prepared=self.root/"prepared-assessments"/result["assessment_id"]
+        response=prepared/"responses.json"
+        original=json.loads(response.read_text())
+        read=buyer_research._bounded_read
+        def replace_after_read(path,*,max_bytes=None):
+            raw=read(path,max_bytes=max_bytes)
+            if path==response:
+                response.write_text(json.dumps({key:"changed" for key in original}))
+            return raw
+        with patch.object(buyer_research,"_bounded_read",side_effect=replace_after_read):
+            cfg,panel,cases,desc,responses=jobs._read_inputs(prepared,result)
+        self.assertEqual(responses,original)
+        self.assertEqual(cfg.mode,result["mode"])
+        self.assertTrue(panel["judges"])
+        with self.assertRaisesRegex(buyer.BuyerError,"execution input changed"):
+            jobs._read_inputs(prepared,result)
+
+    def test_execution_verifier_refuses_incomplete_definition_inventory(self):
+        from caeval import buyer_jobs as jobs
+        result=self.prepare()
+        prepared=self.root/"prepared-assessments"/result["assessment_id"]
+        invalid={**result,"scientific_definitions":{}}
+        with self.assertRaisesRegex(buyer.BuyerError,"definition inventory changed"):
+            jobs._read_inputs(prepared,invalid)
+
     def test_queue_and_execute_canonical_candidate_assessment_then_review(self):
         from caeval import buyer_jobs as jobs, buyer_physician_review as reviews
         bound = self.prepare()

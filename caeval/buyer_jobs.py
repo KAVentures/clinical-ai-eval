@@ -131,23 +131,32 @@ def _read_inputs(job, binding):
         raise buyer.BuyerError("unexpected execution input inventory")
     if {p.name for p in (job / "pack").iterdir()} != {p.split("/",1)[1] for p in pack_files}:
         raise buyer.BuyerError("execution case pack inventory changed")
-    for name, digest in files.items():
-        p = job / name
-        if p.is_symlink() or not p.is_file() or p.stat().st_size > manual.MAX_REQUEST_BYTES:
-            raise buyer.BuyerError("invalid execution input")
-        if assessment._sha(p.read_bytes()) != digest:
+    captured={}
+    for name,digest in files.items():
+        raw=buyer_research._bounded_read(job/name,max_bytes=manual.MAX_REQUEST_BYTES)
+        if assessment._sha(raw)!=digest:
             raise buyer.BuyerError("execution input changed")
-    for rel, digest in binding["scientific_definitions"].items():
-        if manifest.hash_file(manifest.definition_file(rel)) != digest:
+        captured[name]=raw
+    definitions=binding["scientific_definitions"]
+    required_definitions=set(manifest.DEFINITION_SOURCES)|set(manifest.EXECUTOR_DEFINITION_SOURCES["generic_paired_text"])
+    if not isinstance(definitions,dict) or set(definitions)!=required_definitions:
+        raise buyer.BuyerError("execution scientific definition inventory changed")
+    for rel,digest in definitions.items():
+        if not digest or manifest.hash_file(manifest.definition_file(rel))!=digest:
             raise buyer.BuyerError("scientific definition changed")
-    cfg = project.load(job)
+    # Prepared project YAML is canonical JSON; consume the captured bytes
+    # directly, rather than reopening an already verified mutable pathname.
+    data=manual._parse(captured["project.yaml"])
+    if not isinstance(data,dict):
+        raise buyer.BuyerError("invalid captured execution project")
+    cfg=project.Project(path=job,data=data)
     cfg.require_valid()
-    panel = pipeline.load_panel(job / "panel.toml")
-    pipeline.assess_panel(panel)
-    cases, desc = packsource.resolve({"source":str(job / "pack")},"clinician_vignette")
-    if desc["content_hash"] != binding["pack_content_hash"]:
+    panel=assessment._panel_snapshot(captured["panel.toml"])
+    cases,desc=manual._resolve_pack_snapshot("pack",{name.split("/",1)[1]:captured[name]
+                                                     for name in pack_files})
+    if desc["content_hash"]!=binding["pack_content_hash"]:
         raise buyer.BuyerError("execution pack content changed")
-    responses = json.loads((job / "responses.json").read_text(encoding="utf-8"))
+    responses=manual._parse(captured["responses.json"])
     if not isinstance(responses,dict) or any(not isinstance(v,str) or not v.strip() for v in responses.values()):
         raise buyer.BuyerError("invalid collected response mapping")
     return cfg,panel,cases,desc,responses
@@ -224,8 +233,8 @@ def _verify(directory, row):
         seen.update(ids)
         review = read_json("review_manifest")
         review_ids=[r["cell_id"] for r in review["expected_cells"]]
-        if (review["n_expected"] != len(review_ids) or len(review_ids)!=len(set(review_ids))
-                or not set(review_ids)<=ids):
+        if (type(review["n_expected"]) is not int or review["n_expected"]!=len(review_ids)
+                or len(review_ids)!=len(set(review_ids)) or not set(review_ids)<=ids):
             raise buyer.BuyerError("invalid review coverage")
         packages.append({"family_id": family, "manifest_hash": meta["manifest_hash"],
                          "claim": derived.effective_claim, "review_count": review["n_expected"],
@@ -240,7 +249,7 @@ def status(directory, job_id):
         row = _public(_get(db, job_id))
     if row["status"] == "completed":
         try:
-            if _verify(directory, row) != row["result"]:
+            if assessment.buyer_plan._canonical(_verify(directory,row))!=assessment.buyer_plan._canonical(row["result"]):
                 raise buyer.BuyerError("execution result changed")
         except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError):
             row.update(status="invalid", result={"reason": "package integrity or binding changed"})
@@ -284,7 +293,7 @@ def execute(directory, job_id, *, allow_model_calls=False):
         record = assessment.check(directory, row["assessment_id"])
         expected, files = assessment._material(directory, record["submission_id"],
                                                 record["panel_id"], record["governance"], conditions_hash=record.get("conditions_hash"))
-        if expected != record or record["mode"] != row["mode"]:
+        if assessment.buyer_plan._canonical(expected)!=assessment.buyer_plan._canonical(record) or record["mode"]!=row["mode"]:
             raise buyer.BuyerError("assessment changed before execution")
         job = _job_path(directory, job_id)
         job.mkdir(mode=0o700)

@@ -31,6 +31,12 @@ def _panel(directory, panel_id):
     manual._identifier(panel_id)
     path = manual._directory(directory, "approved-panels") / (panel_id + ".toml")
     raw=buyer_research._bounded_read(path,max_bytes=MAX_PANEL_BYTES)
+    return raw,_panel_snapshot(raw)
+
+
+def _panel_snapshot(raw):
+    if not isinstance(raw,bytes) or len(raw)>MAX_PANEL_BYTES:
+        raise buyer.BuyerError("invalid bounded judge panel snapshot")
     # Validate the exact snapshot, not a mutable source path.
     with tempfile.TemporaryDirectory(prefix="caeval-panel-") as tmp:
         snapshot = Path(tmp) / "panel.toml"
@@ -40,7 +46,7 @@ def _panel(directory, panel_id):
             pipeline.assess_panel(config)
         except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
             raise buyer.BuyerError("staged judge panel failed canonical validation") from exc
-    return raw, config
+    return config
 
 
 def _sha(raw):
