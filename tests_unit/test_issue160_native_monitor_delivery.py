@@ -68,11 +68,12 @@ class NativeMonitorDeliveryTests(unittest.TestCase):
 
     def audit_time(self):
         return int(datetime.fromisoformat(self.day).replace(
-            hour=12, tzinfo=timezone.utc).timestamp())
+            hour=12, tzinfo=timezone.utc).timestamp()) + self.audit_seconds
 
     def setUp(self):
         self.day = "2020-01-08"
         self.clock = 1000
+        self.audit_seconds = 0
         # The monitor reconstructs each persisted event at its actual
         # audit timestamp. Keep synthetic audit and grant clocks aligned
         # with the monitor date, including initial account creation.
@@ -448,6 +449,230 @@ class NativeMonitorDeliveryTests(unittest.TestCase):
         self.assertIn("success_overdue", health.status(b["health"])["issues"])
         self.delivered(b, self.cycle(b), second, second, self.feed(b, second))
         self.assertIn("success_overdue", health.status(a["health"])["issues"])
+
+    def native_history(self, pipe):
+        """Actual committed event and ingestion-receipt rows, not a feed proxy."""
+        with access.db(self.root) as conn:
+            ingestion._inventory(conn)
+            events = [dict(r) for r in conn.execute(
+                "SELECT e.kind,e.item,e.digest,e.actor,e.audit_seq,a.at "
+                "FROM lifecycle_monitor_events e JOIN audit a ON a.seq=e.audit_seq "
+                "WHERE e.monitor=? ORDER BY e.audit_seq", (pipe["id"],))]
+            requests = [dict(r) for r in conn.execute(
+                "SELECT r.grant_id,r.request_id,r.request_digest,r.digest,r.audit_seq,"
+                "r.payload,a.at FROM lifecycle_ingestion_requests r "
+                "JOIN lifecycle_ingestion_grants g ON g.id=r.grant_id "
+                "JOIN audit a ON a.seq=r.audit_seq WHERE g.monitor=? ORDER BY r.audit_seq",
+                (pipe["id"],))]
+        return {"events": events, "requests": requests}
+
+    def scoped_grant(self, pipe, scopes, max_uses=4, ttl=600):
+        return ingestion.issue(self.root, self.admin, {
+            "monitor_id": pipe["id"], "owner": self.operator["user_id"],
+            "scopes": list(scopes), "ttl_seconds": ttl, "max_uses": max_uses,
+        }, confirmed=True)
+
+    def usage(self, grant):
+        rows = ingestion.grants(self.root, self.admin)
+        return next(r for r in rows if r["id"] == grant["grant_id"])
+
+    @staticmethod
+    def request_document(request_id, *events):
+        return {"schema": "lifecycle-ingestion/1", "request_id": request_id,
+                "events": [{"kind": kind, "document": document}
+                           for kind, document in events], "confirmed": True}
+
+    def verify_receipt_rows(self, pipe, grants):
+        """Check exact request-to-event lineage, order and native lifetime."""
+        from caeval import diagnostic_imaging as d
+        history = self.native_history(pipe)
+        events = {r["digest"]: r for r in history["events"]}
+        self.assertEqual(len(events), len(history["events"]))
+        self.assertEqual(sorted(r["audit_seq"] for r in history["events"]),
+                         [r["audit_seq"] for r in history["events"]])
+        by_id = {g["grant_id"]: g for g in grants}
+        for row in history["requests"]:
+            payload = json.loads(row["payload"])
+            grant = by_id[row["grant_id"]]
+            self.assertEqual(d._digest(payload), row["digest"])
+            self.assertEqual(payload["grant_id"], grant["grant_id"])
+            self.assertEqual(payload["request_id"], row["request_id"])
+            self.assertEqual(payload["monitor_id"], pipe["id"])
+            self.assertFalse(payload["decision_grade"])
+            self.assertLess(row["at"], grant["expires"])
+            for digest in payload["event_digests"]:
+                event = events[digest]
+                self.assertLess(event["audit_seq"], row["audit_seq"])
+                self.assertLessEqual(event["at"], row["at"])
+                self.assertIn(event["kind"], grant["scopes"])
+                self.assertEqual(event["actor"], self.operator["user_id"])
+        return history
+
+    def test_scoped_http_poll_and_transactional_ingestion_lifetime(self):
+        self.initialize()
+        a, b = self.pipelines["a"], self.pipelines["b"]
+        # Commission the actual worker with a separate check-only
+        # credential. Submit writes using a different grant, not via a
+        # browser session or a privileged polling token.
+        old = a["grant"]
+        reader = self.scoped_grant(a, ("check",), max_uses=1)
+        writer = self.scoped_grant(a, ("report", "incident"), max_uses=4)
+        a["grant"] = reader
+        a["source_secret"].write_text(reader["bearer_token"] + "\n", encoding="ascii")
+        ingestion.revoke(self.root, self.admin, old["grant_id"])
+        token, read_token = writer["bearer_token"], reader["bearer_token"]
+        self.assertNotEqual(token, read_token)
+        approval = ingestion.check_polling_credential(
+            self.root, read_token, a["id"], a["plan"]["digest"], minimum_remaining=600)
+        self.assertEqual(approval["scope"], "check")
+        self.assertEqual(approval["remaining_seconds"], 600)
+        self.assertTrue(approval["source_authentication_checked"])
+        self.assertFalse(approval["live_http_checked"])
+        for monitor_id, digest, remaining in (
+                (b["id"], b["plan"]["digest"], 60),
+                (a["id"], b["plan"]["digest"], 60),
+                (a["id"], a["plan"]["digest"], 601)):
+            with self.assertRaises((ValueError, access.AccessDenied)):
+                ingestion.check_polling_credential(
+                    self.root, read_token, monitor_id, digest, minimum_remaining=remaining)
+        with self.assertRaises(ValueError):
+            ingestion.check_polling_credential(
+                self.root, token, a["id"], a["plan"]["digest"], minimum_remaining=60)
+        with self.assertRaises(access.AccessDenied):
+            ingestion.check(self.root, token)
+        with self.assertRaises(access.AccessDenied):
+            ingestion.check(self.root, old["bearer_token"])
+
+        first = expected_alerts(a["plan"], [
+            ("missing_window:0", "missing_window", "moderate")])
+        second = expected_alerts(b["plan"], [
+            ("missing_window:0", "missing_window", "moderate")])
+        self.delivered(a, self.cycle(a), {}, first, self.feed(a, first))
+        self.delivered(b, self.cycle(b), {}, second, self.feed(b, second))
+        state_a = store.status(a["store"])
+        state_b = store.status(b["store"])
+        inbox_b = relay.inbox(b["relay"])
+        native_b = self.native_history(b)
+
+        # A missing-window action is valid at its historical date. It
+        # must remain auditable after the report removes that alert.
+        acknowledged = action(a["plan"], "missing_window:0", "acknowledge")
+        ack_digest = monitor.record_action(
+            self.root, self.admin, a["id"], acknowledged, confirmed=True)
+        self.assertEqual(ack_digest, core.action(
+            a["plan"], acknowledged, {"missing_window:0"})["digest"])
+        self.feed(a, first)
+        before = self.native_history(a)
+        self.assertEqual([r["kind"] for r in before["events"]], ["action"])
+        self.assertEqual(before["requests"], [])
+        good = report(a["plan"], n=0)
+        foreign = report(b["plan"], n=0)
+        future = report(a["plan"], 1, n=0)
+        changed = copy.deepcopy(good)
+        changed["metrics"][0]["numerator"] = 11
+        # Valid first event + invalid second event must roll back both
+        # the event and receipt. No partially committed source condition
+        # may change either candidate's durable delivery.
+        for invalid in (foreign, future, changed):
+            req = self.request_document(
+                "same-retry-id", ("report", good), ("report", invalid))
+            with self.assertRaises((ValueError, access.AccessDenied)):
+                ingestion.submit(self.root, token, req)
+            self.assertEqual(self.native_history(a), before)
+            self.assertEqual(self.usage(writer)["used"], 0)
+            self.assertEqual(store.status(a["store"]), state_a)
+            self.assertEqual(store.status(b["store"]), state_b)
+            self.feed(a, first)
+            self.feed(b, second)
+        req = self.request_document("same-retry-id", ("report", good))
+        with self.assertRaises(ValueError):
+            ingestion.submit(self.root, read_token, req)
+        self.assertEqual(self.usage(reader)["used"], 0)
+
+        # Force the receipt audit to occur at the exact exclusive grant
+        # expiry, after the report has been staged in the transaction.
+        # The native receipt-lifetime check must roll back all writes.
+        real_audit = ingestion.u._audit
+        crossed = []
+        def delayed_receipt(conn, actor, kind, object_id):
+            if kind == ingestion.USE:
+                crossed.append(kind)
+                offset = self.audit_seconds + writer["expires"] - self.audit_time()
+                with patch.object(self, "audit_seconds", offset):
+                    return real_audit(conn, actor, kind, object_id)
+            return real_audit(conn, actor, kind, object_id)
+        with patch.object(ingestion.u, "_audit", side_effect=delayed_receipt):
+            with self.assertRaises(ValueError):
+                ingestion.submit(self.root, token, req)
+        self.assertEqual(crossed, [ingestion.USE])
+        self.assertEqual(self.native_history(a), before)
+        self.assertEqual(self.usage(writer)["used"], 0)
+        self.feed(a, first)
+
+        # With one second remaining, the identical previously rolled
+        # back request is valid. Both the actual event and receipt are
+        # now durable, exactly ordered and strictly before grant expiry.
+        self.audit_seconds = 599
+        receipt = ingestion.submit(self.root, token, req)
+        self.assertEqual(receipt["event_digests"], [core.report(a["plan"], good)["digest"]])
+        self.assertEqual(ingestion.submit(self.root, token, req), receipt)
+        self.assertEqual(self.usage(writer)["used"], 1)
+        durable = self.verify_receipt_rows(a, (writer,))
+        self.assertEqual(len(durable["events"]), 2)
+        self.assertEqual(len(durable["requests"]), 1)
+        self.assertEqual(durable["requests"][0]["at"], writer["expires"] - 1)
+        self.assertEqual(durable["events"][-1]["at"], writer["expires"] - 1)
+        # Exact historical action is idempotent after the alert no
+        # longer exists. A novel action on that absent alert is refused.
+        self.assertEqual(monitor.record_action(
+            self.root, self.admin, a["id"], acknowledged, confirmed=True), ack_digest)
+        with self.assertRaises(ValueError):
+            monitor.record_action(
+                self.root, self.admin, a["id"],
+                action(a["plan"], "missing_window:0", "document_external_resolution"),
+                confirmed=True)
+        self.assertEqual(self.native_history(a), durable)
+
+        # A polling grant's use cap applies to ingestion, not reads.
+        # Multiple exact HTTP reads do not consume its one write slot.
+        for _ in range(2):
+            self.delivered(a, self.cycle(a), first if _ == 0 else {}, {}, self.feed(a, {}))
+        self.assertEqual(self.usage(reader)["used"], 0)
+        self.assertEqual(self.usage(writer)["used"], 1)
+        self.assertEqual(store.status(b["store"]), state_b)
+        self.assertEqual(relay.inbox(b["relay"]), inbox_b)
+        self.assertEqual(self.native_history(b), native_b)
+
+        self.audit_seconds = 600
+        # At exact expiry, neither a historical write retry nor a
+        # historical polling approval authorizes further access.
+        for grant in (reader, writer):
+            self.assertEqual(self.usage(grant)["state"], "expired")
+        with self.assertRaises(access.AccessDenied):
+            ingestion.submit(self.root, token, req)
+        with self.assertRaises(access.AccessDenied):
+            ingestion.check(self.root, read_token)
+        with self.assertRaises(ValueError):
+            ingestion.check_polling_credential(
+                self.root, read_token, a["id"], a["plan"]["digest"], minimum_remaining=1)
+        prior_checkpoint = store.status(a["store"])
+        with self.assertRaises(ValueError):
+            self.cycle(a)
+        self.assertEqual(store.status(a["store"]), prior_checkpoint)
+        self.assertEqual(self.native_history(a), durable)
+
+        # A fresh credential is a different authorization and leaves
+        # the historical request and its original grant untouched.
+        replacement = self.scoped_grant(a, ("check",), max_uses=1)
+        a["grant"] = replacement
+        a["source_secret"].write_text(replacement["bearer_token"] + "\n", encoding="ascii")
+        self.delivered(a, self.cycle(a), {}, {}, self.feed(a, {}))
+        self.assertEqual(self.native_history(a), durable)
+        self.assertEqual(self.usage(reader)["state"], "expired")
+        self.assertEqual(self.usage(writer)["used"], 1)
+        self.assertEqual(self.usage(replacement)["used"], 0)
+        self.assertFalse(health.status(a["health"])["attention_required"])
+        self.assertFalse(monitor.detail(self.root, self.admin, a["id"])["status"]["deployment_authorized"])
 
     def test_clock_mismatch_refuses_future_audit_event_without_clearing_outbox(self):
         self.initialize()

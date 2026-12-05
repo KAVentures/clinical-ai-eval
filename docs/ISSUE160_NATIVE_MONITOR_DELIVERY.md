@@ -62,3 +62,35 @@ It checks source refusal, unchanged checkpoint and relay inbox, and
 the genuine transition after correcting the source date. No production
 code is changed. The older run reported 166 passing, three failing,
 three skipped tests. Corrected-run outcomes remain to be observed.
+
+## Scoped grant lifetime and transactional delivery acceptance
+
+The extended native HTTP regression now commissions a check-only
+polling grant and a separate report/incident grant. It verifies
+exact monitor/plan/minimum-lifetime preflight, refusal of cross-scope
+and overbroad credentials, and that polling does not consume write
+usage. Three atomic batches stage a valid first report and then fail
+on foreign scope, unfinished window or invalid counts. Their native
+event rows, audit receipts and delivery state must remain unchanged.
+A subsequent valid retry of the same request identity is allowed
+because no failed request was committed.
+
+A separate injected boundary places the receipt audit at the exact
+exclusive expiry while the event was staged before it. This must
+roll back the entire native transaction. The identical request
+committed one second before expiry is verified against actual
+persisted event/receipt identities, audit ordering and lifetime.
+Exact historical alert acknowledgement remains idempotent after a
+late report removes that condition; a new action on the removed
+condition is refused. Repeated check-only HTTP reads consume no
+write use. The original source grant and receipt remain unchanged
+when an expired credential is explicitly replaced and health
+recovers. The other candidate's persisted events and delivery state
+remain isolated throughout.
+
+The dedicated handoff workflow also registers the concurrent
+change/retest dependency oracle, so the complete current focused
+acceptance includes that module. These are fictional software
+regressions; neither event timestamps nor external action attestations
+establish source truth or clinical resolution. The production
+monitoring and authorization policy is unchanged.
