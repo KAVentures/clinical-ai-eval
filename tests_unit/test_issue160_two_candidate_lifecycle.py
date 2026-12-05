@@ -111,7 +111,7 @@ class TwoCandidateLifecycleTests(unittest.TestCase):
         # Actual browser boundary: an observer can read, a reviewer
         # cannot open procurement coverage, and an operator cannot
         # export the restricted evidence package.
-        url = "/unified-assessment?id=" + ident
+        url = "/unified-assessment-detail?id=" + ident
         self.assertEqual(self.request("observer", url)["status"], "200 OK")
         self.assertEqual(self.request("doctor-a", url)["status"], "403 Forbidden")
         before = self.export_coverage(ident)
