@@ -192,6 +192,66 @@ class GrantTests(unittest.TestCase):
         self.assertIn("error",call(INVENTORY))
         self.assertIn("error",session.handle({"jsonrpc":"2.0","id":5,"method":"tools/list"}))
 
+    def test_credential_reader_rejects_truncation_and_invalid_bytes(self):
+        key=self.base/"token"
+        token=self.issue()["token"]
+        grants.write_private(key,token)
+        for raw in (token.encode("ascii")+b" "*100+b"x",b"\xff",b"",b"x"*129):
+            with self.subTest(length=len(raw)):
+                key.write_bytes(raw)
+                with self.assertRaises(access.AccessDenied):
+                    grants.read_private(key,grants.TOKEN)
+        key.write_bytes(token.encode("ascii")+b"\n")
+        self.assertEqual(grants.read_private(key,grants.TOKEN),token)
+
+    def test_credential_reader_refuses_hardlinks_and_symlinks(self):
+        key=self.base/"token"
+        token=self.issue()["token"]
+        grants.write_private(key,token)
+        linked=self.base/"linked"
+        try:
+            os.link(key,linked)
+        except (OSError,NotImplementedError):
+            self.skipTest("hard links unavailable")
+        for path in (key,linked):
+            with self.assertRaises(access.AccessDenied):
+                grants.read_private(path,grants.TOKEN)
+        linked.unlink()
+        self.assertEqual(grants.read_private(key,grants.TOKEN),token)
+        try:
+            linked.symlink_to(key)
+        except (OSError,NotImplementedError):
+            self.skipTest("symbolic links unavailable")
+        with self.assertRaises(access.AccessDenied):
+            grants.read_private(linked,grants.TOKEN)
+
+    @unittest.skipUnless(os.name=="posix" and hasattr(os,"mkfifo"),"POSIX FIFO required")
+    def test_credential_fifo_replacement_does_not_block(self):
+        key=self.base/"token"
+        grants.write_private(key,self.issue()["token"])
+        original=os.open
+        def replace(path,flags,*args):
+            key.unlink()
+            os.mkfifo(key,0o600)
+            self.assertTrue(flags&os.O_NONBLOCK)
+            return original(path,flags,*args)
+        with patch.object(grants.os,"open",side_effect=replace):
+            with self.assertRaises(access.AccessDenied):
+                grants.read_private(key,grants.TOKEN)
+
+    def test_credential_write_failure_cleans_partial_output(self):
+        key=self.base/"token"
+        token=self.issue()["token"]
+        with patch.object(grants.os,"fsync",side_effect=OSError("fixture disk error")):
+            with self.assertRaises(OSError):
+                grants.write_private(key,token)
+        self.assertFalse(key.exists())
+        grants.write_private(key,token)
+        self.assertEqual(grants.read_private(key,grants.TOKEN),token)
+        with self.assertRaises(FileExistsError):
+            grants.write_private(key,token)
+        self.assertEqual(grants.read_private(key,grants.TOKEN),token)
+
     def test_protected_files_and_workspace_boundary(self):
         key=self.base/"token"
         g=self.issue()

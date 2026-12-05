@@ -11,6 +11,7 @@ import json
 import os
 import re
 import secrets
+import stat
 import time
 from pathlib import Path
 
@@ -213,21 +214,54 @@ def query(directory,token,generation,tool):
         raise access.AccessDenied("agent metadata unavailable or grant denied") from None
 
 
+MAX_CREDENTIAL_BYTES=128
+
+
+def _credential_identity(info):
+    return (info.st_dev,info.st_ino,info.st_mode,info.st_nlink,
+            info.st_size,info.st_mtime_ns,info.st_ctime_ns)
+
+
+def _private_regular(info):
+    return (stat.S_ISREG(info.st_mode) and info.st_nlink==1
+            and (os.name!="posix" or (info.st_uid==os.geteuid() and not info.st_mode&0o077)))
+
+
 def read_private(path,pattern):
-    """Owner-only, bounded credential file. No credentials in argv or logs."""
+    """Read an entire bounded, unchanged owner-only credential file.
+
+    Nonblocking open prevents a substituted FIFO from hanging the broker.
+    This remains a trusted local filesystem boundary, not a sandbox against
+    an administrator who can replace ancestor directories.
+    """
     p=Path(path)
-    if p.is_symlink() or not p.is_file():
-        raise access.AccessDenied("private credential file required")
-    fd=os.open(str(p),os.O_RDONLY|getattr(os,"O_NOFOLLOW",0))
-    with os.fdopen(fd,"rb") as f:
-        import stat
-        info=os.fstat(f.fileno())
-        if not stat.S_ISREG(info.st_mode) or (os.name=="posix" and info.st_mode&0o077):
+    try:
+        initial=p.lstat()
+        if not _private_regular(initial) or not 1<=initial.st_size<=MAX_CREDENTIAL_BYTES:
             raise access.AccessDenied("private credential file required")
-        value=f.read(128).decode("ascii").strip()
-    if not pattern.fullmatch(value):
-        raise access.AccessDenied("invalid credential file")
-    return value
+        fd=os.open(str(p),os.O_RDONLY|getattr(os,"O_NOFOLLOW",0)
+                   |getattr(os,"O_NONBLOCK",0)|getattr(os,"O_BINARY",0))
+        try:
+            stream=os.fdopen(fd,"rb")
+        except BaseException:
+            os.close(fd)
+            raise
+        with stream:
+            before=os.fstat(stream.fileno())
+            if _credential_identity(before)!=_credential_identity(initial):
+                raise access.AccessDenied("credential file changed during open")
+            raw=stream.read(MAX_CREDENTIAL_BYTES+1)
+            after=os.fstat(stream.fileno())
+            if (len(raw)!=initial.st_size or len(raw)>MAX_CREDENTIAL_BYTES
+                    or _credential_identity(after)!=_credential_identity(initial)
+                    or _credential_identity(p.lstat())!=_credential_identity(initial)):
+                raise access.AccessDenied("credential file changed during read")
+        value=raw.decode("ascii").strip()
+        if not pattern.fullmatch(value):
+            raise access.AccessDenied("invalid credential file")
+        return value
+    except (OSError,UnicodeError) as exc:
+        raise access.AccessDenied("private credential file unavailable or invalid") from exc
 
 
 def outside_workspace(directory,path):
@@ -239,6 +273,42 @@ def outside_workspace(directory,path):
 
 
 def write_private(path,value):
-    fd=os.open(str(path),os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
-    with os.fdopen(fd,"w",encoding="ascii") as f:
-        f.write(value+"\n")
+    """Create an exclusive private credential and remove incomplete output."""
+    if not isinstance(value,str):
+        raise access.AccessDenied("invalid credential value")
+    try:
+        raw=(value+"\n").encode("ascii")
+    except UnicodeError as exc:
+        raise access.AccessDenied("invalid credential value") from exc
+    if (not 1<len(raw)<=MAX_CREDENTIAL_BYTES
+            or any(b<33 or b>126 for b in raw[:-1])):
+        raise access.AccessDenied("invalid credential value")
+    p=Path(path)
+    fd=os.open(str(p),os.O_WRONLY|os.O_CREAT|os.O_EXCL|getattr(os,"O_BINARY",0),0o600)
+    created=os.fstat(fd)
+    try:
+        try:
+            stream=os.fdopen(fd,"wb")
+        except BaseException:
+            os.close(fd)
+            raise
+        with stream:
+            if not _private_regular(os.fstat(stream.fileno())):
+                raise access.AccessDenied("private credential file required")
+            if stream.write(raw)!=len(raw):
+                raise access.AccessDenied("incomplete credential file write")
+            stream.flush()
+            if os.fstat(stream.fileno()).st_size!=len(raw):
+                raise access.AccessDenied("incomplete credential file write")
+            os.fsync(stream.fileno())
+            if _credential_identity(p.lstat())!=_credential_identity(os.fstat(stream.fileno())):
+                raise access.AccessDenied("credential file changed during write")
+    except BaseException:
+        # Never unlink a replacement belonging to another process.
+        try:
+            current=p.lstat()
+            if (current.st_dev,current.st_ino)==(created.st_dev,created.st_ino):
+                p.unlink()
+        except FileNotFoundError:
+            pass
+        raise
