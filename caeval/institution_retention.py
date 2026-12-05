@@ -401,6 +401,36 @@ def preview(directory,*,services_stopped=False,as_of=None):
         return _preview(directory,conn,int(time.time()) if as_of is None else as_of)[0]
 
 
+def _maintenance_expected_writes(conn,sessions,failures,synthetic_count):
+    """Count only explicitly approved writes and native session cascades.
+
+    SQLite total_changes includes trigger writes and foreign-key cascades.
+    No extra writes (including otherwise invisible trigger side effects)
+    are expected in this maintenance transaction. Do not fetch bearer or
+    account data: only the count of cascading federated-session records.
+    """
+    cascades=0
+    for digest in sessions:
+        cascades+=conn.execute(
+            "SELECT count(*) FROM federated_sessions WHERE digest=?",(digest,)).fetchone()[0]
+    # One row per session/failure; each synthetic deletion appends an
+    # audit row, inserts a tombstone and removes the rehearsal. One
+    # final maintenance audit entry is also required, even for a no-op.
+    return len(sessions)+cascades+len(failures)+3*synthetic_count+1
+
+
+def _maintenance_audit(conn,action,object_id):
+    """Require the intended audit entry, not merely a successful INSERT call."""
+    previous=conn.execute("SELECT coalesce(max(seq),0) FROM audit").fetchone()[0]
+    access._audit(conn,"local-admin",action,object_id)
+    row=conn.execute("SELECT seq,actor,action,object_id,outcome FROM audit"
+                     " WHERE seq=last_insert_rowid()").fetchone()
+    if (row is None or row["seq"]<=previous
+            or tuple(row)[1:]!=("local-admin",action,object_id,"ok")):
+        _fail("maintenance audit append differs from approved operation")
+    return row["seq"]
+
+
 def apply(directory,as_of,approved_digest,*,services_stopped=False,confirmed=False):
     if confirmed is not True:
         _fail("explicit deletion approval required")
@@ -414,6 +444,9 @@ def apply(directory,as_of,approved_digest,*,services_stopped=False,confirmed=Fal
             _fail("maintenance inventory or policy changed; create a new preview")
         before=_maintenance_state(directory,conn)
         conn.execute("PRAGMA secure_delete=ON")
+        expected_writes=_maintenance_expected_writes(
+            conn,sessions,failures,len(doc["synthetic_rehearsals_to_delete"]))
+        initial_changes=conn.total_changes
         for digest in sessions:
             if conn.execute("DELETE FROM sessions WHERE digest=?",(digest,)).rowcount!=1:
                 _fail("expired session changed during maintenance")
@@ -423,8 +456,7 @@ def apply(directory,as_of,approved_digest,*,services_stopped=False,confirmed=Fal
         deleted={}
         for row in doc["synthetic_rehearsals_to_delete"]:
             ident=row["id"]
-            access._audit(conn,"local-admin","synthetic-fhir-retention-deleted",ident)
-            seq=conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+            seq=_maintenance_audit(conn,"synthetic-fhir-retention-deleted",ident)
             record=(ident,doc["policy_id"],row["plan_id"],row["report_digest"],
                     int(time.time()),seq)
             conn.execute("INSERT INTO synthetic_fhir_retention_tombstones VALUES(?,?,?,?,?,?)",record)
@@ -432,8 +464,10 @@ def apply(directory,as_of,approved_digest,*,services_stopped=False,confirmed=Fal
             if conn.execute("DELETE FROM synthetic_fhir_reports WHERE id=?",(ident,)).rowcount!=1:
                 _fail("synthetic record changed during maintenance")
         fhir._check_inventory(conn)
-        access._audit(conn,"local-admin","retention-maintenance-applied",doc["digest"])
+        _maintenance_audit(conn,"retention-maintenance-applied",doc["digest"])
         _verify_maintenance_state(directory,conn,before,deleted)
+        if conn.total_changes-initial_changes!=expected_writes:
+            _fail("unexpected database writes during maintenance; transaction refused")
         return {"status":"maintenance_applied","preview_digest":doc["digest"],
             "expired_sessions_removed":len(sessions),"obsolete_login_failures_removed":len(failures),
             "synthetic_rehearsals_removed":[r["id"] for r in doc["synthetic_rehearsals_to_delete"]],

@@ -360,5 +360,103 @@ class TombstoneIntegrityTests(unittest.TestCase):
         self.assertEqual(self.apply(doc)["synthetic_rehearsals_removed"],[ident])
 
 
+class MaintenanceWriteBoundaryTests(unittest.TestCase):
+    setUp=RetentionTests.setUp
+    fixture=RetentionTests.fixture
+    spec=RetentionTests.spec
+    approve=RetentionTests.approve
+    record=RetentionTests.record
+    preview=RetentionTests.preview
+    apply=RetentionTests.apply
+    request=RetentionTests.request
+    post=RetentionTests.post
+
+    def seed_auth(self):
+        self.fixture()
+        self.approve(synthetic_fhir_retention_days=None)
+        now=int(time.time())
+        with access.db(self.root) as conn:
+            conn.execute("INSERT INTO sessions VALUES(?,?,?,?)",("expired","admin","fixture",now-100))
+            conn.execute("INSERT INTO failures VALUES(?,?)",("old",now-3*86400))
+            conn.execute("INSERT INTO failures VALUES(?,?)",("recent",now))
+        return self.preview()
+
+    def test_exact_native_federated_session_cascade_is_allowed(self):
+        self.seed_auth()
+        now=int(time.time())
+        with access.db(self.root) as conn:
+            conn.execute("INSERT INTO federated_identities VALUES(?,?,?)",
+                         ("fixture-issuer","a"*64,"other"))
+            conn.execute("INSERT INTO sessions VALUES(?,?,?,?)",
+                         ("federated-expired","other","fixture",now-100))
+            conn.execute("INSERT INTO sessions VALUES(?,?,?,?)",
+                         ("federated-active","other","fixture",now+1000))
+            conn.executemany("INSERT INTO federated_sessions VALUES(?,?,?)",
+                             [(digest,"fixture-issuer","a"*64) for digest in
+                              ("federated-expired","federated-active")])
+        doc=self.preview()
+        self.assertEqual(doc["expired_sessions"],2)
+        result=self.apply(doc)
+        self.assertEqual(result["expired_sessions_removed"],2)
+        self.assertEqual(result["obsolete_login_failures_removed"],1)
+        with access.db(self.root) as conn:
+            self.assertEqual([r[0] for r in conn.execute(
+                "SELECT digest FROM federated_sessions")],["federated-active"])
+            self.assertEqual(conn.execute("SELECT count(*) FROM federated_identities").fetchone()[0],1)
+            self.assertEqual(conn.execute("SELECT count(*) FROM sessions WHERE digest='federated-active'").fetchone()[0],1)
+
+    def test_unrelated_authentication_write_is_refused_and_rolled_back(self):
+        doc=self.seed_auth()
+        with access.db(self.root) as conn:
+            conn.execute("""CREATE TRIGGER fixture_delete_recent AFTER DELETE ON failures
+              WHEN OLD.user_key='old' BEGIN DELETE FROM failures WHERE user_key='recent'; END""")
+        with self.assertRaisesRegex(access.AccessDenied,"unexpected database writes"):
+            self.apply(doc)
+        with access.db(self.root) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM sessions WHERE digest='expired'").fetchone()[0],1)
+            self.assertEqual(conn.execute("SELECT count(*) FROM failures WHERE user_key IN ('recent','old')").fetchone()[0],2)
+            conn.execute("DROP TRIGGER fixture_delete_recent")
+        self.assertEqual(self.apply(doc)["obsolete_login_failures_removed"],1)
+
+    def test_unrelated_account_mutation_is_refused_and_rolled_back(self):
+        doc=self.seed_auth()
+        with access.db(self.root) as conn:
+            conn.execute("""CREATE TRIGGER fixture_disable_account AFTER DELETE ON failures
+              BEGIN UPDATE users SET enabled=0 WHERE id='other'; END""")
+        with self.assertRaisesRegex(access.AccessDenied,"unexpected database writes"):
+            self.apply(doc)
+        with access.db(self.root) as conn:
+            self.assertEqual(conn.execute("SELECT enabled FROM users WHERE id='other'").fetchone()[0],1)
+            self.assertEqual(conn.execute("SELECT count(*) FROM failures WHERE user_key='old'").fetchone()[0],1)
+
+    def test_ignored_maintenance_audit_append_refuses_success(self):
+        doc=self.seed_auth()
+        with access.db(self.root) as conn:
+            conn.execute("""CREATE TRIGGER fixture_ignore_audit BEFORE INSERT ON audit
+              WHEN NEW.action='retention-maintenance-applied'
+              BEGIN SELECT RAISE(IGNORE); END""")
+        with self.assertRaisesRegex(access.AccessDenied,"audit append differs"):
+            self.apply(doc)
+        with access.db(self.root) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM sessions WHERE digest='expired'").fetchone()[0],1)
+            self.assertEqual(conn.execute("SELECT count(*) FROM failures WHERE user_key='old'").fetchone()[0],1)
+            conn.execute("DROP TRIGGER fixture_ignore_audit")
+        self.assertEqual(self.apply(doc)["expired_sessions_removed"],1)
+
+    def test_noop_maintenance_still_appends_one_audit(self):
+        self.fixture()
+        self.approve(hold_all=True)
+        doc=self.preview()
+        with access.db(self.root) as conn:
+            before=conn.execute("SELECT count(*) FROM audit").fetchone()[0]
+        result=self.apply(doc)
+        self.assertEqual(result["expired_sessions_removed"],0)
+        self.assertEqual(result["obsolete_login_failures_removed"],0)
+        self.assertEqual(result["synthetic_rehearsals_removed"],[])
+        with access.db(self.root) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM audit").fetchone()[0],before+1)
+            self.assertEqual(conn.execute("SELECT object_id FROM audit WHERE action='retention-maintenance-applied'").fetchone()[0],doc["digest"])
+
+
 if __name__=="__main__":
     unittest.main()
