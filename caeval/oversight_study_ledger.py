@@ -55,10 +55,10 @@ def _bytes(value):
 def _load(raw):
     require(isinstance(raw, bytes) and len(raw) <= MAX_EVENT_BYTES,
             "invalid ledger event bytes")
-    from .oversight_audit_cli import _unique, _constant
+    from .oversight_audit_cli import _unique, _constant, _finite_float
     try:
         value = json.loads(raw.decode("ascii"), object_pairs_hook=_unique,
-                           parse_constant=_constant)
+                           parse_constant=_constant, parse_float=_finite_float)
     except (ValueError, UnicodeError, RecursionError):
         raise LedgerError("invalid ledger event encoding") from None
     require(_bytes(value) == raw, "noncanonical ledger event")

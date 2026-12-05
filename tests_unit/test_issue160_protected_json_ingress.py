@@ -106,3 +106,42 @@ def test_cli_overflow_refusal_is_private_and_does_not_publish(input_file, tmp_pa
     assert result.out == ""
     assert result.err == "Protected audit operation rejected or failed.\n"
     assert not output.exists()
+
+
+@pytest.mark.parametrize("raw", [
+    b'{"value":1e999}',
+    b'{"nested":[-1e999]}',
+    b'{"value":NaN}',
+    b'{"value":Infinity}',
+    b'{"a":1,"a":2}',
+    b'{"a":1,"\\u0061":2}',
+    b'{"a":"\xff"}',
+])
+def test_canonical_ledger_ingress_wraps_invalid_encoding(raw):
+    from caeval import oversight_study_ledger as ledger
+
+    with pytest.raises(ledger.LedgerError, match="invalid ledger event encoding"):
+        ledger._load(raw)
+
+
+@pytest.mark.parametrize("raw", [
+    b'{"value":1.0e0}',
+    b'{"value": 1.0}',
+    b'{"value":1e-999}',
+    b'{"z":0,"a":1}',
+])
+def test_canonical_ledger_keeps_exact_byte_rejection(raw):
+    from caeval import oversight_study_ledger as ledger
+
+    with pytest.raises(ledger.LedgerError, match="noncanonical ledger event"):
+        ledger._load(raw)
+
+
+def test_canonical_ledger_accepts_its_own_finite_serialization():
+    from caeval import oversight_study_ledger as ledger
+
+    value = {"a": [1.0, -0.0, 5e-324, 1.7976931348623157e308],
+             "b": "synthetic \u03b1"}
+    raw = audit._canonical(value)
+    assert ledger._load(raw) == value
+    assert audit._canonical(ledger._load(raw)) == raw
