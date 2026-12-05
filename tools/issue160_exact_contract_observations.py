@@ -116,6 +116,81 @@ def normalize_partial_scope(value, scope):
     }
 
 
+
+# The complete scope is separate from the proper-partial schema. Reuse
+# the earlier exact identity and native roster, and require every
+# previously selected archive to remain independently pinned.
+COMPLETE_SCOPE = "issue160-exact-candidate-complete-scope/1"
+
+
+def normalize_complete_scope(value, scope, prior):
+    from . import issue160_partial_full_receipt_transition as transition
+    gate.fields(value, ("schema", "ci_plan", "target", "source_audit_sha256",
+                        "selected_archives", "observed_run_status", "observed_job_conclusions"))
+    same(value["schema"], COMPLETE_SCOPE, "unsupported complete candidate receipt scope")
+    earlier = normalize_partial_scope(prior, scope)
+    same(value["ci_plan"], prior["ci_plan"], "complete CI attempt differs from prior scope")
+    same(value["target"], prior["target"], "complete candidate differs from prior scope")
+    same(value["source_audit_sha256"], prior["source_audit_sha256"],
+         "complete source audit differs from prior scope")
+    spec = transition.normalize_spec({
+        "ci_plan": earlier["ci_plan"], "ci_plan_sha256": earlier["ci_plan_sha256"],
+        "source_roster_sha256": earlier["source_roster_sha256"],
+        "native_audit_sha256": earlier["native_audit_sha256"],
+        "selected_archives": value["selected_archives"],
+    })
+    for name, row in earlier["selected_archives"].items():
+        same(spec["selected_archives"][name], row, "prior selected artifact commitment differs")
+    same(value["observed_run_status"], "completed", "complete run not observed completed")
+    statuses = value["observed_job_conclusions"]
+    gate.require(isinstance(statuses, dict) and set(statuses) == set(ci.REQUIRED_STEPS),
+                 "exact complete required job roster needed")
+    gate.require(all(v == "success" for v in statuses.values()),
+                 "all required jobs must be observed successful")
+    return {
+        **spec, "roster": earlier["roster"],
+        "prior_partial_scope_sha256": gate.digest(prior),
+        "previously_selected_archives": list(earlier["selected_archives"]),
+        "newly_selected_archives": [name for name in spec["selected_archives"]
+                                   if name not in earlier["selected_archives"]],
+        "observed_run_status": "completed", "observed_job_conclusions": dict(statuses),
+    }
+
+
+def verify_complete_receipts(repository, directory, full_plan, full_report, full_pin,
+                             value, scope, prior, *, authorized=False):
+    """Reuse the canonical full native and exact artifact-ID replay.
+
+    The earlier private partial report bytes were not retained, so this
+    function checks the previously pinned archive roster, not a purported
+    replay of the original partial collection. The canonical transition
+    tool is reserved for an actually retained earlier report envelope.
+    """
+    from . import issue160_partial_full_receipt_transition as transition
+    gate.require(authorized is True, "explicit private complete receipt review required")
+    p = normalize_complete_scope(value, scope, prior)
+    spec = {key: p[key] for key in ("ci_plan", "ci_plan_sha256", "source_roster_sha256",
+                                  "native_audit_sha256", "selected_archives")}
+    result, stable = transition._complete(repository, directory, full_plan, full_report,
+                                          full_pin, spec, p["ci_plan"], p["roster"])
+    same(result["identity"], p["ci_plan"]["identity"], "complete native CI identity differs")
+    same(result["native_audit_sha256"], p["native_audit_sha256"], "complete native source differs")
+    gate.require(stable is True, "complete CI snapshots changed during collection")
+    gate.require(result["reported_all_required_job_success"] is True,
+                 "complete provider CI success not observed")
+    gate.require(result["all_independent_archive_pins_matched"] is True
+                 and result["original_archive_count"] == len(transition.ARCHIVES),
+                 "complete original archive commitment not established")
+    gate.require(result["application_receipts_reconciled_count"] == 2
+                 and result["pytest_receipts_reconciled_count"] == 3,
+                 "complete source receipt reconciliation not established")
+    gate.require(result["all_selected_native_receipts_reconciled"] is True
+                 and not result["receipt_review_blockers"],
+                 "complete native receipt blockers remain")
+    gate.require(all(result[k] is False for k in transition.historical.FLAGS),
+                 "complete receipt report claims unestablished authority")
+    return result
+
 def _case_summary(value, case, target, plan_pin):
     fields = ("dependency_pr", "candidate", "plan_sha256", "selected_test_path_count",
               "original_items", "successor_items", "shared_items", "missing_items",

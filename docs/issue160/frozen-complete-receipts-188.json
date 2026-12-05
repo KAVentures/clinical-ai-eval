@@ -1,0 +1,64 @@
+{
+  "schema": "issue160-exact-candidate-complete-scope/1",
+  "ci_plan": {
+    "schema": "issue160-ci-evidence-plan/1",
+    "identity": {
+      "repository": "KAVentures/clinical-ai-eval",
+      "repository_id": 1308943900,
+      "pr_number": 188,
+      "head_sha": "a103097cc0ffec8e3a445159d3d98b3cb4a0c273",
+      "base_sha": "ddeef492d45fbdde9c625ad803105db2854bedf5",
+      "checkout_sha": "584969aa48e0d53f2f479d281f89ccb8ad3df6fd",
+      "checkout_tree_sha": "37ff5f76a93f6dd86b4631899f78bc466ab6a101",
+      "run_id": 47424311256,
+      "run_attempt": 1
+    },
+    "workflow_id": 326159057
+  },
+  "target": {
+    "pr_number": 188,
+    "base_ref": "main",
+    "head_ref": "integration/issue-160-main-consolidation-187",
+    "base_sha": "ddeef492d45fbdde9c625ad803105db2854bedf5",
+    "head_sha": "a103097cc0ffec8e3a445159d3d98b3cb4a0c273",
+    "checkout_sha": "584969aa48e0d53f2f479d281f89ccb8ad3df6fd",
+    "checkout_tree_sha": "37ff5f76a93f6dd86b4631899f78bc466ab6a101"
+  },
+  "source_audit_sha256": "f5384f7238e0199be7a0d06b10b7615166256b8c4128e85809cb76086305c3e9",
+  "selected_archives": {
+    "original.zip": {
+      "artifact_id": 15890273682,
+      "archive_sha256": "05da56617ae8eb282556a52843b0363f0ad3c20942faa0f64cd69af126639dd0"
+    },
+    "citation.zip": {
+      "artifact_id": 15888664025,
+      "archive_sha256": "f3edbd7fb984ec1783e7923ea0be18432ef5e64f50903886bca828b4a304365d"
+    },
+    "payload.zip": {
+      "artifact_id": 15889427597,
+      "archive_sha256": "9d8292c191ccfdd3d9932e591776f19cc6adbdaeafcdbba79c79ef34643ebdbc"
+    },
+    "pytest-3.11.zip": {
+      "artifact_id": 15899442490,
+      "archive_sha256": "78bf1d7a5e45fe4bce77e4c0989a2520e36b19704953cf76d344d4f6155e5148"
+    },
+    "pytest-3.12.zip": {
+      "artifact_id": 15903125968,
+      "archive_sha256": "6498023109e42d42cb37493fdf3336337487ee36802bdeaafceaa1e043bf6e25"
+    },
+    "pytest-3.9.zip": {
+      "artifact_id": 15908742554,
+      "archive_sha256": "76c7c68137012b17cd8d93d568a21b296ca0c24bfae777169ee59744d620414e"
+    }
+  },
+  "observed_run_status": "completed",
+  "observed_job_conclusions": {
+    "capabilities": "success",
+    "fixtures": "success",
+    "smoke": "success",
+    "wheel": "success",
+    "test (3.9)": "success",
+    "test (3.11)": "success",
+    "test (3.12)": "success"
+  }
+}

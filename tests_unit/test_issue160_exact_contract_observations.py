@@ -220,3 +220,171 @@ def test_full_suite_log_observations_do_not_transfer_ci(partial_scope):
     assert by_version["3.9"]["conclusion"] is None
     assert by_version["3.9"]["passed"] is None
     assert by_version["3.9"]["artifact"] is None
+
+@pytest.fixture
+def complete_scope():
+    root = ROOT
+    return (gate.read_json(root / "frozen-complete-receipts-188.json"),
+            gate.read_json(root / "frozen-main-consolidation-181-187.json"),
+            gate.read_json(root / "frozen-partial-receipts-188-five.json"))
+
+
+def test_complete_scope_preserves_exact_partial_and_ci_attempt(complete_scope):
+    value, scope, prior = complete_scope
+    p = review.normalize_complete_scope(value, scope, prior)
+    old = review.normalize_partial_scope(prior, scope)
+    assert p["ci_plan"] == old["ci_plan"]
+    assert p["ci_plan_sha256"] == old["ci_plan_sha256"]
+    assert p["source_roster_sha256"] == old["source_roster_sha256"]
+    assert p["native_audit_sha256"] == old["native_audit_sha256"]
+    assert p["prior_partial_scope_sha256"] == gate.digest(prior)
+    assert len(p["selected_archives"]) == 6
+    assert len(p["previously_selected_archives"]) == 5
+    assert p["newly_selected_archives"] == ["pytest-3.9.zip"]
+    assert p["selected_archives"]["pytest-3.9.zip"]["artifact_id"] == 15908742554
+    assert all(p["selected_archives"][name] == item for name, item in old["selected_archives"].items())
+    assert p["observed_run_status"] == "completed"
+    assert set(p["observed_job_conclusions"].values()) == {"success"}
+
+
+@pytest.mark.parametrize("kind", [
+    "partial_schema", "missing_archive", "extra_archive", "duplicate_artifact_id",
+    "changed_prior_id", "changed_prior_digest", "wrong_new_digest", "bool_artifact_id",
+    "wrong_attempt", "wrong_run", "wrong_checkout", "wrong_source_audit",
+    "running", "missing_job", "extra_job", "failed_job", "cancelled_job", "unobserved_job",
+])
+def test_complete_scope_refuses_inconsistent_inputs(complete_scope, kind):
+    value, scope, prior = copy.deepcopy(complete_scope)
+    selected = value["selected_archives"]
+    if kind == "partial_schema":
+        value["schema"] = review.PARTIAL_SCOPE
+    elif kind == "missing_archive":
+        del selected["pytest-3.9.zip"]
+    elif kind == "extra_archive":
+        selected["extra.zip"] = copy.deepcopy(selected["pytest-3.9.zip"])
+    elif kind == "duplicate_artifact_id":
+        selected["pytest-3.9.zip"]["artifact_id"] = selected["pytest-3.11.zip"]["artifact_id"]
+    elif kind == "changed_prior_id":
+        selected["pytest-3.11.zip"]["artifact_id"] += 1
+    elif kind == "changed_prior_digest":
+        selected["original.zip"]["archive_sha256"] = "f" * 64
+    elif kind == "wrong_new_digest":
+        selected["pytest-3.9.zip"]["archive_sha256"] = "not-a-digest"
+    elif kind == "bool_artifact_id":
+        selected["pytest-3.9.zip"]["artifact_id"] = True
+    elif kind == "wrong_attempt":
+        value["ci_plan"]["identity"]["run_attempt"] += 1
+    elif kind == "wrong_run":
+        value["ci_plan"]["identity"]["run_id"] += 1
+    elif kind == "wrong_checkout":
+        value["target"]["checkout_sha"] = "f" * 40
+    elif kind == "wrong_source_audit":
+        value["source_audit_sha256"] = "f" * 64
+    elif kind == "running":
+        value["observed_run_status"] = "in_progress"
+    elif kind == "missing_job":
+        del value["observed_job_conclusions"]["test (3.9)"]
+    elif kind == "extra_job":
+        value["observed_job_conclusions"]["unrelated"] = "success"
+    else:
+        value["observed_job_conclusions"]["test (3.9)"] = {
+            "failed_job": "failure", "cancelled_job": "cancelled", "unobserved_job": None,
+        }[kind]
+    with pytest.raises(ValueError):
+        review.normalize_complete_scope(value, scope, prior)
+
+
+def test_complete_scope_is_not_native_verification(complete_scope):
+    with pytest.raises(ValueError, match="explicit private"):
+        review.verify_complete_receipts(None, None, None, None, None, *complete_scope)
+
+
+def test_completed_log_is_exact_and_keeps_interpreter_counts_separate(complete_scope):
+    p = review.normalize_complete_scope(*complete_scope)
+    v = gate.read_json(ROOT / "retained-complete-suite-log-188-47424311256.json")
+    assert v["identity"] == p["ci_plan"]["identity"]
+    assert v["observed_run_status"] == "completed"
+    assert v["observed_run_conclusion"] == "success"
+    rows = {r["python_version"]: r for r in v["jobs"]}
+    assert set(rows) == {"3.9", "3.11", "3.12"}
+    assert rows["3.9"]["passed"] == 13543
+    assert rows["3.9"]["skipped"] == 77
+    assert rows["3.9"]["subtests_passed"] is None
+    for version in ("3.11", "3.12"):
+        assert rows[version]["passed"] == 13545
+        assert rows[version]["skipped"] == 75
+        assert rows[version]["subtests_passed"] == 148
+    for version, row in rows.items():
+        assert row["artifact"] == p["selected_archives"]["pytest-" + version + ".zip"]
+        assert row["conclusion"] == "success"
+
+
+def test_retained_five_receipt_summary_is_not_a_complete_native_report(complete_scope):
+    _, scope, prior = complete_scope
+    p = review.normalize_partial_scope(prior, scope)
+    v = gate.read_json(ROOT / "retained-five-receipt-188-47454234863.json")
+    q = v["summary"]
+    assert v["job_conclusion"] == "success"
+    assert q["identity"] == p["ci_plan"]["identity"]
+    assert q["selected_archives"] == p["selected_archives"]
+    assert q["selected_archive_count"] == 5
+    assert q["selected_archive_pins_matched"] is True
+    assert q["application_receipts_reconciled_count"] == 2
+    assert q["selected_pytest_receipts_reconciled_count"] == 2
+    assert q["selected_receipt_review_blockers"] == []
+    assert q["unselected_archives"] == ["pytest-3.9.zip"]
+    assert q["reported_all_required_job_success"] is False
+    assert q["provider_scope_blocker_count"] == 1
+
+
+def test_retained_dossier_success_does_not_claim_review_complete():
+    v = gate.read_json(ROOT / "retained-dossier-188-47454234921.json")
+    assert v["job_conclusion"] == "success"
+    assert v["dossier_summary"]["unresolved_path_count"] == 14
+    assert v["dossier_summary"]["unresolved_reference_count"] == 18
+    w = v["worklist_summary"]
+    assert w["reference_count"] == 18
+    assert w["linked_matching_reference_count"] == 17
+    assert w["unlinked_reference_count"] == 1
+    assert sum(x["selected_count"] for x in w["private_packet_observations"]) == 18
+    assert len(w["private_packet_observations"]) == 6
+    assert v["question_summary"] == {
+        "closed_question_count": 0, "question_count": 54,
+        "reference_count": 18, "references_without_active_notes": 18,
+    }
+    assert all(row["passed"] == 121 and row["skipped"] == 2 for row in v["focused_jobs"])
+
+
+@pytest.mark.parametrize("kind", ["unstable", "job_failed", "missing_archive", "bad_archive_pin",
+                                   "missing_application", "missing_test", "receipt_blocker", "overclaim"])
+def test_complete_native_receipt_gate_rejects_bad_verified_projection(complete_scope, monkeypatch, kind):
+    from tools import issue160_partial_full_receipt_transition as transition
+    p = review.normalize_complete_scope(*complete_scope)
+    row = {
+        "identity": p["ci_plan"]["identity"], "native_audit_sha256": p["native_audit_sha256"],
+        "reported_all_required_job_success": True, "all_independent_archive_pins_matched": True,
+        "original_archive_count": 6, "application_receipts_reconciled_count": 2,
+        "pytest_receipts_reconciled_count": 3, "all_selected_native_receipts_reconciled": True,
+        "receipt_review_blockers": [],
+        **dict.fromkeys(transition.historical.FLAGS, False),
+    }
+    stable = True
+    if kind == "unstable":
+        stable = False
+    elif kind == "job_failed":
+        row["reported_all_required_job_success"] = False
+    elif kind == "missing_archive":
+        row["original_archive_count"] = 5
+    elif kind == "bad_archive_pin":
+        row["all_independent_archive_pins_matched"] = False
+    elif kind == "missing_application":
+        row["application_receipts_reconciled_count"] = 1
+    elif kind == "missing_test":
+        row["pytest_receipts_reconciled_count"] = 2
+    elif kind == "receipt_blocker":
+        row["receipt_review_blockers"] = ["synthetic_missing_receipt"]
+    else:
+        row[transition.historical.FLAGS[0]] = True
+    monkeypatch.setattr(transition, "_complete", lambda *args: (row, stable))
+    with pytest.raises(ValueError):
+        review.verify_complete_receipts(None, None, None, None, None, *complete_scope, authorized=True)
