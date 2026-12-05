@@ -177,6 +177,47 @@ class AssessmentHandoffTests(unittest.TestCase):
             with self.assertRaises(buyer.BuyerError):
                 jobs.execute(self.root, job["id"])
 
+    def test_queue_creation_and_cancellation_refuse_trigger_side_effects(self):
+        from caeval import buyer_jobs as jobs
+        bound=self.prepare()
+        for timing,body in (
+            ("BEFORE","SELECT RAISE(IGNORE);"),
+            ("AFTER","UPDATE jobs SET real_judges=1 WHERE id=NEW.id;"),
+        ):
+            with self.subTest(timing=timing):
+                with jobs._db(self.root) as db:
+                    db.execute("CREATE TRIGGER fixture_fault "+timing+" INSERT ON jobs BEGIN "+body+" END")
+                    db.commit()
+                with self.assertRaisesRegex(buyer.BuyerError,"queue reservation"):
+                    jobs.enqueue(self.root,bound["assessment_id"])
+                self.assertEqual(jobs.list_jobs(self.root),[])
+                with jobs._db(self.root) as db:
+                    db.execute("DROP TRIGGER fixture_fault")
+                    db.commit()
+        job=jobs.enqueue(self.root,bound["assessment_id"])
+        with jobs._db(self.root) as db:
+            db.execute("""CREATE TRIGGER fixture_fault AFTER UPDATE OF status ON jobs
+              WHEN NEW.status='cancelled' BEGIN UPDATE jobs SET mode='changed' WHERE id=NEW.id; END""")
+            db.commit()
+        with self.assertRaisesRegex(buyer.BuyerError,"queue transition"):
+            jobs.cancel(self.root,job["id"])
+        self.assertEqual(jobs.status(self.root,job["id"]),job)
+        with jobs._db(self.root) as db:
+            db.execute("DROP TRIGGER fixture_fault")
+            db.commit()
+        self.assertEqual(jobs.cancel(self.root,job["id"])["status"],"cancelled")
+
+    def test_malformed_network_flag_never_invokes_runner(self):
+        from caeval import buyer_jobs as jobs
+        job=jobs.enqueue(self.root,self.prepare()["assessment_id"])
+        with jobs._db(self.root) as db:
+            db.execute("UPDATE jobs SET real_judges=2 WHERE id=?",(job["id"],))
+            db.commit()
+        with patch.object(jobs.subprocess,"run") as runner:
+            with self.assertRaisesRegex(buyer.BuyerError,"network policy"):
+                jobs.execute(self.root,job["id"],allow_model_calls=True)
+            runner.assert_not_called()
+
     def test_suppressed_or_modified_job_claim_never_invokes_runner(self):
         from caeval import buyer_jobs as jobs
         bound=self.prepare()

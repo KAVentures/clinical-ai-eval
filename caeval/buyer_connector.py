@@ -182,8 +182,8 @@ def queue(directory, exchange_id, connector_id, *, expected_binding=None, guided
         else:
             if conn.execute("SELECT count(*) FROM collections").fetchone()[0]>=MAX_COLLECTIONS:
                 raise buyer.BuyerError("collection limit reached")
-            conn.execute("INSERT INTO collections(id,binding,binding_hash,state) VALUES(?,?,?,?)",
-                         (identifier,json.dumps(binding),digest,"queued"))
+            buyer_queue_transition.insert_queued(conn,"collection",
+                 {"id":identifier,"binding":json.dumps(binding),"binding_hash":digest})
     return status(directory,identifier)
 
 
@@ -193,8 +193,12 @@ def _row(conn,identifier):
     if not row:
         raise buyer.BuyerError("collection not found")
     value=dict(row)
-    value["binding"]=json.loads(value["binding"])
-    value["receipt"]=json.loads(value["receipt"])
+    for field in ("binding","receipt"):
+        if not isinstance(value[field],str):
+            raise buyer.BuyerError("invalid collection record storage")
+        value[field]=manual._parse(value[field].encode("utf-8"))
+        if not isinstance(value[field],dict):
+            raise buyer.BuyerError("invalid collection record material")
     if buyer_plan._digest(value["binding"])!=value["binding_hash"]:
         raise buyer.BuyerError("collection binding integrity mismatch")
     return value
@@ -226,9 +230,11 @@ def list_collections(directory):
 
 def cancel(directory,identifier):
     with _db(directory) as conn:
-        _row(conn,identifier)
-        if conn.execute("UPDATE collections SET state='cancelled',finished_at=CURRENT_TIMESTAMP WHERE id=? AND state='queued'",(identifier,)).rowcount!=1:
+        conn.execute("BEGIN IMMEDIATE")
+        row=_row(conn,identifier)
+        if row["state"]!="queued":
             raise buyer.BuyerError("only queued collections can be cancelled")
+        buyer_queue_transition.transition(conn,"collection",identifier,"queued","cancelled")
     return status(directory,identifier)
 
 

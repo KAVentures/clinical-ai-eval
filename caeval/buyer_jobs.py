@@ -52,8 +52,12 @@ def _db(directory):
 
 def _public(row):
     obj = dict(row)
-    obj["result"] = json.loads(obj["result"])
-    obj["real_judges"] = bool(obj["real_judges"])
+    if type(obj["real_judges"]) is not int or obj["real_judges"] not in (0,1):
+        raise buyer.BuyerError("invalid queued evaluator network policy")
+    obj["result"]=manual._parse(obj["result"].encode("utf-8")) if isinstance(obj["result"],str) else None
+    if not isinstance(obj["result"],dict):
+        raise buyer.BuyerError("invalid queued evaluation result")
+    obj["real_judges"]=bool(obj["real_judges"])
     obj["decision_grade"] = False
     obj["response_provenance"] = "operator_attested_unverified"
     return obj
@@ -78,16 +82,18 @@ def enqueue(directory, assessment_id, *, service_request=None, cohort_job=None, 
             prior=db.execute("SELECT * FROM jobs WHERE id=?",(job,)).fetchone()
             if prior is not None:
                 if (prior["assessment_id"]!=assessment_id or prior["mode"]!=record["mode"]
-                        or bool(prior["real_judges"])!=real or prior["status"]!="queued"):
+                        or type(prior["real_judges"]) is not int or prior["real_judges"]!=int(real)
+                        or prior["status"]!="queued" or prior["started_at"] is not None
+                        or prior["finished_at"] is not None or prior["result"]!="{}"):
                     raise buyer.BuyerError("existing service job differs; investigate before recovery")
                 return _public(prior)
         if db.execute("SELECT count(*) FROM jobs").fetchone()[0] >= MAX_JOBS:
             raise buyer.BuyerError("job limit reached")
-        db.execute("INSERT INTO jobs(id,assessment_id,status,mode,real_judges) VALUES (?,?,?,?,?)",
-                   (job, assessment_id, "queued", record["mode"], int(real)))
-        row = db.execute("SELECT * FROM jobs WHERE id=?", (job,)).fetchone()
+        row=buyer_queue_transition.insert_queued(db,"evaluation",
+              {"id":job,"assessment_id":assessment_id,"mode":record["mode"],"real_judges":int(real)})
+        result=_public(row)
         db.commit()
-        return _public(row)
+        return result
 
 
 def _get(db, job_id):
@@ -243,12 +249,14 @@ def status(directory, job_id):
 
 def cancel(directory, job_id):
     with _db(directory) as db:
-        _get(db, job_id)
-        if db.execute("UPDATE jobs SET status='cancelled', finished_at=CURRENT_TIMESTAMP "
-                      "WHERE id=? AND status='queued'", (job_id,)).rowcount != 1:
+        db.execute("BEGIN IMMEDIATE")
+        row=_get(db,job_id)
+        if row["status"]!="queued":
             raise buyer.BuyerError("only queued jobs can be cancelled")
+        _public(row)
+        buyer_queue_transition.transition(db,"evaluation",job_id,"queued","cancelled")
         db.commit()
-    return status(directory, job_id)
+    return status(directory,job_id)
 
 
 def execute(directory, job_id, *, allow_model_calls=False):
