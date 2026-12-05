@@ -28,6 +28,7 @@ def inspect_connection(conn):
         # study's actual actor/action history is checked in native replay.
         logs=conn.execute(
             "SELECT CASE WHEN typeof(object_id)='text' AND length(CAST(object_id AS BLOB))=64"
+            " AND instr(object_id,char(0))=0 AND object_id NOT GLOB '*[^0-9a-f]*'"
             " THEN object_id END AS object_id FROM audit WHERE outcome='ok' AND action IN ("+
             places+") ORDER BY seq LIMIT ?",
             (*actions,native.MAX_STUDIES*ledger.MAX_EVENTS+1)).fetchall()
