@@ -61,6 +61,33 @@ class MonitoringTests(unittest.TestCase):
         with self.assertRaises(access.AccessDenied):
             self.run_occurrence(schedule,allow_candidate_calls=True)
 
+    def test_restore_disables_recurring_execution_without_rewriting_schedule_binding(self):
+        from caeval import institution_backup as backup
+        schedule=self.create()
+        original=monitor.overview(self.root,self.actor)[0]
+        self.assertTrue(original["enabled"])
+        checkpoint=self.root.parent/"monitor-checkpoint"
+        restored=self.root.parent/"monitor-restored"
+        saved=backup.create(self.root,checkpoint,services_stopped=True)
+        result=backup.restore(checkpoint,restored,services_stopped=True,
+                              expected_backup_id=saved["backup_id"])
+        self.assertTrue(result["monitoring_schedules_disabled"])
+        self.assertFalse(result["decision_grade"])
+        with access.db(self.root) as source, access.db(restored) as recovered:
+            query="SELECT id,binding,digest,owner,next_due FROM monitoring_schedules"
+            self.assertEqual([tuple(r) for r in source.execute(query)],
+                             [tuple(r) for r in recovered.execute(query)])
+            self.assertEqual(recovered.execute("SELECT enabled FROM monitoring_schedules").fetchone()[0],0)
+            self.assertEqual(source.execute("SELECT enabled FROM monitoring_schedules").fetchone()[0],1)
+        with patch.object(connector,"_call",side_effect=AssertionError("restored schedule attempted candidate call")) as call, \
+             patch.object(jobs,"execute",side_effect=AssertionError("restored schedule attempted evaluation")) as run:
+            with self.assertRaises(access.AccessDenied):
+                monitor.run_due(restored,schedule["id"],schedule["binding_hash"],
+                                allow_candidate_calls=True,allow_model_calls=True)
+            call.assert_not_called()
+            run.assert_not_called()
+        self.assertEqual(backup.check(checkpoint),saved)
+
     def test_disable_during_collection_stops_subsequent_calls(self):
         schedule=self.create()
         calls=[]
