@@ -370,15 +370,19 @@ def _connect(path, *, write=False, initializing=False):
     try:
         conn.execute("PRAGMA trusted_schema=OFF")
         conn.execute("PRAGMA foreign_keys=ON")
+        if not write:
+            conn.execute("PRAGMA query_only=ON")
+        # Validate and consume the same physical schema in one SQLite
+        # snapshot. A write transaction takes its reservation before any
+        # schema or history check. This does not sandbox a hostile file
+        # system or authenticate a caller.
+        conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
         if not initializing:
             require(conn.execute("PRAGMA application_id").fetchone()[0] ==
                     APPLICATION_ID, "wrong study database application")
             require(conn.execute("PRAGMA user_version").fetchone()[0] ==
                     DB_VERSION, "unsupported study database version")
             _validate_schema(conn)
-        if not write:
-            conn.execute("PRAGMA query_only=ON")
-        conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
         yield conn
         conn.execute("COMMIT")
     except BaseException:
