@@ -41,6 +41,8 @@ on:
       - caeval/buyer_research.py
       - caeval/buyer_physician_review.py
       - caeval/formal_review.py
+      - caeval/review_packets.py
+      - tests_unit/test_issue160_review_signing_key.py
       - tests_unit/test_formal_review.py
       - caeval/buyer_manual.py
       - caeval/buyer_plan.py
@@ -149,6 +151,7 @@ jobs:
             tests_unit/test_buyer_questionnaire.py \
             tests_unit/test_issue160_blinded_review_integrity.py \
             tests_unit/test_formal_review.py \
+            tests_unit/test_issue160_review_signing_key.py \
             tests_unit/test_institution_federation.py \
             tests_unit/test_buyer_assessment.py \
             tests_unit/test_buyer_connector.py \

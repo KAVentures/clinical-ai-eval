@@ -31,10 +31,13 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import os
 import secrets
+import stat
 from pathlib import Path
 
 from .util import stable_hash_text, utc_now_iso
+from .oversight_atomic_publish import publish_bytes
 
 SECRET_FILE = "run_secret.key"          # git-ignored; never leaves the workspace
 PACKET_FIELDS = ("run_id", "manifest_hash", "reviewer_id", "reviewer_role",
@@ -49,16 +52,59 @@ def _secret_path(workspace: Path) -> Path:
     return Path(workspace) / SECRET_FILE
 
 
-def ensure_run_secret(workspace: Path) -> bytes:
-    """Create the per-run signing secret once; reuse it thereafter."""
-    p = _secret_path(workspace)
-    if not p.exists():
-        p.write_text(secrets.token_hex(32))
+MAX_SECRET_BYTES=1024
+
+
+def _identity(info):
+    return (info.st_dev,info.st_ino,info.st_mode,info.st_nlink,
+            info.st_size,info.st_mtime_ns,info.st_ctime_ns)
+
+
+def _read_secret(path):
+    try:
+        initial=path.lstat()
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise PacketError("run signing key unavailable") from exc
+    if (not stat.S_ISREG(initial.st_mode) or initial.st_nlink!=1
+            or not 1<=initial.st_size<=MAX_SECRET_BYTES):
+        raise PacketError("invalid bounded run signing key")
+    try:
+        fd=os.open(str(path),os.O_RDONLY|getattr(os,"O_NOFOLLOW",0)
+                   |getattr(os,"O_NONBLOCK",0)|getattr(os,"O_BINARY",0))
         try:
-            p.chmod(0o600)
-        except OSError:
+            stream=os.fdopen(fd,"rb")
+        except BaseException:
+            os.close(fd)
+            raise
+        with stream:
+            if _identity(os.fstat(stream.fileno()))!=_identity(initial):
+                raise PacketError("run signing key changed during open")
+            raw=stream.read(MAX_SECRET_BYTES+1)
+            if (len(raw)!=initial.st_size or len(raw)>MAX_SECRET_BYTES
+                    or _identity(os.fstat(stream.fileno()))!=_identity(initial)
+                    or _identity(path.lstat())!=_identity(initial)):
+                raise PacketError("run signing key changed during read")
+        return raw
+    except OSError as exc:
+        raise PacketError("run signing key unavailable") from exc
+
+
+def ensure_run_secret(workspace: Path) -> bytes:
+    """Create one private signing key, never overwrite another issuer's key."""
+    p=_secret_path(workspace)
+    # The exclusive publisher prevents replacement. A concurrent reader
+    # encountering an in-progress hard-link publication fails closed.
+    if not p.exists() and not p.is_symlink():
+        try:
+            publish_bytes(p,secrets.token_hex(32).encode("ascii"),prefix=".run-key-")
+        except FileExistsError:
             pass
-    return p.read_text().strip().encode()
+    raw=_read_secret(p)
+    if raw is None:
+        raise PacketError("run signing key unavailable")
+    return raw
 
 
 def _sign(secret: bytes, payload: dict) -> str:
@@ -92,8 +138,7 @@ def read_run_secret(workspace) -> bytes | None:
     evidence package: `ensure_run_secret()` would mint a fresh key and then fail
     every signature against it, turning "the key is missing" into "the packets are
     forged" while silently writing to the package under audit."""
-    p = _secret_path(Path(workspace))
-    return p.read_bytes() if p.exists() else None
+    return _read_secret(_secret_path(Path(workspace)))
 
 
 def verify_packet(workspace, packet: dict, expected_run_id: str,
@@ -107,6 +152,12 @@ def verify_packet(workspace, packet: dict, expected_run_id: str,
     if missing:
         return [f"review packet is missing field(s) {missing}"]
 
+    if (set(packet)!=set(PACKET_FIELDS)|{"signature"}
+            or type(packet["synthetic"]) is not bool
+            or any(not isinstance(packet[k],str) for k in PACKET_FIELDS if k!="synthetic")
+            or not isinstance(packet["signature"],str)):
+        return ["review packet has invalid signed field types or unexpected fields"]
+
     # --- F6: bind the packet to the reviewer it is being used FOR -----------
     # The signature covers `reviewer_id`, so a packet cannot be edited — but
     # nothing checked that the packet handed in alongside reviewer X's CSV was
@@ -117,7 +168,10 @@ def verify_packet(workspace, packet: dict, expected_run_id: str,
             f"used for {expected_reviewer_id!r}: a validly signed packet for a "
             f"DIFFERENT reviewer is not evidence about this one")
 
-    secret = read_run_secret(workspace)
+    try:
+        secret=read_run_secret(workspace)
+    except PacketError:
+        return problems+["run signing key cannot be read safely"]
     if secret is None:
         return problems + [
             f"no {SECRET_FILE} in this workspace, so packet signatures cannot be "
