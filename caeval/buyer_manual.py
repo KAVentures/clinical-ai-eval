@@ -43,26 +43,36 @@ def packs(directory):
                   if p.is_dir() and not p.is_symlink() and buyer.IDENTIFIER.fullmatch(p.name))[:100]
 
 
+def _pack_inventory(folder):
+    from . import buyer_research
+    # Pin the complete permitted file roster and identities. Optional metadata
+    # appearing or disappearing during capture invalidates the snapshot.
+    inventory={}
+    for name in ("cases.json","cases.jsonl","pack.json"):
+        try:
+            inventory[name]=buyer_research._file_identity((folder/name).lstat())
+        except FileNotFoundError:
+            continue
+    return inventory
+
+
 def _pack_bytes(directory,pack_id):
     """Snapshot only the three permitted pack inputs under one byte budget."""
     from . import buyer_research
     folder=_directory(directory,"approved-packs")/_identifier(pack_id)
     if folder.is_symlink() or not folder.is_dir():
         raise buyer.BuyerError("case pack is not staged in approved-packs")
+    initial=_pack_inventory(folder)
+    if len(set(initial)&{"cases.json","cases.jsonl"})!=1:
+        raise buyer.BuyerError("stage exactly one case file")
     files={}
     remaining=MAX_PACK_BYTES
-    for name in ("cases.json","cases.jsonl","pack.json"):
-        path=folder/name
-        # lstat also distinguishes a missing optional file from a dangling link.
-        try:
-            path.lstat()
-        except FileNotFoundError:
-            continue
-        raw=buyer_research._bounded_read(path,max_bytes=remaining)
+    for name in initial:
+        raw=buyer_research._bounded_read(folder/name,max_bytes=remaining)
         files[name]=raw
         remaining-=len(raw)
-    if len(set(files)&{"cases.json","cases.jsonl"})!=1:
-        raise buyer.BuyerError("stage exactly one case file")
+    if _pack_inventory(folder)!=initial:
+        raise buyer.BuyerError("case pack file roster or identity changed during capture")
     return files
 
 
@@ -70,6 +80,22 @@ def _resolve_pack_snapshot(pack_id,files):
     """Resolve canonical metadata and content using private captured bytes."""
     # The folder basename is part of the default pack ID and signature
     # context. Preserve it in the private copy.
+    if (set(files)-{"cases.json","cases.jsonl","pack.json"}
+            or len(set(files)&{"cases.json","cases.jsonl"})!=1
+            or any(not isinstance(raw,bytes) for raw in files.values())
+            or sum(map(len,files.values()))>MAX_PACK_BYTES):
+        raise buyer.BuyerError("invalid bounded case pack snapshot")
+    # Reject ambiguous JSON before the canonical resolver interprets it.
+    # No new clinical fields or signature policy are defined here.
+    if "pack.json" in files and not isinstance(_parse(files["pack.json"]),dict):
+        raise buyer.BuyerError("case pack metadata must be an object")
+    if "cases.json" in files:
+        if not isinstance(_parse(files["cases.json"]),list):
+            raise buyer.BuyerError("clinician case pack must be an array")
+    else:
+        for line in files["cases.jsonl"].splitlines():
+            if line.strip() and not isinstance(_parse(line),dict):
+                raise buyer.BuyerError("clinician case line must be an object")
     with tempfile.TemporaryDirectory(prefix="caeval-pack-") as tmp:
         folder=Path(tmp)/_identifier(pack_id)
         folder.mkdir(mode=0o700)
