@@ -42,7 +42,8 @@ pytestmark = pytest.mark.skipif(
 def publications(root, actor):
     result = committee.overview(root, actor)
     assert result["decision_grade"] is False
-    rows = result["lifecycle_inventory"]["protected_research_publications"]
+    # The canonical dossier omits the optional field when no release exists.
+    rows = result["lifecycle_inventory"].get("protected_research_publications", [])
     assert len({r["release_sha256"] for r in rows}) == len(rows)
     return {r["release_sha256"]: r for r in rows}
 
