@@ -10,6 +10,7 @@ import pytest
 
 from caeval import oversight_audit as audit
 from caeval import oversight_native_audit as native
+from caeval import oversight_study_ledger as ledger
 from tests_unit.test_oversight_native_audit import d
 
 
@@ -123,3 +124,68 @@ def test_native_id_filter_does_not_accept_sql_like_input(database):
     with pytest.raises(audit.AuditError):
         native._row(conn, "x' OR 1=1 --")
     assert native._study_ids(conn) == sorted(r[0] for r in rows)
+
+
+def make_roster(database):
+    conn, rows = database
+    ident = rows[1][0]
+    conn.execute("INSERT INTO protected_native_audit_reviewers VALUES(?,?,?)",
+                 (ident, "reviewer-c", "primary"))
+    return conn, ident
+
+
+def test_native_roster_preserves_exact_three_role_rows(database):
+    conn, ident = make_roster(database)
+    assert native._reviewer_roster(conn, ident) == [
+        {"reviewer_id": "reviewer-a", "role": "primary"},
+        {"reviewer_id": "reviewer-b", "role": "adjudicator"},
+        {"reviewer_id": "reviewer-c", "role": "primary"},
+    ]
+
+
+@pytest.mark.parametrize("fault", ["missing", "extra", "role", "blob-role",
+                                  "long-reviewer", "nul-reviewer", "blob-reviewer"])
+def test_roster_reads_fail_closed_on_corrupt_metadata(database, fault):
+    conn, ident = make_roster(database)
+    if fault == "missing":
+        conn.execute("DELETE FROM protected_native_audit_reviewers WHERE study=? AND reviewer='reviewer-c'", (ident,))
+    elif fault == "extra":
+        conn.execute("INSERT INTO protected_native_audit_reviewers VALUES(?,?,?)",
+                     (ident, "reviewer-d", "primary"))
+    elif fault in ("role", "blob-role"):
+        conn.execute("UPDATE protected_native_audit_reviewers SET role=? WHERE study=? AND reviewer='reviewer-c'",
+                     ("x" * 1000 if fault == "role" else b"primary", ident))
+    else:
+        replacement = {"long-reviewer": "x" * 1000,
+                       "nul-reviewer": "a" * 96 + "\x00" + "b" * 1000,
+                       "blob-reviewer": b"reviewer-c"}[fault]
+        conn.execute("UPDATE protected_native_audit_reviewers SET reviewer=?"
+                     " WHERE study=? AND reviewer='reviewer-c'", (replacement, ident))
+    with pytest.raises(audit.AuditError):
+        native._reviewer_roster(conn, ident)
+
+
+def test_native_audit_actor_projection_and_count_boundary(database, monkeypatch):
+    conn, rows = database
+    ident = rows[0][0]
+    conn.execute("CREATE TABLE audit(seq INTEGER PRIMARY KEY,actor TEXT,action TEXT,object_id TEXT,outcome TEXT)")
+    entries = [
+        ("owner", native.AUDIT_PREFIX + "freeze", ident, "ok"),
+        ("owner", native.AUDIT_PREFIX + "draw", ident, "ok"),
+        ("reviewer-a", native.AUDIT_PREFIX + "reviews", ident, "ok"),
+        ("owner", native.AUDIT_PREFIX + "manager-viewed", ident, "ok"),
+        ("reviewer-b", native.AUDIT_PREFIX + "reviews", ident, "denied"),
+        ("owner", native.AUDIT_PREFIX + "freeze", rows[1][0], "ok"),
+    ]
+    conn.executemany("INSERT INTO audit(actor,action,object_id,outcome) VALUES(?,?,?,?)", entries)
+    assert native._audit_rows(conn, ident) == [(actor, action) for actor, action, _, _ in entries[:3]]
+    monkeypatch.setattr(ledger, "MAX_EVENTS", 2)
+    with pytest.raises(audit.AuditError, match="audit exceeds event limit"):
+        native._audit_rows(conn, ident)
+    monkeypatch.setattr(ledger, "MAX_EVENTS", 3)
+    for value in ("x" * 1000, "a" * 96 + "\x00" + "b" * 1000, b"owner", "invalid actor"):
+        conn.execute("UPDATE audit SET actor=? WHERE seq=1", (value,))
+        with pytest.raises(audit.AuditError):
+            native._audit_rows(conn, ident)
+    conn.execute("UPDATE audit SET actor='owner' WHERE seq=1")
+    assert len(native._audit_rows(conn, ident)) == 3
