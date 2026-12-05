@@ -53,6 +53,68 @@ class GrantTests(unittest.TestCase):
             self.assertNotIn(token,str([dict(r) for r in conn.execute("SELECT * FROM agent_grants")]))
             self.assertNotIn("Private",str([dict(r) for r in conn.execute("SELECT * FROM audit")]))
 
+    def test_suppressed_reservation_refuses_metadata_without_consuming_budget(self):
+        g=self.issue(calls=2)
+        for trigger in (
+            "BEFORE UPDATE OF remaining ON agent_grants",
+            "BEFORE INSERT ON audit WHEN NEW.action='agent-read-requested:"+INVENTORY+"'",
+        ):
+            with self.subTest(trigger=trigger):
+                with access.db(self.root) as conn:
+                    conn.execute("CREATE TRIGGER fixture_fault "+trigger+" BEGIN SELECT RAISE(IGNORE); END")
+                with patch.object(agent_snapshot,"build") as build:
+                    with self.assertRaises(access.AccessDenied):
+                        grants.query(self.root,g["token"],self.epoch,INVENTORY)
+                    build.assert_not_called()
+                with access.db(self.root) as conn:
+                    self.assertEqual(conn.execute("SELECT remaining FROM agent_grants").fetchone()[0],2)
+                    conn.execute("DROP TRIGGER fixture_fault")
+        self.assertTrue(grants.query(self.root,g["token"],self.epoch,INVENTORY)["live"])
+        self.assertEqual(grants.inventory(self.root)[0]["remaining"],1)
+
+    def test_suppressed_return_audit_consumes_budget_but_refuses_metadata(self):
+        g=self.issue(calls=1)
+        with access.db(self.root) as conn:
+            conn.execute("CREATE TRIGGER fixture_fault BEFORE INSERT ON audit WHEN NEW.action='agent-read-returned:"+
+                         INVENTORY+"' BEGIN SELECT RAISE(IGNORE); END")
+        with self.assertRaises(access.AccessDenied):
+            grants.query(self.root,g["token"],self.epoch,INVENTORY)
+        self.assertEqual(grants.inventory(self.root)[0]["remaining"],0)
+        with self.assertRaises(access.AccessDenied):
+            grants.permitted(self.root,g["token"],self.epoch)
+
+    def test_grant_scope_change_during_read_refuses_metadata(self):
+        g=self.issue()
+        original=agent_snapshot.build
+        def change(directory):
+            result=original(directory)
+            with access.db(directory) as conn:
+                conn.execute("UPDATE agent_grants SET scopes=? WHERE id=?",
+                             (json.dumps(sorted([INVENTORY,JOBS])),g["grant_id"]))
+            return result
+        with patch.object(agent_snapshot,"build",side_effect=change):
+            with self.assertRaises(access.AccessDenied):
+                grants.query(self.root,g["token"],self.epoch,INVENTORY)
+
+    def test_nested_legitimate_reservations_do_not_invalidate_outer_call(self):
+        g=self.issue(calls=2)
+        original=agent_snapshot.build
+        def nested(directory):
+            with patch.object(agent_snapshot,"build",side_effect=original):
+                self.assertTrue(grants.query(directory,g["token"],self.epoch,INVENTORY)["live"])
+            return original(directory)
+        with patch.object(agent_snapshot,"build",side_effect=nested):
+            self.assertTrue(grants.query(self.root,g["token"],self.epoch,INVENTORY)["live"])
+        self.assertEqual(grants.inventory(self.root)[0]["remaining"],0)
+
+    def test_revocation_audit_prevents_reactivation_by_flag_reset(self):
+        g=self.issue()
+        grants.revoke(self.root,g["grant_id"])
+        with access.db(self.root) as conn:
+            conn.execute("UPDATE agent_grants SET revoked=0 WHERE id=?",(g["grant_id"],))
+        with self.assertRaises(access.AccessDenied):
+            grants.permitted(self.root,g["token"],self.epoch)
+
     def test_invalid_issuance_and_expiration(self):
         for changes in ({"confirmed":False},{"owner":"reviewer"},{"scopes":["shell"]},
                         {"scopes":[INVENTORY,INVENTORY]},{"ttl":86401},{"calls":0}):

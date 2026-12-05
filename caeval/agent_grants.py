@@ -16,6 +16,7 @@ from pathlib import Path
 
 from . import agent_mcp, agent_snapshot, buyer_plan
 from . import institution_access as access, buyer_manual as manual
+from . import institution_worker_write as writes
 
 MAX_TTL=86400
 MAX_CALLS=200
@@ -82,9 +83,17 @@ def issue(directory,owner,scopes,ttl,calls,generation,*,confirmed=False):
             oversight_agent_metadata.role(conn,owner)
         if conn.execute("SELECT count(*) FROM agent_grants WHERE revoked=0 AND expires>?",(now,)).fetchone()[0]>=MAX_GRANTS:
             raise access.AccessDenied("active grant limit")
-        conn.execute("INSERT INTO agent_grants VALUES(?,?,?,?,?,?,?,?,0)",
-                     (identifier,_hash(token),owner,json.dumps(scopes),_workspace(directory),epoch,now+ttl,calls))
-        access._audit(conn,owner,"agent-grant-issued",identifier)
+        expected={"id":identifier,"token_hash":_hash(token),"owner":owner,
+                  "scopes":json.dumps(scopes),"workspace_hash":_workspace(directory),
+                  "generation_hash":epoch,"expires":now+ttl,"remaining":calls,"revoked":0}
+        def verify():
+            saved=conn.execute("SELECT * FROM agent_grants WHERE id=?",(identifier,)).fetchone()
+            return saved is not None and dict(saved)==expected
+        writes.one(conn,"INSERT INTO agent_grants VALUES(?,?,?,?,?,?,?,?,0)",
+                   tuple(expected[k] for k in ("id","token_hash","owner","scopes",
+                         "workspace_hash","generation_hash","expires","remaining")),
+                   verify,label="agent grant issuance")
+        writes.audit(conn,owner,"agent-grant-issued",identifier)
     return {"grant_id":identifier,"token":token,"expires":now+ttl,"scopes":scopes,"remaining":calls}
 
 
@@ -93,9 +102,16 @@ def revoke(directory,identifier):
     with access.db(directory) as conn:
         _schema(conn)
         conn.execute("BEGIN IMMEDIATE")
-        if conn.execute("UPDATE agent_grants SET revoked=1 WHERE id=?",(identifier,)).rowcount!=1:
+        before=conn.execute("SELECT * FROM agent_grants WHERE id=?",(identifier,)).fetchone()
+        if before is None:
             raise access.AccessDenied("unknown grant")
-        access._audit(conn,"local-admin","agent-grant-revoked",identifier)
+        expected={**dict(before),"revoked":1}
+        def verify():
+            saved=conn.execute("SELECT * FROM agent_grants WHERE id=?",(identifier,)).fetchone()
+            return saved is not None and dict(saved)==expected
+        writes.one(conn,"UPDATE agent_grants SET revoked=1 WHERE id=?",(identifier,),
+                   verify,label="agent grant revocation")
+        writes.audit(conn,"local-admin","agent-grant-revoked",identifier)
 
 
 def inventory(directory):
@@ -112,9 +128,13 @@ def _grant(conn,directory,token,generation):
     if not isinstance(token,str) or not TOKEN.fullmatch(token):
         raise access.AccessDenied("agent grant denied")
     row=conn.execute("SELECT * FROM agent_grants WHERE token_hash=?",(_hash(token),)).fetchone()
-    if (not row or row["revoked"] or row["expires"]<=int(time.time())
+    if (not row or type(row["revoked"]) is not int or row["revoked"]!=0
+            or type(row["expires"]) is not int or row["expires"]<=int(time.time())
+            or type(row["remaining"]) is not int or not 0<=row["remaining"]<=MAX_CALLS
             or row["workspace_hash"]!=_workspace(directory)
-            or row["generation_hash"]!=_generation(generation)):
+            or row["generation_hash"]!=_generation(generation)
+            or conn.execute("SELECT 1 FROM audit WHERE action='agent-grant-revoked'"
+                            " AND object_id=? AND outcome='ok' LIMIT 1",(row["id"],)).fetchone()):
         raise access.AccessDenied("agent grant denied")
     _owner(conn,row["owner"])
     scopes=_scopes(json.loads(row["scopes"]))
@@ -144,10 +164,18 @@ def query(directory,token,generation,tool):
         row,scopes=_grant(conn,directory,token,generation)
         if tool not in scopes or row["remaining"]<=0:
             raise access.AccessDenied("agent tool not granted or budget exhausted")
-        conn.execute("UPDATE agent_grants SET remaining=remaining-1 WHERE id=?",(row["id"],))
         identifier=row["id"]
         owner=row["owner"]
-        access._audit(conn,owner,"agent-read-requested:"+tool,identifier)
+        expected={**dict(row),"remaining":row["remaining"]-1}
+        def verify():
+            saved=conn.execute("SELECT * FROM agent_grants WHERE id=?",(identifier,)).fetchone()
+            return saved is not None and dict(saved)==expected
+        writes.one(conn,"UPDATE agent_grants SET remaining=remaining-1 WHERE id=? AND remaining=?",
+                   (identifier,row["remaining"]),verify,label="agent call reservation")
+        writes.audit(conn,owner,"agent-read-requested:"+tool,identifier)
+        # Other legitimate reservations can reduce the remaining count while
+        # this call computes. The fixed grant identity must not change.
+        authority={k:v for k,v in expected.items() if k!="remaining"}
     try:
         if tool == agent_mcp.PROTECTED_LIVE_TOOL:
             from . import oversight_agent_metadata
@@ -171,13 +199,14 @@ def query(directory,token,generation,tool):
             _schema(conn)
             conn.execute("BEGIN IMMEDIATE")
             row,scopes=_grant(conn,directory,token,generation)
-            if row["id"]!=identifier or tool not in scopes:
+            if ({k:v for k,v in dict(row).items() if k!="remaining"}!=authority
+                    or row["remaining"]>expected["remaining"] or tool not in scopes):
                 raise access.AccessDenied("agent grant changed during computation")
             if tool == agent_mcp.PROTECTED_LIVE_TOOL:
                 current_role=oversight_agent_metadata.role(conn,owner)
                 if data["visibility"] != ("workspace_associations" if current_role=="admin" else "own_associations"):
                     raise access.AccessDenied("protected metadata role changed during read")
-            access._audit(conn,owner,"agent-read-returned:"+tool,identifier)
+            writes.audit(conn,owner,"agent-read-returned:"+tool,identifier)
         return result
     except (OSError,ValueError,RuntimeError,KeyError,TypeError):
         access.event(directory,owner,"agent-read-denied:"+tool,identifier,"denied")
