@@ -39,6 +39,47 @@ class BuyerWorkspaceTests(unittest.TestCase):
         raw = (self.root / "buyer.json").read_text()
         self.assertNotIn(str(source), raw, "Never leak personal source directory in exported state")
 
+    def test_evidence_publication_failure_does_not_register_partial_file(self):
+        from caeval import oversight_atomic_publish as publication
+        import hashlib
+        buyer.add_vendor(self.root,"a","A")
+        source=Path(self.tmp.name)/"test.txt"
+        source.write_bytes(b"synthetic evidence")
+        digest=hashlib.sha256(source.read_bytes()).hexdigest()
+        with patch.object(publication.os,"fsync",side_effect=OSError("fixture disk failure")):
+            with self.assertRaises(OSError):
+                buyer.add_evidence(self.root,"a","security",str(source))
+        self.assertFalse((self.root/"evidence"/digest).exists())
+        self.assertEqual(buyer.load(self.root)["evidence"],[])
+        self.assertEqual(list((self.root/"evidence").iterdir()),[])
+        result=buyer.add_evidence(self.root,"a","security",str(source))
+        self.assertEqual(result["sha256"],digest)
+        self.assertEqual((self.root/"evidence"/digest).read_bytes(),source.read_bytes())
+
+    def test_evidence_registration_refuses_corrupt_content_addressed_destination(self):
+        from caeval import oversight_atomic_publish as publication
+        buyer.add_vendor(self.root,"a","A")
+        source=Path(self.tmp.name)/"test.txt"
+        source.write_bytes(b"original")
+        def corrupt(path,data,*,prefix):
+            path.write_bytes(b"changed")
+        with patch.object(publication,"publish_bytes",side_effect=corrupt):
+            with self.assertRaises(buyer.BuyerError):
+                buyer.add_evidence(self.root,"a","security",str(source))
+        self.assertEqual(buyer.load(self.root)["evidence"],[])
+
+    def test_evidence_byte_count_mismatch_not_counted_as_intact(self):
+        buyer.add_vendor(self.root,"a","A")
+        source=Path(self.tmp.name)/"test.txt"
+        source.write_bytes(b"original")
+        buyer.add_evidence(self.root,"a","security",str(source))
+        state=buyer.load(self.root)
+        state["evidence"][0]["bytes"]=True
+        buyer._write_json(self.root/buyer.STATE_FILE,state)
+        result=buyer.status(self.root)["vendors"][0]
+        self.assertEqual(result["documents"][0]["integrity"],"changed")
+        self.assertIn("security",result["missing_evidence_kinds"])
+
     def test_tamper_detection(self):
         buyer.add_vendor(self.root, "a", "Vendor A")
         doc = Path(self.tmp.name) / "test.txt"

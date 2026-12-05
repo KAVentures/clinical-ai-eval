@@ -96,6 +96,30 @@ class QuestionnaireTests(unittest.TestCase):
         with self.assertRaises(buyer.BuyerError):
             buyer.add_evidence(self.root, "a", q.KIND, str(p))
 
+    def test_internal_flag_does_not_replace_validation_of_actual_bytes(self):
+        path=self.root/"invalid.json"
+        path.write_text("{}")
+        with self.assertRaises(buyer.BuyerError):
+            buyer.add_evidence(self.root,"a",q.KIND,str(path),_validated_questionnaire=True)
+        self.assertEqual(buyer.load(self.root)["evidence"],[])
+
+    def test_replaced_questionnaire_never_parsed_under_old_digest(self):
+        from caeval import buyer_research
+        raw=self.encode(self.response())
+        result=q.import_response(self.root,"a",raw)
+        path=self.root/"evidence"/result["sha256"]
+        replacement=self.response()
+        replacement["submission"]["product_version"]="changed"
+        original=buyer_research._bounded_read
+        def read(p,*,max_bytes=None):
+            if p==path and max_bytes==q.MAX_BYTES:
+                return self.encode(replacement)
+            return original(p,max_bytes=max_bytes)
+        with patch.object(buyer_research,"_bounded_read",side_effect=read), \
+             patch.object(q,"validate",side_effect=AssertionError("unbound bytes parsed")):
+            item=buyer.status(self.root)["vendors"][0]["questionnaires"][0]
+        self.assertEqual(item["schema_status"],"invalid_or_stale")
+
     def test_tampered_document_not_parsed_as_valid(self):
         result = q.import_response(self.root, "a", self.encode(self.response()))
         (self.root / "evidence" / result["sha256"]).write_text("{}")

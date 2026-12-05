@@ -142,6 +142,6 @@ def import_response(directory, vendor_id: str, raw: bytes) -> dict:
 
 
 def import_file(directory, vendor_id: str, source_file: str) -> dict:
-    with Path(source_file).expanduser().open("rb") as handle:
-        raw = handle.read(MAX_BYTES + 1)
-    return import_response(directory, vendor_id, raw)
+    from . import buyer_research
+    raw=buyer_research._bounded_read(Path(source_file).expanduser(),max_bytes=MAX_BYTES)
+    return import_response(directory,vendor_id,raw)

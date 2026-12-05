@@ -10,7 +10,6 @@ import hashlib
 import json
 import os
 import re
-import stat
 import sqlite3
 from contextlib import contextmanager
 import tempfile
@@ -163,14 +162,13 @@ def _verify_document(root: Path, evidence: dict) -> str:
     try:
         if path.stat().st_size > MAX_DOCUMENT_BYTES:
             return "changed"
-        with path.open("rb") as f:
-            blob = f.read(MAX_DOCUMENT_BYTES + 1)
-        if len(blob) > MAX_DOCUMENT_BYTES:
-            return "changed"
-        h = hashlib.sha256(blob).hexdigest()
-    except OSError:
+        from . import buyer_research
+        blob=buyer_research._bounded_read(path,max_bytes=MAX_DOCUMENT_BYTES)
+    except (OSError,BuyerError):
         return "unreadable"
-    return "intact" if h == digest else "changed"
+    if "bytes" in evidence and (type(evidence["bytes"]) is not int or evidence["bytes"]!=len(blob)):
+        return "changed"
+    return "intact" if hashlib.sha256(blob).hexdigest()==digest else "changed"
 
 
 def _digest_stream(handle):
@@ -200,16 +198,13 @@ def _add_evidence(directory, vendor_id: str, kind: str, source_file: str,
     source = Path(source_file).expanduser()
     # A local copy is required: referenced external paths are not durable and
     # may accidentally expose sensitive home directories in exported reports.
-    if source.is_symlink() or not source.is_file():
-        raise BuyerError("source must be a regular, non-symlink local file")
-    if not stat.S_ISREG(source.stat().st_mode):
-        raise BuyerError("source must be a regular file")
-    if source.stat().st_size > MAX_DOCUMENT_BYTES:
-        raise BuyerError("file exceeds 20 MiB limit; use a smaller evidence artifact")
-    with source.open("rb") as handle:
-        blob = handle.read(MAX_DOCUMENT_BYTES + 1)
-    if len(blob) > MAX_DOCUMENT_BYTES:
-        raise BuyerError("file exceeds 20 MiB limit")
+    from . import buyer_research, oversight_atomic_publish
+    blob=buyer_research._bounded_read(source,max_bytes=MAX_DOCUMENT_BYTES)
+    # Check the actual bytes under the register write lock as well as the
+    # external validation. A private implementation flag is not provenance.
+    if kind=="vendor_questionnaire":
+        from . import buyer_questionnaire
+        buyer_questionnaire.validate(root,vendor_id,blob)
     digest = hashlib.sha256(blob).hexdigest()
     store = root / "evidence"
     if store.is_symlink():
@@ -218,17 +213,15 @@ def _add_evidence(directory, vendor_id: str, kind: str, source_file: str,
     target = store / digest
     if target.is_symlink():
         raise BuyerError("evidence store contains a symlink; refusing to write")
-    if target.exists():
-        if _verify_document(root, {"sha256": digest, "relative_path": f"evidence/{digest}"}) != "intact":
-            raise BuyerError("evidence store has a conflicting file; refusing overwrite")
-    else:
-        # O_EXCL prevents overwriting an existing content-addressed artifact.
+    if not target.exists():
         try:
-            fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        except FileExistsError as exc:
-            raise BuyerError("evidence destination appeared concurrently; retry") from exc
-        with os.fdopen(fd, "wb") as f:
-            f.write(blob)
+            oversight_atomic_publish.publish_bytes(target,blob,prefix=".evidence-unpublished-")
+        except FileExistsError:
+            # An identical independently verified publication can be reused.
+            pass
+    if _verify_document(root,{"sha256":digest,"relative_path":f"evidence/{digest}",
+                              "bytes":len(blob)})!="intact":
+        raise BuyerError("evidence store has a conflicting file; refusing registration")
     record = {
         "evidence_id": "ev-" + uuid.uuid4().hex[:12],
         "vendor_id": vendor_id, "kind": kind,
@@ -289,8 +282,14 @@ def status(directory) -> dict:
                        "claim_authority": "vendor_self_reported_unverified", "decision_grade": False}
             if doc["integrity"] == "intact":
                 try:
-                    with (root / "evidence" / doc["sha256"]).open("rb") as handle:
-                        summary.update(questionnaire.validate(root, v["vendor_id"], handle.read(questionnaire.MAX_BYTES + 1)))
+                    from . import buyer_research
+                    if (root/"evidence").is_symlink():
+                        raise BuyerError("evidence store changed")
+                    raw=buyer_research._bounded_read(root/"evidence"/doc["sha256"],
+                                                     max_bytes=questionnaire.MAX_BYTES)
+                    if hashlib.sha256(raw).hexdigest()!=doc["sha256"]:
+                        raise BuyerError("questionnaire bytes changed before parsing")
+                    summary.update(questionnaire.validate(root,v["vendor_id"],raw))
                     summary["schema_status"] = "valid"
                 except (OSError, BuyerError):
                     summary["schema_status"] = "invalid_or_stale"
