@@ -157,6 +157,17 @@ class InstitutionalTransportTests(unittest.TestCase):
             return t.response(req,target={"id":"a","version":"v1"},status="scored",score_bp=5000)
         with patch.object(t,"_post",side_effect=respond):
             receipt=t.collect(ex,stage,cfg,binding["digest"],confirmed=True)
+        # A failed receipt insert must also roll back its prediction record
+        # and both audit entries, so no provenance-less substitute survives.
+        with access.db(self.root) as db:
+            db.execute("CREATE TRIGGER fixture_fault BEFORE INSERT ON diagnostic_imaging_collection_receipts BEGIN SELECT RAISE(IGNORE); END")
+        with self.assertRaises(access.AccessDenied):
+            studies.submit(self.root,operator,ident,receipt["predictions"],confirmed=True,receipt=receipt)
+        with access.db(self.root) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM diagnostic_imaging_submissions").fetchone()[0],0)
+            self.assertEqual(db.execute("SELECT count(*) FROM diagnostic_imaging_collection_receipts").fetchone()[0],0)
+            self.assertEqual(db.execute("SELECT count(*) FROM audit WHERE action IN (?,?)",(studies.SUBMITTED,ledger.EVENT)).fetchone()[0],0)
+            db.execute("DROP TRIGGER fixture_fault")
         fields={"id":ident,"receipt":json.dumps(receipt),"confirm":"yes"}
         self.assertEqual(self.request("operator","/diagnostic-imaging-transport-import","POST",fields)["status"],"403 Forbidden")
         self.assertEqual(self.post("operator","/diagnostic-imaging-transport-import",fields)["status"],"303 See Other")

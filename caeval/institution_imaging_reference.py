@@ -139,8 +139,7 @@ def freeze(directory,actor,spec,readers,adjudicator,approval,*,confirmed=False):
         p=ref.protocol(spec,readers,adjudicator)
         ident=p["spec"]["study_id"]
         seq=studies._audit(conn,actor,PROTOCOL,ident+":"+p["digest"])
-        conn.execute("INSERT INTO imaging_reference_protocols VALUES(?,?,?,?,?)",
-                     (ident,studies._json(p),p["digest"],actor["user_id"],seq))
+        studies._insert(conn,"imaging_reference_protocols",(ident,studies._json(p),p["digest"],actor["user_id"],seq))
         return ident
 
 
@@ -222,8 +221,7 @@ def lock(directory,actor,ident,packet_digest,values,*,confirmed=False):
         doc=ref.ratings(packet,values)
         digest=imaging._digest(doc)
         seq=studies._audit(conn,actor,RATING,ident+":"+uid+":"+digest)
-        conn.execute("INSERT INTO imaging_reference_ratings VALUES(?,?,?,?,?)",
-                     (ident,uid,studies._json(doc),digest,seq))
+        studies._insert(conn,"imaging_reference_ratings",(ident,uid,studies._json(doc),digest,seq))
         return digest
 
 
@@ -264,11 +262,9 @@ def finalize(directory,actor,ident,approval,*,confirmed=False):
         plan=imaging.freeze(spec,confirmed=True)
         evidence=ref.package(p,docs,adj,plan)
         seq=studies._audit(conn,actor,studies.FROZEN,ident+":"+plan["digest"])
-        conn.execute("INSERT INTO diagnostic_imaging_studies VALUES(?,?,?,?,?)",
-                     (ident,studies._json(plan),plan["digest"],actor["user_id"],seq))
+        studies._insert(conn,"diagnostic_imaging_studies",(ident,studies._json(plan),plan["digest"],actor["user_id"],seq))
         seq=studies._audit(conn,actor,LINK,ident+":"+plan["digest"]+":"+evidence["digest"])
-        conn.execute("INSERT INTO imaging_reference_links VALUES(?,?,?,?,?)",
-                     (ident,plan["digest"],evidence["digest"],actor["user_id"],seq))
+        studies._insert(conn,"imaging_reference_links",(ident,plan["digest"],evidence["digest"],actor["user_id"],seq))
         return plan["digest"]
 
 

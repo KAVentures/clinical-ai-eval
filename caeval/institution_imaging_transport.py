@@ -55,8 +55,8 @@ def record(conn,actor,ident,receipt):
     from . import institution_imaging as studies
     cid=receipt["predictions"]["candidate"]["id"]
     seq=studies._audit(conn,actor,EVENT,ident+":"+cid+":"+receipt["digest"])
-    conn.execute("INSERT INTO diagnostic_imaging_collection_receipts VALUES(?,?,?,?,?,?)",
-                 (ident,cid,studies._json(receipt),receipt["digest"],actor["user_id"],seq))
+    studies._insert(conn,"diagnostic_imaging_collection_receipts",
+                    (ident,cid,studies._json(receipt),receipt["digest"],actor["user_id"],seq))
 
 
 def status(conn,ident):

@@ -6,6 +6,7 @@ different content. This is a separate exploratory research lane.
 """
 import json
 from . import diagnostic_imaging as imaging, institution_access as access
+from . import institution_worker_write as writes
 
 FROZEN = "diagnostic-imaging-study-frozen"
 SUBMITTED = "diagnostic-imaging-predictions-locked"
@@ -17,7 +18,7 @@ MAX_INPUT = 1024 * 1024
 def _actor(conn, actor, *roles):
     access.require(actor, *roles)
     user = conn.execute("SELECT role,enabled FROM users WHERE id=?", (actor["user_id"],)).fetchone()
-    if not user or not user["enabled"] or user["role"] != actor["role"]:
+    if not user or user["enabled"]!=1 or user["role"] != actor["role"]:
         raise access.AccessDenied("active imaging research account required")
 
 
@@ -44,8 +45,30 @@ def _json(obj):
 
 
 def _audit(conn, actor, action, obj):
-    access._audit(conn, actor["user_id"], action, obj)
-    return conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+    return writes.audit(conn,actor["user_id"],action,obj)
+
+
+_INSERTS={
+    "diagnostic_imaging_studies":("id","payload","digest","actor","audit_seq"),
+    "diagnostic_imaging_submissions":("study","candidate","payload","digest","actor","audit_seq"),
+    "diagnostic_imaging_seals":("study","digest","actor","audit_seq"),
+    "imaging_reference_protocols":("id","payload","digest","actor","audit_seq"),
+    "imaging_reference_ratings":("study","actor","payload","digest","audit_seq"),
+    "imaging_reference_links":("study","plan_digest","digest","actor","audit_seq"),
+    "diagnostic_imaging_collection_receipts":("study","candidate","payload","digest","actor","audit_seq"),
+}
+
+
+def _insert(conn,table,values):
+    """Check one exact native record; table and column names are fixed."""
+    columns=_INSERTS[table]
+    expected=tuple(values)
+    def verify():
+        row=conn.execute("SELECT "+",".join(columns)+" FROM "+table+" WHERE audit_seq=?",
+                         (expected[-1],)).fetchone()
+        return row is not None and tuple(row)==expected
+    writes.one(conn,"INSERT INTO "+table+"("+",".join(columns)+") VALUES("+",".join("?" for _ in columns)+")",
+               expected,verify,label="imaging record "+table)
 
 
 def _inventory(conn):
@@ -157,8 +180,7 @@ def freeze(directory, actor, spec, approval_digest, *, confirmed=False):
         if conn.execute("SELECT count(*) FROM diagnostic_imaging_studies").fetchone()[0] >= MAX_STUDIES:
             raise access.AccessDenied("imaging study limit reached")
         seq = _audit(conn, actor, FROZEN, ident+":"+plan["digest"])
-        conn.execute("INSERT INTO diagnostic_imaging_studies VALUES(?,?,?,?,?)",
-                     (ident, _json(plan), plan["digest"], actor["user_id"], seq))
+        _insert(conn,"diagnostic_imaging_studies",(ident, _json(plan), plan["digest"], actor["user_id"], seq))
         return ident
 
 
@@ -233,8 +255,7 @@ def submit(directory, actor, ident, doc, *, confirmed=False, receipt=None):
                     raise access.AccessDenied("cannot replace locked collection provenance")
                 return digest
         seq = _audit(conn, actor, SUBMITTED, ident+":"+candidate+":"+digest)
-        conn.execute("INSERT INTO diagnostic_imaging_submissions VALUES(?,?,?,?,?,?)",
-                     (ident, candidate, _json(doc), digest, actor["user_id"], seq))
+        _insert(conn,"diagnostic_imaging_submissions",(ident, candidate, _json(doc), digest, actor["user_id"], seq))
         if receipt is not None:
             transport.record(conn,actor,ident,receipt)
         return digest
@@ -276,8 +297,7 @@ def seal(directory, actor, ident, approval_digest, *, confirmed=False, allow_inc
             raise access.AccessDenied("explicit incomplete-roster seal required")
         evidence = imaging.package(plan, docs)
         seq = _audit(conn, actor, SEALED, ident+":"+evidence["digest"])
-        conn.execute("INSERT INTO diagnostic_imaging_seals VALUES(?,?,?,?)",
-                     (ident, evidence["digest"], actor["user_id"], seq))
+        _insert(conn,"diagnostic_imaging_seals",(ident, evidence["digest"], actor["user_id"], seq))
         return evidence["digest"]
 
 
