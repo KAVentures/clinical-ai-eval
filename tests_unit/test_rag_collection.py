@@ -137,7 +137,9 @@ class LocalCollectionTests(unittest.TestCase):
         p=c.preview(exchange,cfg)
         seen=[]
         def mutate(local_cfg,req):
-            result=reply(req)
+            # A real HTTP response is decoded independently of the mutable
+            # request object. Reproduce that boundary in the adapter fixture.
+            result=copy.deepcopy(reply(req))
             seen.append((local_cfg["url"],req["target"]["version"]))
             cfg["url"]="http://127.0.0.1:65535/unapproved"
             exchange["candidate"]["version"]="changed"
@@ -149,6 +151,18 @@ class LocalCollectionTests(unittest.TestCase):
             receipt=c.collect(exchange,cfg,p["digest"],self.root,confirmed=True)
         self.assertEqual(seen,[(self.cfg["url"],"v1")]*len(self.ex["cases"]))
         self.assertEqual(c.verify(self.ex,receipt)["n_attempted"],len(self.ex["cases"]))
+
+    def test_adapter_returning_mutated_target_is_counted_as_failure(self):
+        p=c.preview(self.ex,self.cfg)
+        def mutate(cfg,req):
+            result=reply(req)
+            req["target"]["version"]="changed"
+            return result
+        with patch.object(c,"_post",side_effect=mutate) as post:
+            receipt=c.collect(self.ex,self.cfg,p["digest"],self.root,confirmed=True)
+        self.assertEqual(post.call_count,c.MAX_FAILURES)
+        self.assertEqual(c.verify(self.ex,receipt)["n_transport_failures"],c.MAX_FAILURES)
+        self.assertTrue(all(r["status"]=="unavailable" for r in receipt["trace"]["traces"]))
 
     def test_suppressed_intent_publication_refuses_first_call(self):
         p=c.preview(self.ex,self.cfg)
