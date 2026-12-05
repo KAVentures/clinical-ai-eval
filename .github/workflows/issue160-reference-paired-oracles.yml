@@ -32,6 +32,11 @@ on:
       - caeval/research_collection.py
       - caeval/evaluator_service.py
       - caeval/agent_grants.py
+      - caeval/buyer_queue_transition.py
+      - caeval/buyer_jobs.py
+      - caeval/buyer_connector.py
+      - tests_unit/test_buyer_assessment.py
+      - tests_unit/test_buyer_connector.py
       - tests_unit/test_institution_retention.py
       - tests_unit/test_fhir_readiness.py
       - caeval/institution_fhir.py
@@ -104,6 +109,8 @@ jobs:
             tests_unit/test_institution_monitoring.py \
             tests_unit/test_research_collection.py \
             tests_unit/test_evaluator_service.py \
+            tests_unit/test_buyer_assessment.py \
+            tests_unit/test_buyer_connector.py \
             tests_unit/test_institution_retention.py \
             tests_unit/test_fhir_readiness.py \
             tests_unit/test_hl7_readiness.py \

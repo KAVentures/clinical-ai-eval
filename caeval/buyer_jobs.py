@@ -17,6 +17,7 @@ from pathlib import Path
 
 from . import buyer_agent as buyer, buyer_assessment as assessment, buyer_manual as manual
 from . import buyer_research, claim, manifest, pipeline, project, selection, packsource, maturity, executors
+from . import buyer_queue_transition
 
 MAX_JOBS = 200
 TIMEOUT_SECONDS = 1800
@@ -268,7 +269,7 @@ def execute(directory, job_id, *, allow_model_calls=False):
             raise buyer.BuyerError("only queued jobs may execute")
         if row["real_judges"] and not allow_model_calls:
             raise buyer.BuyerError("real judges require explicit operator approval for model calls")
-        db.execute("UPDATE jobs SET status='running', started_at=CURRENT_TIMESTAMP WHERE id=?", (job_id,))
+        buyer_queue_transition.transition(db,"evaluation",job_id,"queued","running")
         db.commit()
     final, result = "failed", {"reason": "execution or verification failed"}
     try:
@@ -308,7 +309,8 @@ def execute(directory, job_id, *, allow_model_calls=False):
         pass
     finally:
         with _db(directory) as db:
-            db.execute("UPDATE jobs SET status=?, result=?, finished_at=CURRENT_TIMESTAMP WHERE id=? AND status='running'",
-                       (final, json.dumps(result), job_id))
+            db.execute("BEGIN IMMEDIATE")
+            buyer_queue_transition.transition(db,"evaluation",job_id,"running",final,
+                                              serialized=json.dumps(result))
             db.commit()
     return status(directory, job_id)

@@ -42,6 +42,38 @@ class ConnectorTests(unittest.TestCase):
         with self.assertRaises(buyer.BuyerError):
             connector.execute(self.root,row["id"],row["binding_hash"],"operator")
 
+    def test_suppressed_or_modified_collection_claim_never_calls_candidate(self):
+        for body in ("SELECT RAISE(IGNORE);",
+                     "UPDATE collections SET binding_hash='changed' WHERE id=NEW.id;",
+                     "UPDATE collections SET state='queued' WHERE id=NEW.id;"):
+            with self.subTest(body=body):
+                row=self.queue()
+                timing="BEFORE" if "IGNORE" in body else "AFTER"
+                with connector._db(self.root) as conn:
+                    conn.execute("CREATE TRIGGER claim_fault "+timing+
+                                 " UPDATE OF state ON collections WHEN NEW.state='running' BEGIN "+body+" END")
+                with patch.object(connector,"_call") as call:
+                    with self.assertRaisesRegex(buyer.BuyerError,"queue transition"):
+                        connector.execute(self.root,row["id"],row["binding_hash"],"operator")
+                    call.assert_not_called()
+                self.assertEqual(connector.status(self.root,row["id"]),row)
+                with connector._db(self.root) as conn:
+                    conn.execute("DROP TRIGGER claim_fault")
+
+    def test_suppressed_terminal_write_prevents_retry_after_candidate_calls(self):
+        row=self.queue()
+        with connector._db(self.root) as conn:
+            conn.execute("""CREATE TRIGGER finish_fault BEFORE UPDATE OF state ON collections
+              WHEN NEW.state!='running' BEGIN SELECT RAISE(IGNORE); END""")
+        with patch.object(connector,"_call",return_value="Synthetic answer") as call:
+            with self.assertRaisesRegex(buyer.BuyerError,"queue transition"):
+                connector.execute(self.root,row["id"],row["binding_hash"],"operator")
+            self.assertEqual(call.call_count,2)
+            with self.assertRaises(buyer.BuyerError):
+                connector.execute(self.root,row["id"],row["binding_hash"],"operator")
+            self.assertEqual(call.call_count,2)
+        self.assertEqual(connector.status(self.root,row["id"])["state"],"running")
+
     def test_complete_collection_uses_canonical_manual_handoff(self):
         row=self.queue()
         with patch.object(connector,"_call",side_effect=["Answer one","Answer two"]) as call:

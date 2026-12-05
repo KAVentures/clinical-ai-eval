@@ -142,6 +142,46 @@ class AssessmentHandoffTests(unittest.TestCase):
             with self.assertRaises(buyer.BuyerError):
                 jobs.execute(self.root, job["id"])
 
+    def test_suppressed_or_modified_job_claim_never_invokes_runner(self):
+        from caeval import buyer_jobs as jobs
+        bound=self.prepare()
+        for body in ("SELECT RAISE(IGNORE);",
+                     "UPDATE jobs SET mode='changed' WHERE id=NEW.id;",
+                     "UPDATE jobs SET status='queued' WHERE id=NEW.id;"):
+            with self.subTest(body=body):
+                job=jobs.enqueue(self.root,bound["assessment_id"])
+                timing="BEFORE" if "IGNORE" in body else "AFTER"
+                with jobs._db(self.root) as db:
+                    db.execute("CREATE TRIGGER claim_fault "+timing+
+                               " UPDATE OF status ON jobs WHEN NEW.status='running' BEGIN "+body+" END")
+                    db.commit()
+                with patch.object(jobs.subprocess,"run") as runner:
+                    with self.assertRaisesRegex(buyer.BuyerError,"queue transition"):
+                        jobs.execute(self.root,job["id"])
+                    runner.assert_not_called()
+                self.assertEqual(jobs.status(self.root,job["id"]),job)
+                self.assertFalse((self.root/"evaluation-jobs"/job["id"]).exists())
+                with jobs._db(self.root) as db:
+                    db.execute("DROP TRIGGER claim_fault")
+                    db.commit()
+
+    def test_suppressed_terminal_write_leaves_explicit_interrupted_job(self):
+        from caeval import buyer_jobs as jobs
+        job=jobs.enqueue(self.root,self.prepare()["assessment_id"])
+        with jobs._db(self.root) as db:
+            db.execute("""CREATE TRIGGER finish_fault BEFORE UPDATE OF status ON jobs
+              WHEN NEW.status='failed' BEGIN SELECT RAISE(IGNORE); END""")
+            db.commit()
+        with patch.object(jobs.subprocess,"run") as runner:
+            runner.return_value.returncode=1
+            with self.assertRaisesRegex(buyer.BuyerError,"queue transition"):
+                jobs.execute(self.root,job["id"])
+            runner.assert_called_once()
+            with self.assertRaises(buyer.BuyerError):
+                jobs.execute(self.root,job["id"])
+            runner.assert_called_once()
+        self.assertEqual(jobs.status(self.root,job["id"])["status"],"running")
+
     def test_real_judge_requires_explicit_permission(self):
         from caeval import buyer_jobs as jobs
         self.panel.write_text('min_distinct_providers = 1\n[[judges]]\nname = "real"\nprovider = "openai"\nmodel = "test"\nmock = false\n')

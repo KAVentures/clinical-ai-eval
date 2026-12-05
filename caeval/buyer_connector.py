@@ -20,6 +20,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from . import adapters, buyer_agent as buyer, buyer_manual as manual, buyer_plan, candidate_protocol, citation_trace_protocol, interoperability_protocol, image_text_readiness
+from . import buyer_queue_transition
 
 MAX_CONNECTOR_BYTES = 65536
 MAX_REPLY_BYTES = 256 * 1024
@@ -308,7 +309,7 @@ def execute(directory,identifier,approved_binding_hash,operator,*,before_call=No
                 raise adapters.AdapterError("invalid credential header")
         except adapters.AdapterError as exc:
             raise buyer.BuyerError("approved credential reference unavailable or invalid") from exc
-        conn.execute("UPDATE collections SET state='running',started_at=CURRENT_TIMESTAMP WHERE id=?",(identifier,))
+        buyer_queue_transition.transition(conn,"collection",identifier,"queued","running")
     state="failed"
     receipt={"reason":"collection failed before verified handoff"}
     try:
@@ -368,6 +369,7 @@ def execute(directory,identifier,approved_binding_hash,operator,*,before_call=No
         receipt={"reason":"collection inputs, transport or handoff failed"}
     finally:
         with _db(directory) as conn:
-            conn.execute("UPDATE collections SET state=?,receipt=?,finished_at=CURRENT_TIMESTAMP WHERE id=? AND state='running'",
-                         (state,json.dumps(receipt),identifier))
+            conn.execute("BEGIN IMMEDIATE")
+            buyer_queue_transition.transition(conn,"collection",identifier,"running",state,
+                                              serialized=json.dumps(receipt))
     return status(directory,identifier)
