@@ -184,3 +184,34 @@ def test_restored_database_requires_private_single_link_file(tmp_path):
         ledger.inspect(alias, current)
     alias.unlink()
     assert ledger.inspect(path, current)["phase"] == "frozen"
+
+
+@pytest.mark.parametrize("operation", ["read", "write"])
+def test_schema_and_history_validation_share_transaction_snapshot(tmp_path, monkeypatch, operation):
+    path, _, current = start(tmp_path)
+    checked = []
+    actual = ledger._validate_schema
+
+    def inspect_inside_transaction(conn):
+        assert conn.in_transaction
+        actual(conn)
+        # Native SQLite rollback-journal mode prevents another connection
+        # from changing schema between validation and history consumption.
+        outsider = sqlite3.connect(path, timeout=0, isolation_level=None)
+        try:
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                outsider.execute("CREATE TABLE sqliteXrace(id INTEGER)")
+        finally:
+            outsider.close()
+        checked.append(True)
+
+    monkeypatch.setattr(ledger, "_validate_schema", inspect_inside_transaction)
+    if operation == "read":
+        assert ledger.inspect(path, current)["phase"] == "frozen"
+    else:
+        current = head(ledger.open_draw(path, current, OWNER, SEED))
+    assert checked == [True]
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT name FROM sqlite_master WHERE name='sqliteXrace'").fetchall() == []
+    monkeypatch.setattr(ledger, "_validate_schema", actual)
+    assert ledger.inspect(path, current)["phase"] == ("frozen" if operation == "read" else "review")
