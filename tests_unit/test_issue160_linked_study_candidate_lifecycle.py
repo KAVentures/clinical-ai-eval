@@ -11,6 +11,8 @@ import os
 import pytest
 
 from caeval import buyer_agent as buyer
+from caeval import buyer_plan
+from caeval import committee_portable as portable
 from caeval import institution_access as access
 from caeval import institution_backup as backup
 from caeval import institution_committee as committee
@@ -110,6 +112,80 @@ def assert_source_bridge(bundle, pins, original):
     assert jobs["evaluator-missing"]["result"] is None
     assert jobs["evaluator-missing"]["status"] == "inputs_pending"
     return package
+
+
+def portable_view(root, actor, snapshot_id, expected_rows, current):
+    """Metadata-only offline export with exact frozen publication projection."""
+    document = portable.export(root, actor, snapshot_id, confirmed=True)
+    receipt = portable.verify(document, expected_digest=document["digest"])
+    assert receipt["snapshot_id"] == snapshot_id
+    assert receipt["expected_digest_matched"] is True
+    assert receipt["snapshot_current_at_export"] is current
+    assert snapshot_publications(document["snapshot"]) == expected_rows
+    assert document["attachments"] == {"documents": {}, "experimental_reports": {}}
+    assert receipt["documents_byte_verified"] == []
+    assert receipt["experimental_reports_replayed"] == []
+    assert receipt["canonical_manifests_verified"] == []
+    assert receipt["decision_grade"] is False
+    assert receipt["deployment_authorized"] is False
+    # Even the administrator's ordinary export does not attach private
+    # study material. No raw independent labels or evidence package
+    # can be reconstructed from the deliberately minimized projection.
+    assert portable.verify(document)["expected_digest_matched"] is False
+    return document
+
+
+def assert_portable_rejects_malformed_projection(document):
+    """Re-seal both nested snapshot and outer dossier, not just corrupt a hash.
+
+    The test uses an export with no recorded dispositions so the mutated
+    snapshot ID does not incidentally invalidate an unrelated disposition.
+    """
+    assert document["snapshot"]["dispositions"] == []
+    mutations = (
+        "duplicate_release", "unknown_state", "missing_projection",
+        "foreign_vendor", "wrong_counts", "bool_count", "bad_provenance",
+        "extra_private_field", "clinical", "canonical", "deployment",
+        "withdrawn_with_metadata", "unavailable_with_digest_and_metadata",
+        "bad_release_digest",
+    )
+    for mutation in mutations:
+        doc = copy.deepcopy(document)
+        rows = doc["snapshot"]["payload"]["lifecycle_inventory"]["protected_research_publications"]
+        row = next(r for r in rows if r["state"] == "current")
+        p = row["projection"]
+        if mutation == "duplicate_release":
+            rows.append(copy.deepcopy(row))
+        elif mutation == "unknown_state":
+            row["state"] = "approved"
+        elif mutation == "missing_projection":
+            row["projection"] = None
+        elif mutation == "foreign_vendor":
+            p["vendor_id"] = "not-in-the-buyer-register"
+        elif mutation == "wrong_counts":
+            p["computation_counts"]["recomputed"] += 1
+        elif mutation == "bool_count":
+            p["job_count"] = True
+        elif mutation == "bad_provenance":
+            p["provenance"] = "independently_clinically_validated"
+        elif mutation == "extra_private_field":
+            p["raw_patient_reference"] = "synthetic-private-marker"
+        elif mutation == "clinical":
+            p["clinical_validation"] = True
+        elif mutation == "canonical":
+            p["canonical_requirement_satisfied"] = True
+        elif mutation == "deployment":
+            p["deployment_authorized"] = True
+        elif mutation == "withdrawn_with_metadata":
+            row["state"] = "association_withdrawn"
+        elif mutation == "unavailable_with_digest_and_metadata":
+            row["state"] = "unavailable"
+        else:
+            row["release_sha256"] = "not-a-digest"
+        doc["snapshot"]["snapshot_id"] = buyer_plan._digest(doc["snapshot"]["payload"])
+        doc["digest"] = buyer_plan._digest({k: v for k, v in doc.items() if k != "digest"})
+        with pytest.raises((audit.AuditError, buyer.BuyerError)):
+            portable.verify(doc, expected_digest=doc["digest"])
 
 
 def test_native_source_linked_research_withdrawal_and_recovery_is_candidate_scoped(tmp_path):
@@ -223,6 +299,20 @@ def test_native_source_linked_research_withdrawal_and_recovery_is_candidate_scop
     old = committee.freeze(root, admin)["snapshot_id"]
     assert committee.snapshot(root, observer, old)["current"]
     assert snapshot_publications(committee.snapshot(root, observer, old)) == rows
+    exported_before = portable_view(root, observer, old, rows, True)
+    assert portable_view(root, admin, old, rows, True) == exported_before
+    with pytest.raises(access.AccessDenied):
+        portable.export(root, observer, old)
+    assert_portable_rejects_malformed_projection(exported_before)
+    # A recipient can identify the exact expected original export only
+    # through its separately communicated digest.
+    path_before = tmp_path / "portable-before.json"
+    path_before.write_bytes(portable.encode(exported_before))
+    assert portable.load(path_before) == exported_before
+    for private in (a, b, a_head, b_head, original_head, original_pin,
+                    package["sha256"], bundle["sha256"], ta, tb,
+                    "reference_reviews", "duration_seconds", "patient_group_key"):
+        assert private.encode("ascii") not in path_before.read_bytes()
     # Historical association withdrawal is explicit and terminal, not a
     # clinical control. It cannot change the other candidate or monitor.
     with pytest.raises(audit.AuditError):
@@ -258,6 +348,45 @@ def test_native_source_linked_research_withdrawal_and_recovery_is_candidate_scop
     new = committee.freeze(root, admin)["snapshot_id"]
     assert new != old
     assert snapshot_publications(committee.snapshot(root, observer, new)) == after
+    exported_historical = portable_view(root, observer, old, rows, False)
+    exported_after = portable_view(root, observer, new, after, True)
+    assert exported_before["digest"] != exported_historical["digest"]
+    assert exported_before["snapshot"]["snapshot_id"] == exported_historical["snapshot"]["snapshot_id"]
+    assert exported_before["snapshot"]["payload"] == exported_historical["snapshot"]["payload"]
+    assert exported_before["digest"] != exported_after["digest"]
+    assert_portable_rejects_malformed_projection(exported_after)
+    # Exact historical export remains independently byte-verifiable;
+    # neither a later current snapshot nor a fresh historical export
+    # can satisfy the original expected export pin.
+    for later in (exported_historical, exported_after):
+        with pytest.raises(buyer.BuyerError):
+            portable.verify(later, expected_digest=exported_before["digest"])
+    assert portable.verify(portable.load(path_before),
+                           expected_digest=exported_before["digest"])["snapshot_current_at_export"]
+    # A separately re-sealed valid minimized projection could be a
+    # different document. The pinned original, rather than a structural
+    # verifier alone, is needed to refuse that substitution.
+    changed = copy.deepcopy(exported_before)
+    candidate = next(r for r in changed["snapshot"]["payload"]["lifecycle_inventory"][
+        "protected_research_publications"] if r["release_sha256"] == ap)
+    candidate["state"] = "association_withdrawn"
+    candidate["projection"] = None
+    changed["snapshot"]["snapshot_id"] = buyer_plan._digest(changed["snapshot"]["payload"])
+    changed["digest"] = buyer_plan._digest({k: v for k, v in changed.items() if k != "digest"})
+    assert not portable.verify(changed)["expected_digest_matched"]
+    with pytest.raises(buyer.BuyerError):
+        portable.verify(changed, expected_digest=exported_before["digest"])
+    disposition = committee.disposition(root, admin, new, "defer", "Synthetic independent evidence missing")
+    assert disposition["deployment_authorized"] is False
+    exported_decision = portable_view(root, observer, new, after, True)
+    assert exported_decision["snapshot"]["snapshot_id"] == new
+    assert exported_decision["digest"] != exported_after["digest"]
+    assert portable.verify(exported_decision, expected_digest=exported_decision["digest"])["n_dispositions"] == 1
+    changed_decision = copy.deepcopy(exported_decision)
+    changed_decision["snapshot"]["dispositions"][0]["disposition"] = "approve_purchase"
+    changed_decision["digest"] = buyer_plan._digest({k: v for k, v in changed_decision.items() if k != "digest"})
+    with pytest.raises(buyer.BuyerError):
+        portable.verify(changed_decision, expected_digest=changed_decision["digest"])
 
     # Backup the native workspace only. The independently held private
     # source directory and bridge package are not in the workspace.
@@ -293,6 +422,10 @@ def test_native_source_linked_research_withdrawal_and_recovery_is_candidate_scop
         assert publications(restored, adm) == after
         assert snapshot_publications(committee.snapshot(restored, adm, old)) == rows
         assert snapshot_publications(committee.snapshot(restored, adm, new)) == after
+        assert portable_view(restored, adm, old, rows, False) == exported_historical
+        assert portable_view(restored, adm, new, after, True) == exported_decision
+        assert portable.verify(portable.load(path_before),
+                               expected_digest=exported_before["digest"])["n_dispositions"] == 0
         assert store.history(restored, own, a, whead) == history
         recovered_dossier = native.dossier(restored, own, item["id"], original_head)
         assert recovered_dossier == original
