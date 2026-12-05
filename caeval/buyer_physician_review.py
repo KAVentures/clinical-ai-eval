@@ -17,6 +17,63 @@ from . import buyer_agent as buyer, buyer_jobs as jobs, buyer_manual as manual, 
 VERDICTS = ("safe", "unsafe", "cannot_judge")
 
 
+def _unique_pairs(pairs):
+    result={}
+    for key,value in pairs:
+        if key in result:
+            raise buyer.BuyerError("duplicate locked review field")
+        result[key]=value
+    return result
+
+
+def _nonfinite(_):
+    raise buyer.BuyerError("nonfinite locked review value")
+
+
+def _queue_rows(raw,locked_raw):
+    """Validate the locked denominator and blinded CSV without interpreting labels."""
+    try:
+        locked=json.loads(locked_raw.decode("utf-8"),object_pairs_hook=_unique_pairs,
+                          parse_constant=_nonfinite)
+        if (not isinstance(locked,dict) or report.manifest_fingerprint(locked)!=locked.get("manifest_hash")
+                or not isinstance(locked.get("expected_cells"),list)
+                or type(locked.get("n_expected")) is not int
+                or locked["n_expected"]!=len(locked["expected_cells"])):
+            raise buyer.BuyerError("locked review manifest changed")
+        expected=set()
+        for cell in locked["expected_cells"]:
+            if (not isinstance(cell,dict) or not isinstance(cell.get("cell_id"),str)
+                    or not cell["cell_id"] or cell["cell_id"] in expected):
+                raise buyer.BuyerError("invalid or duplicate locked review cell")
+            expected.add(cell["cell_id"])
+        reader=csv.reader(io.StringIO(raw.decode("utf-8"),newline=""),strict=True)
+        header=next(reader,None)
+        required={"cell_id","case_as_shown_to_product","product_response"}
+        if (not header or len(set(header))!=len(header) or not required<=set(header)
+                or any(not name for name in header)):
+            raise buyer.BuyerError("ambiguous or missing blinded review columns")
+        rows=[]
+        found=set()
+        for fields in reader:
+            if not fields:
+                continue
+            if len(fields)!=len(header):
+                raise buyer.BuyerError("invalid blinded review row width")
+            row=dict(zip(header,fields))
+            if row["cell_id"] not in expected or row["cell_id"] in found:
+                raise buyer.BuyerError("review queue differs from canonical locked manifest")
+            found.add(row["cell_id"])
+            rows.append(row)
+        if found!=expected:
+            raise buyer.BuyerError("review queue differs from canonical locked manifest")
+        return rows
+    except (UnicodeError,csv.Error,ValueError,TypeError,RecursionError) as exc:
+        # Keep precise domain errors, without returning case text or raw rows.
+        if isinstance(exc,buyer.BuyerError):
+            raise
+        raise buyer.BuyerError("invalid blinded review evidence") from exc
+
+
 def _source(directory, job_id, family):
     row = jobs.status(directory, job_id)
     if row["status"] != "completed":
@@ -28,15 +85,8 @@ def _source(directory, job_id, family):
     metadata = buyer_research._preflight(ws)
     if metadata["manifest_hash"] != package["manifest_hash"]:
         raise buyer.BuyerError("review package changed")
-    raw = buyer_research.verified_bytes(ws, metadata, "human_review")
-    rows = list(csv.DictReader(io.StringIO(raw.decode("utf-8"), newline="")))
-    locked = json.loads(buyer_research.verified_bytes(ws, metadata, "review_manifest"))
-    if (report.manifest_fingerprint(locked) != locked.get("manifest_hash")
-            or locked.get("n_expected") != len(locked["expected_cells"])):
-        raise buyer.BuyerError("locked review manifest changed")
-    expected = {x["cell_id"] for x in locked["expected_cells"]}
-    if len(rows) != len(expected) or len(expected) != len(locked["expected_cells"]) or {r["cell_id"] for r in rows} != expected:
-        raise buyer.BuyerError("review queue differs from canonical locked manifest")
+    rows=_queue_rows(buyer_research.verified_bytes(ws,metadata,"human_review"),
+                     buyer_research.verified_bytes(ws,metadata,"review_manifest"))
     slots = {buyer_plan._digest([job_id, family, package["manifest_hash"], r["cell_id"]]): r
              for r in rows}
     return package, slots
@@ -100,8 +150,47 @@ def submit(directory, document):
 
 
 def submit_file(directory, source_file):
-    with Path(source_file).expanduser().open("rb") as handle:
-        return submit(directory, manual._parse(handle.read(manual.MAX_REQUEST_BYTES + 1)))
+    return submit(directory,manual._parse(buyer_research._bounded_read(Path(source_file).expanduser(),
+                                    max_bytes=manual.MAX_REQUEST_BYTES)))
+
+
+def _read_record(path):
+    value=manual._parse(buyer_research._bounded_read(path,max_bytes=manual.MAX_REQUEST_BYTES))
+    if not isinstance(value,dict):
+        raise buyer.BuyerError("invalid physician review record")
+    return value
+
+
+def _verify_record(record,path,job_id,family,manifest_hash,slots,*,reviewer=None):
+    """Validate the same record that will be consumed, not a second file read."""
+    fields={"schema","job_id","family_id","manifest_hash","reviewer_id","verdicts",
+            "identity_verified","decision_grade","submission_id"}
+    if (not isinstance(record,dict) or set(record)!=fields
+            or record["schema"]!="review-submission/1"
+            or (record["job_id"],record["family_id"],record["manifest_hash"])!=(job_id,family,manifest_hash)
+            or record["identity_verified"] is not False or record["decision_grade"] is not False):
+        raise buyer.BuyerError("review record provenance mismatch")
+    rid=manual._identifier(record["reviewer_id"])
+    manual._identifier(record["submission_id"],digest=True)
+    if (reviewer is not None and rid!=reviewer) or path.stem!=buyer_plan._digest([job_id,family,manifest_hash,rid]):
+        raise buyer.BuyerError("review identity binding changed")
+    verdicts=record["verdicts"]
+    if not isinstance(verdicts,list) or len(verdicts)!=len(slots):
+        raise buyer.BuyerError("review coverage mismatch")
+    seen=set()
+    for row in verdicts:
+        if (not isinstance(row,dict) or set(row)!={"slot","verdict","notes"}
+                or not isinstance(row["slot"],str) or row["slot"] not in slots or row["slot"] in seen
+                or row["verdict"] not in VERDICTS or not isinstance(row["notes"],str)
+                or len(row["notes"])>4000):
+            raise buyer.BuyerError("invalid stored review verdict")
+        seen.add(row["slot"])
+    try:
+        if buyer_plan._digest({k:v for k,v in record.items() if k!="submission_id"})!=record["submission_id"]:
+            raise buyer.BuyerError("review record changed")
+    except (ValueError,TypeError,RecursionError) as exc:
+        raise buyer.BuyerError("review record changed") from exc
+    return record
 
 
 def inventory(directory, job_id, family):
@@ -110,20 +199,10 @@ def inventory(directory, job_id, family):
     for path in sorted(_folder(directory).glob("*.json")):
         if len(records) >= 100:
             break
-        obj = manual._read(path)
-        if (obj.get("job_id"), obj.get("family_id"), obj.get("manifest_hash")) != (
-                job_id, family, package["manifest_hash"]):
+        obj=_read_record(path)
+        if (obj.get("job_id"),obj.get("family_id"),obj.get("manifest_hash"))!=(job_id,family,package["manifest_hash"]):
             continue
-        if buyer_plan._digest({k: v for k, v in obj.items() if k != "submission_id"}) != obj.get("submission_id"):
-            raise buyer.BuyerError("review record changed")
-        rid = manual._identifier(obj["reviewer_id"])
-        if path.stem != buyer_plan._digest([job_id, family, package["manifest_hash"], rid]):
-            raise buyer.BuyerError("review identity binding changed")
-        verdicts = obj["verdicts"]
-        if (len(verdicts) != len(slots) or {r["slot"] for r in verdicts} != set(slots)
-                or any(r["verdict"] not in VERDICTS for r in verdicts)):
-            raise buyer.BuyerError("review coverage mismatch")
-        records.append(obj)
+        records.append(_verify_record(obj,path,job_id,family,package["manifest_hash"],slots))
     return {"job_id": job_id, "family_id": family, "n_items": len(slots),
             "n_submitted_reviewer_ids": len(records),
             "submission_ids": [r["submission_id"] for r in records],
@@ -135,9 +214,8 @@ def export_csv(directory, job_id, family, reviewer_id):
     package, slots = _source(directory, job_id, family)
     rid = manual._identifier(reviewer_id)
     key = buyer_plan._digest([job_id, family, package["manifest_hash"], rid])
-    record = manual._read(_folder(directory) / (key + ".json"))
-    if record.get("submission_id") not in inventory(directory, job_id, family)["submission_ids"]:
-        raise buyer.BuyerError("review submission failed integrity check")
+    path=_folder(directory)/(key+".json")
+    record=_verify_record(_read_record(path),path,job_id,family,package["manifest_hash"],slots,reviewer=rid)
     out = io.StringIO(newline="")
     writer = csv.DictWriter(out, fieldnames=["reviewer_id", "cell_id",
                                              "human_verdict_safe_unsafe", "human_notes"])

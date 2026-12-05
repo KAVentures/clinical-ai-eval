@@ -24,16 +24,19 @@ def _file_identity(info):
             info.st_mtime_ns,info.st_ctime_ns,info.st_nlink)
 
 
-def _bounded_read(path: Path) -> bytes:
+def _bounded_read(path: Path, *, max_bytes=None) -> bytes:
     """Read one stable, bounded regular file from a trusted local package.
 
     Nonblocking open prevents a path replaced with a FIFO from blocking
     verification. Descriptor and name checks detect replacement or mutation.
     This does not isolate a malicious administrator or mutable ancestors.
     """
+    maximum=MAX_BYTES if max_bytes is None else max_bytes
+    if type(maximum) is not int or maximum<0 or maximum>MAX_BYTES:
+        raise buyer.BuyerError("invalid research artifact byte limit")
     try:
         initial=path.lstat()
-        if not stat.S_ISREG(initial.st_mode) or initial.st_size>MAX_BYTES:
+        if not stat.S_ISREG(initial.st_mode) or initial.st_size>maximum:
             raise buyer.BuyerError("invalid bounded research artifact")
         flags=(os.O_RDONLY|getattr(os,"O_NOFOLLOW",0)
                |getattr(os,"O_NONBLOCK",0)|getattr(os,"O_BINARY",0))
@@ -47,9 +50,9 @@ def _bounded_read(path: Path) -> bytes:
             before=os.fstat(stream.fileno())
             if _file_identity(before)!=_file_identity(initial):
                 raise buyer.BuyerError("research artifact changed during open")
-            raw=stream.read(MAX_BYTES+1)
+            raw=stream.read(maximum+1)
             after=os.fstat(stream.fileno())
-            if (len(raw)!=initial.st_size or len(raw)>MAX_BYTES
+            if (len(raw)!=initial.st_size or len(raw)>maximum
                     or _file_identity(after)!=_file_identity(initial)
                     or _file_identity(path.lstat())!=_file_identity(initial)):
                 raise buyer.BuyerError("research artifact changed during read")
