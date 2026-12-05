@@ -300,6 +300,19 @@ def _manifest(path,expected_backup_id=None):
     return doc
 
 
+def _verify_workspace_bytes(workspace,doc):
+    """Match the exact declared roster and byte commitments before use."""
+    dirs,files=_inventory(workspace)
+    if dirs!=doc["directories"] or set(files)!=set(doc["files"]):
+        raise buyer.BuyerError("backup inventory changed")
+    for rel,info in files.items():
+        if _read_file(workspace/rel,info)!=doc["files"][rel]:
+            raise buyer.BuyerError("backup file changed")
+    if _inventory(workspace)!=(dirs,files):
+        raise buyer.BuyerError("backup inventory changed during verification")
+    return dirs,files
+
+
 def check(backup,*,expected_backup_id=None):
     """Check exact bytes and optionally require an independently retained ID."""
     root=_path(backup)
@@ -307,15 +320,14 @@ def check(backup,*,expected_backup_id=None):
     if {p.name for p in root.iterdir()}!={MANIFEST,"workspace"}:
         raise buyer.BuyerError("unexpected backup root inventory")
     workspace=root/"workspace"
-    dirs,files=_inventory(workspace)
-    if dirs!=doc["directories"] or set(files)!=set(doc["files"]):
-        raise buyer.BuyerError("backup inventory changed")
-    for rel,info in files.items():
-        if _read_file(workspace/rel,info)!=doc["files"][rel]:
-            raise buyer.BuyerError("backup file changed")
+    dirs,files=_verify_workspace_bytes(workspace,doc)
     buyer.load(workspace)
     _sqlite_check(workspace)
     _procurement_paths(workspace,Path(doc["source_root"]))
+    if (_inventory(workspace)!=(dirs,files)
+            or _manifest(root,doc["backup_id"])!=doc
+            or {p.name for p in root.iterdir()}!={MANIFEST,"workspace"}):
+        raise buyer.BuyerError("backup changed during verification")
     return {"backup_id":doc["backup_id"],"files":len(files),
             "bytes":sum(i[0] for i in files.values()),"integrity":"verified",
             "clinical_validity":"not_established"}
@@ -329,7 +341,7 @@ def create(directory,output,*,services_stopped=False):
     if _inside(root,dest) is not None or _inside(dest,root) is not None:
         raise buyer.BuyerError("backup destination must be outside workspace")
     dirs,files=_inventory(root)
-    _sqlite_check(root)
+    original_protected_checkpoint=_sqlite_check(root)
     _procurement_paths(root,root)
     dest.mkdir(mode=0o700)  # exclusive; never overwrite prior backup
     try:
@@ -343,9 +355,16 @@ def create(directory,output,*,services_stopped=False):
         for rel,info in files.items():
             if _read_file(root/rel,info)!=entries[rel]:
                 raise buyer.BuyerError("workspace content changed during checkpoint")
-        _sqlite_check(root)
+        if _sqlite_check(root)!=original_protected_checkpoint:
+            raise buyer.BuyerError("protected metadata checkpoint changed during backup")
+        if _inventory(root)!=(dirs,files):
+            raise buyer.BuyerError("workspace inventory changed during checkpoint")
         doc={"schema":SCHEMA,"source_root":str(root),"directories":dirs,"files":entries}
         doc["backup_id"]=buyer_plan._digest(doc)
+        # Independently read back the copy before publishing the manifest.
+        _verify_workspace_bytes(workspace,doc)
+        if _sqlite_check(workspace)!=original_protected_checkpoint:
+            raise buyer.BuyerError("copied protected metadata checkpoint differs")
         # The manifest is published last. Incomplete backups cannot verify.
         buyer._write_json(dest/MANIFEST,doc,create=True)
         return check(dest,expected_backup_id=doc["backup_id"])
@@ -378,6 +397,11 @@ def restore(backup,destination,*,services_stopped=False,expected_backup_id=None)
                 raise buyer.BuyerError("backup changed during restore")
         if check(root,expected_backup_id=doc["backup_id"])["backup_id"]!=doc["backup_id"]:
             raise buyer.BuyerError("backup changed during restore")
+        # Verify the actual copied bytes, not just the input stream's hash,
+        # before any relocation, revocation or authorized state mutation.
+        _verify_workspace_bytes(stage,doc)
+        if _sqlite_check(stage)!=original_protected_checkpoint:
+            raise buyer.BuyerError("copied protected metadata checkpoint differs")
         relocation=_procurement_paths(stage,Path(doc["source_root"]))
         if relocation is not None:
             from . import procurement_workflow as pw

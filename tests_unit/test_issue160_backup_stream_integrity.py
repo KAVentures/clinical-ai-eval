@@ -187,3 +187,121 @@ def test_destination_symlink_is_never_followed(source, tmp_path, existing):
     assert outside.exists() is existing
     if existing:
         assert outside.read_bytes() == b"untouched"
+
+
+@pytest.fixture
+def workspace(tmp_path):
+    root = tmp_path / "workspace"
+    buyer.init(root, "Synthetic institution", "Decision support", "ED", "SE")
+    (root / "synthetic.bin").write_bytes(b"fixture bytes")
+    return root
+
+
+def corrupt_copy(monkeypatch, directory_name):
+    original = backup._read_file
+    changed = []
+
+    def copy_then_corrupt(source, pin, target=None):
+        receipt = original(source, pin, target)
+        if target is not None and directory_name in target.parts and target.name == "synthetic.bin":
+            target.write_bytes(b"X" * pin[0])
+            changed.append(target)
+        return receipt
+
+    monkeypatch.setattr(backup, "_read_file", copy_then_corrupt)
+    return changed
+
+
+def test_create_does_not_publish_manifest_for_corrupted_destination(workspace, tmp_path, monkeypatch):
+    destination = tmp_path / "checkpoint"
+    changed = corrupt_copy(monkeypatch, "checkpoint")
+    published = []
+    original = buyer._write_json
+
+    def observe(path, *args, **kwargs):
+        if path.name == backup.MANIFEST:
+            published.append(path)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(buyer, "_write_json", observe)
+    with pytest.raises(buyer.BuyerError, match="backup file changed"):
+        backup.create(workspace, destination, services_stopped=True)
+    assert len(changed) == 1
+    assert not published
+    assert not destination.exists()
+    assert (workspace / "synthetic.bin").read_bytes() == b"fixture bytes"
+
+
+def test_restore_refuses_corrupted_stage_before_relocation(workspace, tmp_path, monkeypatch):
+    checkpoint = tmp_path / "checkpoint"
+    receipt = backup.create(workspace, checkpoint, services_stopped=True)
+    destination = tmp_path / "restored"
+    changed = corrupt_copy(monkeypatch, ".restore-staging")
+    original = backup._procurement_paths
+
+    def observe(root, source_root):
+        if ".restore-staging" in root.parts:
+            raise AssertionError("corrupted stage reached relocation")
+        return original(root, source_root)
+
+    monkeypatch.setattr(backup, "_procurement_paths", observe)
+    with pytest.raises(buyer.BuyerError, match="backup file changed"):
+        backup.restore(checkpoint, destination, services_stopped=True,
+                       expected_backup_id=receipt["backup_id"])
+    assert len(changed) == 1
+    assert not destination.exists()
+    assert backup.check(checkpoint, expected_backup_id=receipt["backup_id"]) == receipt
+
+
+def test_create_refuses_changed_protected_checkpoint(workspace, tmp_path, monkeypatch):
+    destination = tmp_path / "checkpoint"
+    seen = []
+
+    def different(root):
+        seen.append(root)
+        return {"synthetic": len(seen)}
+
+    monkeypatch.setattr(backup, "_sqlite_check", different)
+    with pytest.raises(buyer.BuyerError, match="protected metadata checkpoint changed during backup"):
+        backup.create(workspace, destination, services_stopped=True)
+    assert seen == [workspace, workspace]
+    assert not destination.exists()
+
+
+def test_create_refuses_mismatching_copied_protected_checkpoint(workspace, tmp_path, monkeypatch):
+    destination = tmp_path / "checkpoint"
+
+    def different(root):
+        return {"synthetic": "copied" if root == destination / "workspace" else "original"}
+
+    monkeypatch.setattr(backup, "_sqlite_check", different)
+    with pytest.raises(buyer.BuyerError, match="copied protected metadata checkpoint differs"):
+        backup.create(workspace, destination, services_stopped=True)
+    assert not destination.exists()
+
+
+def test_verify_refuses_new_file_during_semantic_inspection(workspace, tmp_path, monkeypatch):
+    checkpoint = tmp_path / "checkpoint"
+    receipt = backup.create(workspace, checkpoint, services_stopped=True)
+    original = backup._sqlite_check
+
+    def mutate(root):
+        result = original(root)
+        (root / "late-file").write_bytes(b"unexpected")
+        return result
+
+    monkeypatch.setattr(backup, "_sqlite_check", mutate)
+    with pytest.raises(buyer.BuyerError, match="backup changed during verification"):
+        backup.check(checkpoint, expected_backup_id=receipt["backup_id"])
+
+
+def test_restore_detects_same_size_corruption_without_source_mutation(workspace, tmp_path, monkeypatch):
+    checkpoint = tmp_path / "checkpoint"
+    receipt = backup.create(workspace, checkpoint, services_stopped=True)
+    destination = tmp_path / "restored"
+    changed = corrupt_copy(monkeypatch, ".restore-staging")
+    with pytest.raises(buyer.BuyerError):
+        backup.restore(checkpoint, destination, services_stopped=True)
+    assert len(changed) == 1
+    assert not destination.exists()
+    assert backup.check(checkpoint) == receipt
