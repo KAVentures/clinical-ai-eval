@@ -126,5 +126,79 @@ class RetentionTests(unittest.TestCase):
             retention.preview(self.root)
 
 
+class TransactionalRetentionTests(unittest.TestCase):
+    setUp=RetentionTests.setUp
+    fixture=RetentionTests.fixture
+    spec=RetentionTests.spec
+    approve=RetentionTests.approve
+    record=RetentionTests.record
+    preview=RetentionTests.preview
+    apply=RetentionTests.apply
+    request=RetentionTests.request
+    post=RetentionTests.post
+
+    def test_native_audit_side_effect_rolls_back_all_maintenance(self):
+        self.fixture()
+        ident,_=self.record()
+        self.approve()
+        now=int(time.time())
+        with access.db(self.root) as conn:
+            conn.execute("INSERT INTO sessions VALUES(?,?,?,?)",("expired","admin","fixture",now-100))
+            conn.execute("INSERT INTO failures VALUES(?,?)",("old",now-3*86400))
+            conn.execute("""CREATE TRIGGER fixture_corrupt_native AFTER DELETE ON failures
+              BEGIN INSERT INTO audit(at,actor,action,object_id,outcome)
+              VALUES(1,'local-admin','protected-native-audit-freeze',
+                     'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','ok'); END""")
+        doc=self.preview()
+        with self.assertRaises(access.AccessDenied):
+            self.apply(doc)
+        with access.db(self.root) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM sessions WHERE digest='expired'").fetchone()[0],1)
+            self.assertEqual(conn.execute("SELECT count(*) FROM failures WHERE user_key='old'").fetchone()[0],1)
+            self.assertEqual(conn.execute("SELECT count(*) FROM synthetic_fhir_reports WHERE id=?",(ident,)).fetchone()[0],1)
+            self.assertEqual(conn.execute("SELECT count(*) FROM synthetic_fhir_retention_tombstones").fetchone()[0],0)
+            self.assertEqual(conn.execute("SELECT count(*) FROM audit WHERE action='retention-maintenance-applied'").fetchone()[0],0)
+            self.assertEqual(conn.execute("SELECT count(*) FROM audit WHERE action='protected-native-audit-freeze'").fetchone()[0],0)
+            conn.execute("DROP TRIGGER fixture_corrupt_native")
+        self.assertEqual(self.apply(doc)["synthetic_rehearsals_removed"],[ident])
+
+    def test_ignored_authentication_delete_cannot_report_success(self):
+        self.fixture()
+        self.approve()
+        now=int(time.time())
+        with access.db(self.root) as conn:
+            conn.execute("INSERT INTO sessions VALUES(?,?,?,?)",("expired","admin","fixture",now-100))
+            conn.execute("INSERT INTO failures VALUES(?,?)",("old",now-3*86400))
+            conn.execute("""CREATE TRIGGER fixture_ignore_failure BEFORE DELETE ON failures
+              BEGIN SELECT RAISE(IGNORE); END""")
+        doc=self.preview()
+        with self.assertRaisesRegex(access.AccessDenied,"obsolete login failure changed"):
+            self.apply(doc)
+        with access.db(self.root) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM sessions WHERE digest='expired'").fetchone()[0],1)
+            self.assertEqual(conn.execute("SELECT count(*) FROM failures WHERE user_key='old'").fetchone()[0],1)
+            conn.execute("DROP TRIGGER fixture_ignore_failure")
+        self.assertEqual(self.apply(doc)["obsolete_login_failures_removed"],1)
+
+    def test_new_export_reference_during_maintenance_is_rolled_back(self):
+        self.fixture()
+        ident,_=self.record()
+        self.approve(synthetic_fhir_retention_days=None)
+        now=int(time.time())
+        with access.db(self.root) as conn:
+            conn.execute("INSERT INTO failures VALUES(?,?)",("old",now-3*86400))
+            conn.execute("""CREATE TRIGGER fixture_add_reference AFTER DELETE ON failures
+              BEGIN INSERT INTO audit(at,actor,action,object_id,outcome)
+              SELECT 1,'local-admin','synthetic-fhir-evidence-exported',id,'ok'
+              FROM synthetic_fhir_reports; END""")
+        doc=self.preview()
+        with self.assertRaisesRegex(access.AccessDenied,"protected evidence changed"):
+            self.apply(doc)
+        with access.db(self.root) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM failures WHERE user_key='old'").fetchone()[0],1)
+            self.assertEqual(conn.execute("SELECT count(*) FROM audit WHERE action='synthetic-fhir-evidence-exported' AND object_id=?",(ident,)).fetchone()[0],0)
+            self.assertEqual(conn.execute("SELECT count(*) FROM synthetic_fhir_reports WHERE id=?",(ident,)).fetchone()[0],1)
+
+
 if __name__=="__main__":
     unittest.main()

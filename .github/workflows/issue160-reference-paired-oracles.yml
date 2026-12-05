@@ -23,6 +23,8 @@ on:
       - caeval/oversight_study_ledger.py
       - tests_unit/test_issue160_backup_stream_integrity.py
       - tests_unit/test_institution_backup.py
+      - tests_unit/test_institution_retention.py
+      - caeval/institution_retention.py
       - caeval/institution_backup.py
       - tests_unit/test_issue160_inventory_snapshot.py
       - caeval/oversight_inventory_snapshot.py
@@ -79,6 +81,7 @@ jobs:
             tests_unit/test_oversight_native_audit.py \
             tests_unit/test_issue160_backup_stream_integrity.py \
             tests_unit/test_institution_backup.py \
+            tests_unit/test_institution_retention.py \
             tests_unit/test_issue160_inventory_snapshot.py \
             tests_unit/test_issue160_protected_json_ingress.py \
             tests_unit/test_issue160_atomic_evidence_publication.py \

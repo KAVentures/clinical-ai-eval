@@ -173,6 +173,9 @@ def view(directory,actor):
     with access.db(directory) as conn:
         _admin(conn,actor)
         _schema(conn)
+        if not conn.in_transaction:
+            conn.execute("BEGIN")
+        _admin(conn,actor)
         history=_policies(conn)
         inventory=_protected_replay_inventory(conn)["payload"]
         audit_inventory=_protected_audit_inventory(conn)["payload"]
@@ -287,6 +290,44 @@ def _preview(directory,conn,as_of):
     return {**material,"digest":buyer_plan._digest(material)},sessions,failures
 
 
+def _maintenance_protected_checkpoint(conn):
+    """Reuse the canonical native verifier; never infer clinical authority."""
+    from . import oversight_native_inventory_checkpoint as native
+    try:
+        return native.inspect_connection(conn)
+    except ValueError as exc:
+        raise access.AccessDenied("protected metadata integrity failure; refuse maintenance") from exc
+
+
+def _maintenance_state(directory,conn):
+    """Capture validated evidence that maintenance is not permitted to change.
+
+    The native checkpoint binds protected ledgers. Committee/export/unified
+    FHIR references, complete policy history and every retained synthetic
+    report are separately checked because they are not all native ledgers.
+    """
+    refs=_protected(conn)
+    history=_policies(conn)
+    reports={}
+    for row in conn.execute("SELECT * FROM synthetic_fhir_reports ORDER BY id"):
+        fhir._read(directory,conn,row)
+        reports[row["id"]]=buyer_plan._digest([row["id"],row["plan_id"],
+                                               row["payload"],row["audit_seq"]])
+    return {"native":_maintenance_protected_checkpoint(conn),
+            "references":refs,"policies":history,"reports":reports}
+
+
+def _verify_maintenance_state(directory,conn,before,deleted):
+    after=_maintenance_state(directory,conn)
+    expected_reports={key:value for key,value in before["reports"].items()
+                      if key not in deleted}
+    if (after["native"]!=before["native"]
+            or after["references"]!=before["references"]
+            or after["policies"]!=before["policies"]
+            or after["reports"]!=expected_reports):
+        _fail("protected evidence changed during maintenance; transaction refused")
+
+
 def _offline(directory,services_stopped):
     if services_stopped is not True:
         _fail("explicit confirmation that all services, workers and CLI writers are stopped required")
@@ -299,6 +340,8 @@ def preview(directory,*,services_stopped=False,as_of=None):
     _offline(directory,services_stopped)
     with access.db(directory) as conn:
         _schema(conn)
+        if not conn.in_transaction:
+            conn.execute("BEGIN")
         return _preview(directory,conn,int(time.time()) if as_of is None else as_of)[0]
 
 
@@ -313,11 +356,14 @@ def apply(directory,as_of,approved_digest,*,services_stopped=False,confirmed=Fal
         doc,sessions,failures=_preview(directory,conn,as_of)
         if doc["digest"]!=approved_digest:
             _fail("maintenance inventory or policy changed; create a new preview")
+        before=_maintenance_state(directory,conn)
         conn.execute("PRAGMA secure_delete=ON")
         for digest in sessions:
-            conn.execute("DELETE FROM sessions WHERE digest=?",(digest,))
+            if conn.execute("DELETE FROM sessions WHERE digest=?",(digest,)).rowcount!=1:
+                _fail("expired session changed during maintenance")
         for rowid,_,_ in failures:
-            conn.execute("DELETE FROM failures WHERE rowid=?",(rowid,))
+            if conn.execute("DELETE FROM failures WHERE rowid=?",(rowid,)).rowcount!=1:
+                _fail("obsolete login failure changed during maintenance")
         for row in doc["synthetic_rehearsals_to_delete"]:
             ident=row["id"]
             access._audit(conn,"local-admin","synthetic-fhir-retention-deleted",ident)
@@ -328,6 +374,8 @@ def apply(directory,as_of,approved_digest,*,services_stopped=False,confirmed=Fal
                 _fail("synthetic record changed during maintenance")
         fhir._check_inventory(conn)
         access._audit(conn,"local-admin","retention-maintenance-applied",doc["digest"])
+        _verify_maintenance_state(directory,conn,before,
+                                  {r["id"] for r in doc["synthetic_rehearsals_to_delete"]})
         return {"status":"maintenance_applied","preview_digest":doc["digest"],
             "expired_sessions_removed":len(sessions),"obsolete_login_failures_removed":len(failures),
             "synthetic_rehearsals_removed":[r["id"] for r in doc["synthetic_rehearsals_to_delete"]],
