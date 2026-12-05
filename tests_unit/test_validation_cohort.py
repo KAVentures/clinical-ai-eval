@@ -200,6 +200,47 @@ class CohortTests(unittest.TestCase):
                     db.execute("DROP TRIGGER fixture_fault")
         self.assertEqual(c.freeze(*args,p["digest"],panel_id="mock",confirmed=True),p["cohort"]["id"])
 
+    def test_cohort_capture_checks_exact_pack_and_generated_prompt_material(self):
+        admin,p,ident,path=self._controlled()
+        d=p["cohort"]
+        args=(self.root,d["plan_id"],d["pack_id"],d["family_id"],d["reviewers"],d["validity_reviewer"])
+        original=manual._pack
+        calls=[]
+        def changed(directory,pack_id):
+            cases,descriptor=original(directory,pack_id)
+            calls.append(1)
+            if len(calls)==2:
+                return cases,{**descriptor,"content_hash":"changed"}
+            return cases,descriptor
+        with patch.object(manual,"_pack",side_effect=changed):
+            with self.assertRaisesRegex(manual.buyer.BuyerError,"pack changed"):
+                c._material(*args,panel_id="mock")
+        self.assertEqual(len(calls),2)
+        original_generate=c.pipeline.generate_responses
+        def change_prompt(callback,family,cases):
+            rows=original_generate(callback,family,cases)
+            # Exchange building consumes its callback, not these returned
+            # rows; the prospective denominator must still match prompts.
+            return [{**row,"input_text":row["input_text"]+" altered"} for row in rows]
+        with patch.object(c.pipeline,"generate_responses",side_effect=change_prompt):
+            with self.assertRaisesRegex(manual.buyer.BuyerError,"prompts differ"):
+                c._material(*args,panel_id="mock")
+
+    def test_cohort_storage_rejects_malformed_and_oversized_payloads(self):
+        admin,p,ident,path=self._controlled()
+        with access.db(self.root) as db:
+            original=db.execute("SELECT payload FROM validation_cohorts WHERE id=?",(ident,)).fetchone()[0]
+        for expression in ("X'FF'","CAST(X'FF' AS TEXT)","CAST(zeroblob(10000000) AS TEXT)","'[]'"):
+            with self.subTest(expression=expression):
+                with access.db(self.root) as db:
+                    db.execute("UPDATE validation_cohorts SET payload="+expression+" WHERE id=?",(ident,))
+                with self.assertRaisesRegex(access.AccessDenied,"cohort payload"):
+                    with access.db(self.root) as db:
+                        c._read(db,ident)
+        with access.db(self.root) as db:
+            db.execute("UPDATE validation_cohorts SET payload=? WHERE id=?",(original,ident))
+            self.assertEqual(c._read(db,ident),p["cohort"])
+
     def test_controlled_collection_and_no_substitution(self):
         from caeval import buyer_connector as connector
         admin,p,ident,path=self._controlled()

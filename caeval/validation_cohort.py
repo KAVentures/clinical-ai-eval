@@ -55,7 +55,7 @@ def _actor(c,actor,*roles):
 
 
 def _event(c,action,prefix,expected=None):
-    rows=c.execute("SELECT seq,actor,object_id FROM audit WHERE action=? AND outcome='ok' AND substr(object_id,1,?)=?",
+    rows=c.execute("SELECT seq,actor,object_id FROM audit WHERE action=? AND outcome='ok' AND substr(object_id,1,?)=? LIMIT 2",
                    (action,len(prefix),prefix)).fetchall()
     if expected is None:
         if rows:raise access.AccessDenied("audited validation record missing")
@@ -94,13 +94,18 @@ def _material(directory,plan_id,pack_id,family,reviewers,validity_reviewer,*,pan
     if family not in exchange["family_ids"]:
         raise buyer.BuyerError("choose a runnable canonical text family")
     reviewers,validity_reviewer=formal._roster(reviewers,validity_reviewer)
-    cases,_=manual._pack(directory,pack_id)
+    cases,descriptor=manual._pack(directory,pack_id)
+    if (descriptor["content_hash"]!=exchange["pack_content_hash"]
+            or descriptor.get("review_status")!=exchange["pack_review_status_recorded"]):
+        raise buyer.BuyerError("case pack changed during prospective cohort capture")
     rows=pipeline.generate_responses(lambda _: "(placeholder)",pipeline.load_family(family),cases)
     ids=sorted(r["cell_id"] for r in rows if r["kind"]=="variant")
     if not 1<=len(ids)<=MAX_ITEMS or len(ids)!=len(set(ids)):
         raise buyer.BuyerError("invalid or oversized full variant cohort")
-    if set(r["cell_id"] for r in rows)!={k for k,v in exchange["slots"].items() if family in v["families"]}:
-        raise buyer.BuyerError("generated family differs from exchange")
+    expected={k:v["prompt"] for k,v in exchange["slots"].items() if family in v["families"]}
+    actual={r["cell_id"]:r["input_text"] for r in rows}
+    if len(actual)!=len(rows) or plans._canonical(actual)!=plans._canonical(expected):
+        raise buyer.BuyerError("generated family prompts differ from exchange")
     raw,panel=assessment._panel(directory,panel_id)
     definitions={rel:manifest.hash_file(manifest.definition_file(rel))
                  for rel in (*manifest.DEFINITION_SOURCES,*manifest.EXECUTOR_DEFINITION_SOURCES["generic_paired_text"])}
@@ -125,14 +130,34 @@ def _material(directory,plan_id,pack_id,family,reviewers,validity_reviewer,*,pan
     return d
 
 
+# Reject oversized TEXT and malformed BLOB storage before materializing
+# the payload in Python. Keep the existing manual exchange byte ceiling.
+_PAYLOAD="""CASE WHEN typeof(payload)='text'
+    AND length(CAST(payload AS BLOB)) BETWEEN 1 AND ?
+    THEN CAST(payload AS BLOB) END AS payload"""
+
+
+def _decode_payload(raw):
+    try:
+        if not isinstance(raw,bytes):
+            raise ValueError("invalid cohort payload storage")
+        value=manual._parse(raw)
+        if not isinstance(value,dict):
+            raise ValueError("invalid cohort payload object")
+        return value
+    except (ValueError,TypeError,RecursionError) as exc:
+        raise access.AccessDenied("invalid or oversized cohort payload") from exc
+
+
 def _read(c,ident):
     manual._identifier(ident,digest=True)
-    r=c.execute("SELECT * FROM validation_cohorts WHERE id=?",(ident,)).fetchone()
+    r=c.execute("SELECT id,digest,audit_seq,"+_PAYLOAD+" FROM validation_cohorts WHERE id=?",
+                (manual.MAX_REQUEST_BYTES,ident)).fetchone()
     if not r:
         _event(c,EVENT,ident+":")
         return None
-    d=manual._parse(r["payload"].encode())
-    if d["id"]!=ident or plans._digest(d)!=r["digest"]:
+    d=_decode_payload(r["payload"])
+    if d.get("id")!=ident or plans._digest(d)!=r["digest"]:
         raise access.AccessDenied("cohort content changed")
     _event(c,EVENT,ident+":",(r["audit_seq"],r["digest"]))
     return d
@@ -188,7 +213,7 @@ def _collection_id(d):
 
 def _collection_event(c,d,action,*,required=True):
     prefix=d["id"]+":"
-    rows=c.execute("SELECT seq,actor,object_id FROM audit WHERE action=? AND outcome='ok' AND substr(object_id,1,?)=?",
+    rows=c.execute("SELECT seq,actor,object_id FROM audit WHERE action=? AND outcome='ok' AND substr(object_id,1,?)=? LIMIT 2",
                    (action,len(prefix),prefix)).fetchall()
     if len(rows)>1 or (required and not rows):
         raise access.AccessDenied("missing or ambiguous collection audit")
@@ -497,7 +522,9 @@ def _answers(req,rows):
     expected={r["slot"] for r in req["items"]}
     seen=set()
     for r in rows:
-        if not isinstance(r,dict) or set(r)!={"slot",*fields} or r["slot"] not in expected or r["slot"] in seen or any(r[k] not in allowed for k in fields):
+        if (not isinstance(r,dict) or set(r)!={"slot",*fields}
+                or not isinstance(r["slot"],str) or r["slot"] not in expected or r["slot"] in seen
+                or any(not isinstance(r[k],str) or r[k] not in allowed for k in fields)):
             raise access.AccessDenied("invalid review answer")
         seen.add(r["slot"])
     return sorted(rows,key=lambda r:r["slot"])
@@ -505,13 +532,17 @@ def _answers(req,rows):
 
 def _review(c,d,link,responses,rid):
     prefix=d["id"]+":"+rid+":"
-    r=c.execute("SELECT * FROM validation_cohort_reviews WHERE cohort=? AND reviewer=?",(d["id"],rid)).fetchone()
+    r=c.execute("SELECT cohort,reviewer,digest,audit_seq,"+_PAYLOAD+
+                " FROM validation_cohort_reviews WHERE cohort=? AND reviewer=?",
+                (manual.MAX_REQUEST_BYTES,d["id"],rid)).fetchone()
     if not r:
         _event(c,SUBMIT,prefix)
         return None
-    payload=manual._parse(r["payload"].encode())
+    payload=_decode_payload(r["payload"])
     req,_=_packet(d,link,responses,rid)
-    if (payload["request_digest"]!=plans._digest(req) or payload["answers"]!=_answers(req,payload["answers"]) or plans._digest(payload)!=r["digest"]):
+    if (set(payload)!={"request_digest","answers"} or payload["request_digest"]!=plans._digest(req)
+            or plans._canonical(payload["answers"])!=plans._canonical(_answers(req,payload["answers"]))
+            or plans._digest(payload)!=r["digest"]):
         raise access.AccessDenied("review binding changed")
     _event(c,SUBMIT,prefix,(r["audit_seq"],r["digest"],rid))
     return payload,r["digest"]
