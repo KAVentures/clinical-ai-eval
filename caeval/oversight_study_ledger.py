@@ -333,16 +333,22 @@ def _validate_schema(conn):
     An externally pinned event chain establishes logical history, not the
     safety of an arbitrarily altered physical database schema.
     """
+    # Only comparison booleans cross the SQL boundary; an unexpected
+    # object can have arbitrarily large SQL text or a long identifier.
+    # Two rows suffice to distinguish the one expected application object
+    # from any surplus, without materializing the full schema roster.
     schema = conn.execute(
-        "SELECT type,name,tbl_name,sql FROM sqlite_master"
-        " WHERE substr(lower(name),1,7) <> 'sqlite_' ORDER BY type,name"
+        "SELECT type='table' AND name='events',"
+        " tbl_name='events' AND sql=? FROM sqlite_master"
+        " WHERE substr(lower(name),1,7) <> 'sqlite_' LIMIT 2",
+        (EVENTS_DDL,)
     ).fetchall()
-    require([(r[0], r[1]) for r in schema] == [("table", "events")],
+    require(len(schema) == 1 and schema[0][0] == 1,
             "unexpected study database schema objects")
     # The version is deliberately coupled to the native DDL. Other SQL
     # layouts, including lookalike tables with authentic copied rows, are
     # not a native version-1 database and must not accept further writes.
-    require(schema[0][2:] == ("events", EVENTS_DDL),
+    require(schema[0][1] == 1,
             "unsupported study database event table definition")
     columns = conn.execute("PRAGMA table_xinfo(events)").fetchall()
     require(columns == [
@@ -399,6 +405,7 @@ def _events(conn):
         conn, "standalone", max_events=MAX_EVENTS,
         max_event_bytes=MAX_EVENT_BYTES, max_history_bytes=MAX_LEDGER_BYTES,
         decode=_load, require=require)
+
 
 def _insert(conn, event):
     raw = _bytes(event)
