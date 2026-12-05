@@ -399,6 +399,82 @@ def create(directory,output,*,services_stopped=False):
         raise
 
 
+# Fixed predicates for the authority that restore already promises to revoke.
+# No private credentials or tokens need to cross the SQLite boundary.
+_RESTORE_AUTHORITY_CHECKS=(
+    ("sessions","1","restored sessions remain"),
+    ("federated_sessions","1","restored federated sessions remain"),
+    ("agent_grants","typeof(revoked)!='integer' OR revoked IS NOT 1",
+     "restored agent grants remain active"),
+    ("evaluator_service_grants","typeof(revoked)!='integer' OR revoked IS NOT 1",
+     "restored evaluator service grants remain active"),
+    ("lifecycle_ingestion_grants","typeof(revoked_seq)!='integer' OR revoked_seq<=0",
+     "restored monitoring ingestion grants remain active"),
+    ("monitoring_schedules","typeof(enabled)!='integer' OR enabled IS NOT 0",
+     "restored monitoring schedules remain enabled"),
+    ("research_collections","state IN ('queued','running')",
+     "restored research collections remain active"),
+)
+
+
+def _verify_restored_authority(conn,tables,queued_studies):
+    """Fail closed before publication if any promised revocation failed."""
+    for table,predicate,message in _RESTORE_AUTHORITY_CHECKS:
+        if table in tables and conn.execute(
+                "SELECT 1 FROM "+table+" WHERE "+predicate+" LIMIT 1").fetchone():
+            raise buyer.BuyerError(message)
+    for study in queued_studies:
+        row=conn.execute("SELECT state FROM research_studies WHERE id=?",(study,)).fetchone()
+        if row is None or row[0]!="collection_cancelled":
+            raise buyer.BuyerError("restored research collection study was not cancelled")
+    if conn.execute("PRAGMA foreign_key_check").fetchone():
+        raise buyer.BuyerError("restored access store has foreign key integrity failures")
+
+
+def _restore_audit(conn,access,action,object_id):
+    """Require each newly appended audit entry to bind the intended action."""
+    previous=conn.execute("SELECT coalesce(max(seq),0) FROM audit").fetchone()[0]
+    access._audit(conn,"local-admin",action,object_id)
+    row=conn.execute("SELECT seq,actor,action,object_id,outcome FROM audit"
+                     " WHERE seq=last_insert_rowid()").fetchone()
+    if (row is None or row[0]<=previous
+            or tuple(row)[1:]!=("local-admin",action,object_id,"ok")):
+        raise buyer.BuyerError("restore audit append differs from intended operation")
+
+
+def _restore_access_authority(conn,access,backup_id):
+    """Perform and verify the stopped-workspace authority transition."""
+    # Reserve the write transaction before capturing the original roster.
+    # This database lives in the unpublished private restore staging root.
+    conn.execute("BEGIN IMMEDIATE")
+    names=tuple(table for table,_,_ in _RESTORE_AUTHORITY_CHECKS)+("research_studies",)
+    tables={r[0] for r in conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ("+
+        ",".join("?" for _ in names)+")",names)}
+    queued_studies=[]
+    if "research_collections" in tables:
+        queued_studies=[r[0] for r in conn.execute(
+            "SELECT DISTINCT study FROM research_collections WHERE state='queued' ORDER BY study")]
+    conn.execute("DELETE FROM sessions")
+    # Restore is a new trust boundary: preserve history, not live grants.
+    if "agent_grants" in tables:
+        conn.execute("UPDATE agent_grants SET revoked=1")
+    if "evaluator_service_grants" in tables:
+        grants=conn.execute("SELECT id FROM evaluator_service_grants WHERE revoked=0").fetchall()
+        conn.execute("UPDATE evaluator_service_grants SET revoked=1")
+        for grant in grants:
+            _restore_audit(conn,access,"evaluator-service-grant-revoked",grant["id"])
+    from . import monitor_ingestion
+    monitor_ingestion.revoke_restored_grants(conn)
+    if "monitoring_schedules" in tables:
+        conn.execute("UPDATE monitoring_schedules SET enabled=0")
+    if "research_collections" in tables:
+        conn.execute("UPDATE research_studies SET state='collection_cancelled' WHERE id IN (SELECT study FROM research_collections WHERE state='queued')")
+        conn.execute("UPDATE research_collections SET state='cancelled' WHERE state='queued'")
+    _restore_audit(conn,access,"workspace-restored",backup_id)
+    _verify_restored_authority(conn,tables,queued_studies)
+
+
 def restore(backup,destination,*,services_stopped=False,expected_backup_id=None):
     if services_stopped is not True:
         raise buyer.BuyerError("explicit confirmation of stopped services and workers required")
@@ -436,26 +512,7 @@ def restore(backup,destination,*,services_stopped=False,expected_backup_id=None)
         if db.is_file():
             from . import institution_access as access
             with access.db(stage) as conn:
-                conn.execute("DELETE FROM sessions")
-                # Restore is a new trust boundary: revoke restored bearer
-                # grants and disable automatic recurring execution approvals.
-                # Preserve records and history, not live authorization.
-                tables={r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-                if "agent_grants" in tables:
-                    conn.execute("UPDATE agent_grants SET revoked=1")
-                if "evaluator_service_grants" in tables:
-                    grants=conn.execute("SELECT id FROM evaluator_service_grants WHERE revoked=0").fetchall()
-                    conn.execute("UPDATE evaluator_service_grants SET revoked=1")
-                    for grant in grants:
-                        access._audit(conn,"local-admin","evaluator-service-grant-revoked",grant["id"])
-                from . import monitor_ingestion
-                monitor_ingestion.revoke_restored_grants(conn)
-                if "monitoring_schedules" in tables:
-                    conn.execute("UPDATE monitoring_schedules SET enabled=0")
-                if "research_collections" in tables:
-                    conn.execute("UPDATE research_studies SET state='collection_cancelled' WHERE id IN (SELECT study FROM research_collections WHERE state='queued')")
-                    conn.execute("UPDATE research_collections SET state='cancelled' WHERE state='queued'")
-                access._audit(conn,"local-admin","workspace-restored",doc["backup_id"])
+                _restore_access_authority(conn,access,doc["backup_id"])
         if _sqlite_check(stage)!=original_protected_checkpoint:
             raise buyer.BuyerError("protected metadata checkpoint changed during restore")
         buyer.load(stage)

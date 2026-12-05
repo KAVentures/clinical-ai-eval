@@ -135,5 +135,109 @@ class BackupTests(unittest.TestCase):
             self.create()
 
 
+class RestoreAuthorityTests(unittest.TestCase):
+    setUp=BackupTests.setUp
+    create=BackupTests.create
+    def test_ignored_session_revocation_prevents_restore_publication(self):
+        access.provision(self.root,"operator","operator","Synthetic test password!")
+        old=access.login(self.root,"operator","Synthetic test password!")
+        with access.db(self.root) as conn:
+            conn.execute("""CREATE TRIGGER fixture_preserve_session BEFORE DELETE ON sessions
+              BEGIN SELECT RAISE(IGNORE); END""")
+        out=self.create()
+        with self.assertRaisesRegex(buyer.BuyerError,"restored sessions remain"):
+            backup.restore(self.destination,self.restored,services_stopped=True,
+                           expected_backup_id=out["backup_id"])
+        self.assertFalse(self.restored.exists())
+        self.assertEqual(backup.check(self.destination),out)
+        self.assertEqual(access.session(self.root,old)["user_id"],"operator")
+
+    def test_ignored_restore_audit_prevents_publication(self):
+        access.provision(self.root,"operator","operator","Synthetic test password!")
+        old=access.login(self.root,"operator","Synthetic test password!")
+        with access.db(self.root) as conn:
+            conn.execute("""CREATE TRIGGER fixture_ignore_restore_audit BEFORE INSERT ON audit
+              WHEN NEW.action='workspace-restored' BEGIN SELECT RAISE(IGNORE); END""")
+        out=self.create()
+        with self.assertRaisesRegex(buyer.BuyerError,"restore audit append"):
+            backup.restore(self.destination,self.restored,services_stopped=True)
+        self.assertFalse(self.restored.exists())
+        self.assertEqual(backup.check(self.destination),out)
+        self.assertEqual(access.session(self.root,old)["user_id"],"operator")
+
+    def test_ignored_evaluator_service_grant_revocation_prevents_publication(self):
+        from caeval import evaluator_service
+        access.provision(self.root,"operator","operator","Synthetic test password!")
+        with access.db(self.root) as conn:
+            evaluator_service._schema(conn)
+            conn.execute("INSERT INTO evaluator_service_grants VALUES(?,?,?,?,?,?)",
+                         ("a"*64,"b"*64,"operator","c"*64,9999999999,0))
+            conn.execute("""CREATE TRIGGER fixture_preserve_evaluator_grant
+              BEFORE UPDATE OF revoked ON evaluator_service_grants
+              BEGIN SELECT RAISE(IGNORE); END""")
+        out=self.create()
+        with self.assertRaisesRegex(buyer.BuyerError,"evaluator service grants remain"):
+            backup.restore(self.destination,self.restored,services_stopped=True)
+        self.assertFalse(self.restored.exists())
+        self.assertEqual(backup.check(self.destination),out)
+        with access.db(self.root) as conn:
+            self.assertEqual(conn.execute("SELECT revoked FROM evaluator_service_grants").fetchone()[0],0)
+
+
+class RestoreAuthorityPredicateTests(unittest.TestCase):
+    def setUp(self):
+        self.conn=sqlite3.connect(":memory:")
+        self.addCleanup(self.conn.close)
+        self.conn.execute("PRAGMA foreign_keys=ON")
+
+    def test_each_promised_authority_check_refuses_an_active_record(self):
+        # Minimal SQL fixtures exercise the fixed predicates only, not the
+        # complete canonical grant issuance or institutional workflows.
+        cases=(
+            ("sessions","digest TEXT",("fixture",),"restored sessions remain"),
+            ("federated_sessions","digest TEXT",("fixture",),"federated sessions remain"),
+            ("agent_grants","revoked INTEGER",(0,),"agent grants remain"),
+            ("evaluator_service_grants","revoked INTEGER",(0,),"evaluator service grants remain"),
+            ("lifecycle_ingestion_grants","revoked_seq INTEGER",(None,),"ingestion grants remain"),
+            ("monitoring_schedules","enabled INTEGER",(1,),"schedules remain enabled"),
+            ("research_collections","state TEXT",("queued",),"collections remain active"),
+        )
+        for table,columns,values,message in cases:
+            with self.subTest(table=table):
+                self.conn.execute("CREATE TABLE "+table+"("+columns+")")
+                self.conn.execute("INSERT INTO "+table+" VALUES(?)",values)
+                with self.assertRaisesRegex(buyer.BuyerError,message):
+                    backup._verify_restored_authority(self.conn,{table},[])
+                self.conn.execute("DELETE FROM "+table)
+                backup._verify_restored_authority(self.conn,{table},[])
+                self.conn.execute("DROP TABLE "+table)
+
+    def test_retained_inactive_grants_and_terminal_collections_are_accepted(self):
+        schemas=(("agent_grants","revoked INTEGER",1),
+                 ("evaluator_service_grants","revoked INTEGER",1),
+                 ("lifecycle_ingestion_grants","revoked_seq INTEGER",5),
+                 ("monitoring_schedules","enabled INTEGER",0),
+                 ("research_collections","state TEXT","cancelled"))
+        for table,columns,value in schemas:
+            self.conn.execute("CREATE TABLE "+table+"("+columns+")")
+            self.conn.execute("INSERT INTO "+table+" VALUES(?)",(value,))
+        self.conn.execute("CREATE TABLE research_studies(id TEXT PRIMARY KEY,state TEXT)")
+        self.conn.execute("INSERT INTO research_studies VALUES('fixture','collection_cancelled')")
+        tables={x[0] for x in schemas}
+        backup._verify_restored_authority(self.conn,tables,["fixture"])
+        self.conn.execute("UPDATE research_studies SET state='ready'")
+        with self.assertRaisesRegex(buyer.BuyerError,"study was not cancelled"):
+            backup._verify_restored_authority(self.conn,tables,["fixture"])
+
+    def test_malformed_revocation_flags_are_not_accepted(self):
+        self.conn.execute("CREATE TABLE agent_grants(revoked INTEGER)")
+        for value in (None,2,-1,"invalid",b"1"):
+            with self.subTest(value=value):
+                self.conn.execute("DELETE FROM agent_grants")
+                self.conn.execute("INSERT INTO agent_grants VALUES(?)",(value,))
+                with self.assertRaisesRegex(buyer.BuyerError,"agent grants remain"):
+                    backup._verify_restored_authority(self.conn,{"agent_grants"},[])
+
+
 if __name__=="__main__":
     unittest.main()
