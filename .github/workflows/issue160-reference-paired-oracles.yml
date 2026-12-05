@@ -24,6 +24,9 @@ on:
       - tests_unit/test_issue160_backup_stream_integrity.py
       - tests_unit/test_institution_backup.py
       - tests_unit/test_institution_retention.py
+      - tests_unit/test_fhir_readiness.py
+      - caeval/institution_fhir.py
+      - caeval/unified_assessment.py
       - caeval/institution_retention.py
       - caeval/institution_backup.py
       - tests_unit/test_issue160_inventory_snapshot.py
@@ -82,6 +85,7 @@ jobs:
             tests_unit/test_issue160_backup_stream_integrity.py \
             tests_unit/test_institution_backup.py \
             tests_unit/test_institution_retention.py \
+            tests_unit/test_fhir_readiness.py \
             tests_unit/test_issue160_inventory_snapshot.py \
             tests_unit/test_issue160_protected_json_ingress.py \
             tests_unit/test_issue160_atomic_evidence_publication.py \

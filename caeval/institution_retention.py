@@ -308,7 +308,7 @@ def _preview(directory,conn,as_of):
     releases=_committee_release_inventory(conn)
     federations=_federation_lock_inventory(conn)
     custody=_custody_review_inventory(conn)
-    for row in conn.execute("SELECT * FROM synthetic_fhir_reports ORDER BY id"):
+    for row in fhir._rows(conn):
         doc=fhir._read(directory,conn,row)
         at=conn.execute("SELECT at FROM audit WHERE seq=?",(row["audit_seq"],)).fetchone()[0]
         ident=row["id"]
@@ -362,10 +362,10 @@ def _maintenance_state(directory,conn):
     refs=_protected(conn)
     history=_policies(conn)
     reports={}
-    for row in conn.execute("SELECT * FROM synthetic_fhir_reports ORDER BY id"):
+    for row in fhir._rows(conn):
         fhir._read(directory,conn,row)
         reports[row["id"]]=buyer_plan._digest([row["id"],row["plan_id"],
-                                               row["payload"],row["audit_seq"]])
+                                               row["payload"].decode("utf-8"),row["audit_seq"]])
     return {"native":_maintenance_protected_checkpoint(conn),
             "references":refs,"policies":history,"reports":reports,
             "tombstones":{row[0]:row for row in _tombstone_rows(conn)}}

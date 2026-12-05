@@ -275,7 +275,8 @@ def _source(directory,conn,actor,req,plan,source_id):
                       "image_text":(image,"synthetic_image_text_reports")}[kind]
         module._schema(conn)
         module._check_inventory(conn)
-        row=conn.execute("SELECT * FROM "+table+" WHERE id=?",(source_id,)).fetchone()
+        row=(fhir._row(conn,source_id) if kind=="fhir" else
+             conn.execute("SELECT * FROM "+table+" WHERE id=?",(source_id,)).fetchone())
         if not row:
             raise access.AccessDenied("synthetic source missing")
         doc=module._read(directory,conn,row)
