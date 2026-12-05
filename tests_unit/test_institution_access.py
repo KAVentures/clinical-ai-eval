@@ -170,6 +170,60 @@ class InstitutionTests(unittest.TestCase):
         self.assertEqual(self.request("/audit",token=a)["status"],"403 Forbidden")
         self.assertEqual(self.request("/audit",token=self.login("admin"))["status"],"200 OK")
 
+    def test_review_access_rechecked_after_package_preparation(self):
+        token=self.login("doc-a")
+        actor=access.session(self.root,token)
+        def disable_during_prepare(*args,**kwargs):
+            access.disable(self.root,"doc-a")
+            return self.doc
+        with patch.object(access.review,"template",side_effect=disable_during_prepare):
+            with self.assertRaises(access.AccessDenied):
+                access.review_template(self.root,actor,"job-example","missing_information")
+        with access.db(self.root) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM audit WHERE action='review-opened'").fetchone()[0],0)
+
+    def test_missing_review_read_audit_prevents_case_release(self):
+        token=self.login("doc-a")
+        with access.db(self.root) as conn:
+            conn.execute("""CREATE TRIGGER fixture_fault BEFORE INSERT ON audit
+              WHEN NEW.action='review-opened' BEGIN SELECT RAISE(IGNORE); END""")
+        out=self.request("/review?job=job-example&family=missing_information",token=token)
+        self.assertEqual(out["status"],"403 Forbidden")
+        self.assertNotIn("PRIVATE CASE",out["body"])
+        self.assertNotIn("PRIVATE RESPONSE",out["body"])
+
+    def test_review_submission_and_assignment_require_exact_persistence(self):
+        token=self.login("doc-a")
+        actor=access.session(self.root,token)
+        verdicts=[{"slot":"b"*64,"verdict":"cannot_judge","notes":"Synthetic note"}]
+        args=(self.root,actor,"job-example","missing_information","a"*64,verdicts)
+        for trigger in (
+            "BEFORE INSERT ON submissions",
+            "BEFORE INSERT ON audit WHEN NEW.action='review-submitted'",
+        ):
+            with self.subTest(trigger=trigger):
+                with access.db(self.root) as conn:
+                    conn.execute("CREATE TRIGGER fixture_fault "+trigger+" BEGIN SELECT RAISE(IGNORE); END")
+                with self.assertRaises(access.AccessDenied):
+                    access.submit(*args)
+                with access.db(self.root) as conn:
+                    self.assertEqual(conn.execute("SELECT count(*) FROM submissions").fetchone()[0],0)
+                    self.assertEqual(conn.execute("SELECT count(*) FROM audit WHERE action='review-submitted'").fetchone()[0],0)
+                    conn.execute("DROP TRIGGER fixture_fault")
+        result=access.submit(*args)
+        self.assertEqual(access.submit(*args),result)
+        with access.db(self.root) as conn:
+            conn.execute("UPDATE submissions SET payload='{}'")
+        with self.assertRaises(access.AccessDenied):
+            access.submit(*args)
+        with access.db(self.root) as conn:
+            conn.execute("""CREATE TRIGGER fixture_fault BEFORE INSERT ON assignments
+              BEGIN SELECT RAISE(IGNORE); END""")
+        with self.assertRaises(access.AccessDenied):
+            access.assign(self.root,"doc-b","job-example","missing_information")
+        with access.db(self.root) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM assignments").fetchone()[0],1)
+
     def test_immutable_authenticated_submission_and_csrf(self):
         token=self.login("doc-a")
         actor=access.session(self.root,token)

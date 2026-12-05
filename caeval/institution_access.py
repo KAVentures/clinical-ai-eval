@@ -246,6 +246,7 @@ def require(actor, *roles):
 
 def assign(directory, reviewer_id, job_id, family):
     """Trusted local administrator assigns one immutable package to a reviewer."""
+    from . import institution_worker_write as writes
     manual._identifier(reviewer_id)
     doc = review.template(directory, job_id, family)
     digest = doc["request"]["manifest_hash"]
@@ -258,9 +259,15 @@ def assign(directory, reviewer_id, job_id, family):
                            (reviewer_id, job_id, family)).fetchone()
         if old and old["manifest"] != digest:
             raise AccessDenied("assignment bound to different evidence; use a fresh job")
-        conn.execute("INSERT OR IGNORE INTO assignments VALUES(?,?,?,?)",
-                     (reviewer_id, job_id, family, digest))
-        _audit(conn, "local-admin", "review-assigned", job_id)
+        if old is None:
+            expected=(reviewer_id,job_id,family,digest)
+            def verify():
+                saved=conn.execute("SELECT reviewer,job,family,manifest FROM assignments"
+                                   " WHERE reviewer=? AND job=? AND family=?",expected[:3]).fetchone()
+                return saved is not None and tuple(saved)==expected
+            writes.one(conn,"INSERT INTO assignments VALUES(?,?,?,?)",expected,verify,
+                       label="physician review assignment")
+        writes.audit(conn,"local-admin","review-assigned",job_id)
     return {"reviewer": reviewer_id, "job": job_id, "family": family, "manifest": digest}
 
 
@@ -286,16 +293,24 @@ def _assigned(conn, actor, job_id, family):
 
 
 def review_template(directory, actor, job_id, family):
+    from . import institution_worker_write as writes
     with db(directory) as conn:
         bound = _assigned(conn, actor, job_id, family)
     doc = review.template(directory, job_id, family)
     if doc["request"]["manifest_hash"] != bound:
         raise AccessDenied("assigned evidence changed")
-    event(directory, actor["user_id"], "review-opened", job_id)
+    # Package reconstruction can be slow. Revalidate the active local
+    # reviewer and exact assignment immediately before releasing case text.
+    with db(directory) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if _assigned(conn,actor,job_id,family)!=bound:
+            raise AccessDenied("review assignment changed during evidence preparation")
+        writes.audit(conn,actor["user_id"],"review-opened",job_id)
     return doc
 
 
 def submit(directory, actor, job_id, family, manifest_hash, verdicts):
+    from . import institution_worker_write as writes
     doc = review_template(directory, actor, job_id, family)
     req = doc["request"]
     if req["manifest_hash"] != manifest_hash:
@@ -321,13 +336,27 @@ def submit(directory, actor, job_id, family, manifest_hash, verdicts):
         conn.execute("BEGIN IMMEDIATE")
         if _assigned(conn, actor, job_id, family) != manifest_hash:
             raise AccessDenied("review assignment changed")
-        previous = conn.execute("SELECT digest FROM submissions WHERE reviewer=? AND job=? AND family=?",
-                                (actor["user_id"],job_id,family)).fetchone()
-        if previous and previous["digest"] != digest:
-            raise AccessDenied("review already submitted; no overwrite")
-        conn.execute("INSERT OR IGNORE INTO submissions VALUES(?,?,?,?,?,?)",
-                     (actor["user_id"],job_id,family,manifest_hash,digest,json.dumps(payload,ensure_ascii=False)))
-        _audit(conn, actor["user_id"], "review-submitted", job_id)
+        key=(actor["user_id"],job_id,family)
+        previous=conn.execute("SELECT manifest,digest,payload FROM submissions"
+                              " WHERE reviewer=? AND job=? AND family=?",key).fetchone()
+        if previous is not None:
+            try:
+                stored=json.loads(previous["payload"])
+                if (previous["manifest"]!=manifest_hash or previous["digest"]!=digest
+                        or stored!=payload or buyer_plan._digest(stored)!=digest):
+                    raise AccessDenied("review already submitted or stored evidence changed; no overwrite")
+            except (ValueError,TypeError,RecursionError) as exc:
+                raise AccessDenied("review already submitted or stored evidence changed; no overwrite") from exc
+        else:
+            encoded=json.dumps(payload,ensure_ascii=False)
+            expected=key+(manifest_hash,digest,encoded)
+            def verify():
+                saved=conn.execute("SELECT reviewer,job,family,manifest,digest,payload FROM submissions"
+                                   " WHERE reviewer=? AND job=? AND family=?",key).fetchone()
+                return saved is not None and tuple(saved)==expected
+            writes.one(conn,"INSERT INTO submissions VALUES(?,?,?,?,?,?)",expected,verify,
+                       label="physician review submission")
+        writes.audit(conn,actor["user_id"],"review-submitted",job_id)
     return {"digest":digest,"decision_grade":False}
 
 
