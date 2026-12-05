@@ -18,6 +18,8 @@ from tests_unit.test_oversight_native_audit import d
 def database():
     with closing(sqlite3.connect(":memory:")) as conn:
         conn.row_factory = sqlite3.Row
+        # This isolated schema fixture has no institution account tables.
+        conn.execute("PRAGMA foreign_keys=OFF")
         native._schema(conn)
         rows = [
             (d("study-a"), "owner", d("plan-a"), b"binding-a", d("binding-a"),
