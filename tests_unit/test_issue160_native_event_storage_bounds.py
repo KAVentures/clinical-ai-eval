@@ -219,6 +219,25 @@ def test_native_account_routes_fail_closed_and_recover_exact_history(tmp_path, m
     assert native.reviewer_packet(root, actors["a"], ident) == packet
     with access.db(root) as conn:
         assert inventory.check_checkpoint(conn, pinned, pinned["sha256"]) == pinned
+    # Exercise the separate bounded study binding and ID-index path.
+    with access.db(root) as conn:
+        original_binding = conn.execute("SELECT binding FROM protected_native_audit_studies"
+                                        " WHERE id=?", (ident,)).fetchone()[0]
+        conn.execute("UPDATE protected_native_audit_studies SET binding=zeroblob(?) WHERE id=?",
+                     (maximum + 1, ident))
+        assert native._row(conn, ident)["binding"] is None
+        with pytest.raises(audit.AuditError):
+            inventory.inspect_connection(conn)
+    with pytest.raises(audit.AuditError, match="binding"):
+        native.manager_status(root, actors["owner"], ident)
+    manager = native.manager_index(root, actors["owner"])["payload"]["studies"]
+    assert next(r for r in manager if r["native_study_id"] == ident)["phase"] == "unavailable"
+    reviewer = native.reviewer_index(root, actors["a"])["payload"]["own_assignments"]
+    assert next(r for r in reviewer if r["native_study_id"] == ident)["status"] == "unavailable"
+    with access.db(root) as conn:
+        conn.execute("UPDATE protected_native_audit_studies SET binding=? WHERE id=?",
+                     (original_binding, ident))
+        assert inventory.check_checkpoint(conn, pinned, pinned["sha256"]) == pinned
     # Recovery preserves legitimate assignment and does not qualify it.
     received = native.submit(root, actors["a"], ident, packet["sha256"], rows(packet), confirmed=True)
     assert received["payload"]["submitted_count"] == len(rows(packet))
