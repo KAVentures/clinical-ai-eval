@@ -93,6 +93,41 @@ class SigningKeyTests(unittest.TestCase):
         with patch.object(packets.os,"open",side_effect=replace):
             self.assertTrue(self.verify(first))
 
+    def test_reissue_preserves_old_packet_on_write_failure(self):
+        first=self.issue()
+        path=packets.write_packet(self.root,first)
+        old=path.read_bytes()
+        new={**first,"issued_at":"another time"}
+        new["signature"]=packets._sign(self.path.read_bytes(),new)
+        with patch.object(packets.os,"fsync",side_effect=OSError("disk fault")):
+            with self.assertRaises(OSError):
+                packets.write_packet(self.root,new)
+        self.assertEqual(path.read_bytes(),old)
+        self.assertEqual(list(path.parent.iterdir()),[path])
+        packets.write_packet(self.root,new)
+        self.assertEqual(packets.load_packet(self.root,"reviewer"),new)
+        self.assertEqual(self.verify(new),[])
+
+    def test_packet_ingress_rejects_ambiguous_malformed_and_oversized_files(self):
+        first=self.issue()
+        path=packets.write_packet(self.root,first)
+        original=path.read_bytes()
+        duplicate=original.replace(b'"synthetic": true',b'"synthetic": true,"synthetic": true')
+        self.assertNotEqual(duplicate,original)
+        for raw in (duplicate,b"[]",b"\xff",b"x"*(packets.MAX_PACKET_BYTES+1)):
+            with self.subTest(length=len(raw)):
+                path.write_bytes(raw)
+                with self.assertRaises(packets.PacketError):
+                    packets.load_packet(self.root,"reviewer")
+        path.write_bytes(original)
+        self.assertEqual(packets.load_packet(self.root,"reviewer"),first)
+        path.unlink()
+        self.assertIsNone(packets.load_packet(self.root,"reviewer"))
+
+    def test_non_ascii_signature_is_a_verification_failure_not_exception(self):
+        first=self.issue()
+        self.assertTrue(self.verify({**first,"signature":"é"*64}))
+
     def test_signed_field_types_and_unsigned_extensions_refused(self):
         first=self.issue()
         key=self.path.read_bytes()

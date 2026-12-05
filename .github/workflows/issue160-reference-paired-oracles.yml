@@ -42,6 +42,7 @@ on:
       - caeval/buyer_physician_review.py
       - caeval/formal_review.py
       - caeval/review_packets.py
+      - caeval/adjudicate.py
       - tests_unit/test_issue160_review_signing_key.py
       - tests_unit/test_formal_review.py
       - caeval/buyer_manual.py

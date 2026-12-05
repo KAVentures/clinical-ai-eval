@@ -209,7 +209,11 @@ def adjudicate(workspace_dir: str, review_files: list[str], consensus_file: str 
     from . import review_packets as rp
     packet_synthetic = False
     for rid in list(reviews):
-        packet = rp.load_packet(ws.path, rid)
+        try:
+            packet=rp.load_packet(ws.path,rid)
+        except (rp.PacketError,ValueError,OSError):
+            integrity_problems.append("a reviewer packet could not be read safely")
+            continue
         if packet is None:
             integrity_problems.append(
                 f"reviewer {rid!r} submitted without a platform-issued packet — provenance "
