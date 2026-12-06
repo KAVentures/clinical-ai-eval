@@ -10,7 +10,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import io
-import json
 import os
 from pathlib import Path
 import re
@@ -380,8 +379,7 @@ def _read_archive(raw, expected):
                              0 < entry.file_size <= MAX_ENTRY, "unsupported receipt archive member")
                 data = gate.read_zip_member(archive, entry, MAX_ENTRY)
                 if entry.filename in required:
-                    docs[entry.filename] = json.loads(data.decode("utf-8"), object_pairs_hook=gate._unique,
-                                                      parse_constant=gate._constant)
+                    docs[entry.filename] = gate.decode_json(data, MAX_ENTRY)
                 else:
                     stage = entry.filename[len("receipts/"):-len(".json")]
                     receipts[stage] = data
@@ -391,14 +389,7 @@ def _read_archive(raw, expected):
 
 
 def _archive_bytes(path):
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
-    with os.fdopen(fd, "rb") as handle:
-        info = os.fstat(handle.fileno())
-        gate.require(stat.S_ISREG(info.st_mode) and info.st_size <= MAX_ARCHIVE,
-                     "regular bounded receipt archive required")
-        data = handle.read(MAX_ARCHIVE + 1)
-    gate.require(len(data) <= MAX_ARCHIVE, "receipt archive too large")
-    return data
+    return gate._read_regular(path, MAX_ARCHIVE, allow_empty=True)
 
 
 def assess(plan, plan_pin, run, jobs, artifacts, raw=None):

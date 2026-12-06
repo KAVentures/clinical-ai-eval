@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import stat
@@ -306,12 +307,40 @@ def read_zip_member(archive, entry, maximum):
     return raw
 
 
-def read_json(path):
-    raw = _read_regular(path, MAX_DOC_BYTES, allow_empty=True)
+# Use an explicit cross-version numeric-token limit: older supported
+# Python builds may lack the newer default integer conversion safeguard.
+MAX_JSON_NUMBER_CHARS = 4300
+
+
+def _json_int(token):
+    require(len(token.lstrip("-")) <= MAX_JSON_NUMBER_CHARS,
+            "JSON integer token exceeds limit")
+    return int(token)
+
+
+def _json_float(token):
+    require(len(token) <= MAX_JSON_NUMBER_CHARS, "JSON float token exceeds limit")
+    value = float(token)
+    # parse_constant catches NaN/Infinity literals, not overflow from an
+    # otherwise syntactically valid number such as 1e9999.
+    require(math.isfinite(value), "nonfinite JSON value refused")
+    return value
+
+
+def decode_json(raw, maximum):
+    """Decode bounded UTF-8 evidence without duplicate keys or nonfinite numbers."""
+    require(type(maximum) is int and isinstance(raw, bytes) and 0 < len(raw) <= maximum,
+            "bounded nonempty JSON input required")
     try:
-        return json.loads(raw.decode("utf-8"), object_pairs_hook=_unique, parse_constant=_constant)
-    except (ValueError, UnicodeError, RecursionError) as exc:
+        return json.loads(raw.decode("utf-8"), object_pairs_hook=_unique,
+                          parse_constant=_constant, parse_int=_json_int,
+                          parse_float=_json_float)
+    except (ValueError, UnicodeError, RecursionError, OverflowError) as exc:
         raise GateError("invalid JSON input") from exc
+
+
+def read_json(path):
+    return decode_json(_read_regular(path, MAX_DOC_BYTES, allow_empty=True), MAX_DOC_BYTES)
 
 
 def write_json(path, value):

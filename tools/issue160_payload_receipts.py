@@ -9,8 +9,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import io
-import json
-import os
 from pathlib import Path
 import stat
 import sys
@@ -364,21 +362,14 @@ def read_archive(raw, expected):
                         entry.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED) and
                         0 < entry.file_size <= MAX_ENTRY, "invalid payload archive member")
                 data = gate.read_zip_member(archive, entry, MAX_ENTRY)
-                reports[name] = json.loads(data.decode("utf-8"), object_pairs_hook=gate._unique,
-                                           parse_constant=gate._constant)
+                reports[name] = gate.decode_json(data, MAX_ENTRY)
             return reports
     except gate.ZIP_READ_ERRORS as exc:
         raise gate.GateError("invalid retained payload archive") from exc
 
 
 def archive_bytes(path):
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
-    with os.fdopen(fd, "rb") as handle:
-        info = os.fstat(handle.fileno())
-        require(stat.S_ISREG(info.st_mode) and info.st_size <= MAX_ARCHIVE, "bounded regular payload archive required")
-        raw = handle.read(MAX_ARCHIVE + 1)
-    require(len(raw) <= MAX_ARCHIVE, "payload archive too large")
-    return raw
+    return gate._read_regular(path, MAX_ARCHIVE, allow_empty=True)
 
 
 def main(argv=None):

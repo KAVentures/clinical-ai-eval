@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import json
 import os
 from pathlib import Path
 import signal
@@ -95,9 +94,8 @@ def _read(path):
 
 def _json(raw):
     try:
-        return json.loads(raw.decode("utf-8"), object_pairs_hook=gate._unique,
-                          parse_constant=gate._constant)
-    except (ValueError, UnicodeError, RecursionError) as exc:
+        return gate.decode_json(raw, MAX_OUTPUT)
+    except gate.GateError as exc:
         raise gate.GateError("invalid stage receipt") from exc
 
 

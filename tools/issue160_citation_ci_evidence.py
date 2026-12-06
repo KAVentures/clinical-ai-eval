@@ -11,7 +11,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import io
-import json
 import os
 from pathlib import Path
 import stat
@@ -145,22 +144,14 @@ def _archive(raw, expected):
                              entry.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED) and
                              0 < entry.file_size <= MAX_ENTRY, "unsupported citation archive member")
                 data = gate.read_zip_member(archive, entry, MAX_ENTRY)
-                docs[entry.filename] = json.loads(data.decode("utf-8"), object_pairs_hook=gate._unique,
-                                                  parse_constant=gate._constant)
+                docs[entry.filename] = gate.decode_json(data, MAX_ENTRY)
             return docs
     except gate.ZIP_READ_ERRORS as exc:
         raise gate.GateError("invalid citation receipt archive") from exc
 
 
 def archive_bytes(path):
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
-    with os.fdopen(fd, "rb") as handle:
-        info = os.fstat(handle.fileno())
-        gate.require(stat.S_ISREG(info.st_mode) and info.st_size <= MAX_ARCHIVE,
-                     "regular bounded citation archive required")
-        data = handle.read(MAX_ARCHIVE + 1)
-    gate.require(len(data) <= MAX_ARCHIVE, "citation archive too large")
-    return data
+    return gate._read_regular(path, MAX_ARCHIVE, allow_empty=True)
 
 
 def assess(plan, plan_pin, run, jobs, artifacts, original_archive=None, citation_archive=None):

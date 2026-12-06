@@ -11,7 +11,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import io
-import json
 import os
 from pathlib import Path
 import stat
@@ -99,13 +98,7 @@ def _names(names):
 
 
 def _json(raw):
-    gate.require(isinstance(raw, bytes) and 0 < len(raw) <= MAX_JSON,
-                 "bounded replay JSON required")
-    try:
-        return json.loads(raw.decode("utf-8"), object_pairs_hook=gate._unique,
-                          parse_constant=gate._constant)
-    except (ValueError, UnicodeError, RecursionError) as exc:
-        raise gate.GateError("invalid private replay JSON") from exc
+    return gate.decode_json(raw, MAX_JSON)
 
 
 def _pins(value, has_report, has_ci_export):

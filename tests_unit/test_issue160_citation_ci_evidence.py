@@ -230,7 +230,7 @@ def test_archive_read_is_bounded_and_refuses_symlink(tmp_path, monkeypatch):
     assert citation.archive_bytes(path) == b"fixture"
     link = tmp_path / "link.zip"
     link.symlink_to(path)
-    with pytest.raises(OSError):
+    with pytest.raises(gate.GateError):
         citation.archive_bytes(link)
     monkeypatch.setattr(citation, "MAX_ARCHIVE", 4)
     with pytest.raises(ValueError):
