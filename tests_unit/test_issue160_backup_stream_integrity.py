@@ -412,7 +412,7 @@ def test_restore_publication_detects_corruption_after_move(workspace,tmp_path,mo
                 (target/"unexpected").write_bytes(b"changed")
         return result
     monkeypatch.setattr(Path,"rename",corrupt)
-    with pytest.raises(buyer.BuyerError,match="restore publication|backup inventory"):
+    with pytest.raises(buyer.BuyerError,match="restore publication|backup inventory|backup file changed"):
         backup.restore(checkpoint,dest,services_stopped=True,expected_backup_id=receipt["backup_id"])
     assert seen
     assert not dest.exists()
@@ -453,3 +453,28 @@ def test_restore_marker_is_last_and_final_inventory_is_verified(workspace,tmp_pa
     backup.restore(checkpoint,dest,services_stopped=True,expected_backup_id=receipt["backup_id"])
     assert names[-1]==buyer.STATE_FILE
     assert buyer.load(dest)==buyer.load(workspace)
+
+
+def test_restore_never_exposes_marker_when_extra_nested_file_appears(workspace,tmp_path,monkeypatch):
+    from pathlib import Path
+    nested=workspace/"extra-fixture"
+    nested.mkdir()
+    (nested/"original").write_bytes(b"fixture")
+    checkpoint=tmp_path/"checkpoint"
+    receipt=backup.create(workspace,checkpoint,services_stopped=True)
+    dest=tmp_path/"restored"
+    original=Path.rename
+    seen=[]
+    def inject(path,target):
+        if path.parent.name==".restore-staging" and path.name==buyer.STATE_FILE:
+            raise AssertionError("invalid nested inventory reached state publication")
+        result=original(path,target)
+        if path.parent.name==".restore-staging" and path.name=="extra-fixture":
+            (Path(target)/"unexpected").write_bytes(b"unexpected")
+            seen.append(True)
+        return result
+    monkeypatch.setattr(Path,"rename",inject)
+    with pytest.raises(buyer.BuyerError,match="backup inventory changed"):
+        backup.restore(checkpoint,dest,services_stopped=True,expected_backup_id=receipt["backup_id"])
+    assert seen
+    assert not dest.exists()

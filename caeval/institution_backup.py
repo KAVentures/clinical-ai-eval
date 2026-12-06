@@ -416,14 +416,18 @@ def _publish_restore(stage,dest,identity):
     if ({p.name for p in dest.iterdir()}!=moved|{stage.name}
             or {p.name for p in stage.iterdir()}!={buyer.STATE_FILE}):
         raise buyer.BuyerError("restore publication inventory changed")
-    for rel,entry in entries.items():
-        path=(stage if rel==buyer.STATE_FILE else dest)/rel
-        info=path.lstat()
-        if _read_file(path,(info.st_size,info.st_mtime_ns,info.st_ino))!=entry:
-            raise buyer.BuyerError("restore publication content changed")
-    for rel in dirs:
-        if not stat.S_ISDIR((dest/rel).lstat().st_mode):
-            raise buyer.BuyerError("restore publication directory changed")
+    # The complete pre-marker tree must match, including nested directory
+    # membership, not merely the top-level names and known file contents.
+    staged_marker=stage.name+"/"+buyer.STATE_FILE
+    premarker={"directories":sorted([*dirs,stage.name]),
+               "files":{(staged_marker if rel==buyer.STATE_FILE else rel):entry
+                        for rel,entry in entries.items()}}
+    _verify_workspace_bytes(dest,premarker)
+    _require_directory(dest,identity)
+    _require_directory(stage,stage_identity)
+    for rel in sorted(dirs,key=lambda name:name.count("/"),reverse=True):
+        _sync_directory(dest/rel)
+    _sync_directory(stage)
     _sync_directory(dest)
     (stage/buyer.STATE_FILE).rename(dest/buyer.STATE_FILE)
     stage.rmdir()
