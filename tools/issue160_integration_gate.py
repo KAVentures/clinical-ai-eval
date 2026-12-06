@@ -753,6 +753,18 @@ def _bounded_command(command, *, env, maximum, timeout, cwd=None, terminate_grou
     completed = False
     output = queue.Queue(maxsize=1)
     group = os.name == "posix"
+    group_stopped = False
+
+    def stop_group():
+        # Mark the attempt once, including an already-empty process group.
+        # Avoid signalling a recycled process group ID on a second cleanup.
+        nonlocal group_stopped
+        if not group_stopped:
+            group_stopped = True
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
 
     def consume(pipe):
         try:
@@ -778,10 +790,21 @@ def _bounded_command(command, *, env, maximum, timeout, cwd=None, terminate_grou
         reader = threading.Thread(target=consume, args=(process.stdout,), daemon=True)
         reader.start()
         started = True
-        try:
-            raw, error = output.get(timeout=max(0, deadline - time.monotonic()))
-        except queue.Empty as exc:
-            raise CommandTimeout("local Git object read failed or timed out") from exc
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise CommandTimeout("local Git object read failed or timed out")
+            try:
+                raw, error = output.get(timeout=min(remaining, 0.05)
+                                        if terminate_group_on_success else remaining)
+                break
+            except queue.Empty:
+                # The acceptance runner historically stopped the entire
+                # group when its stage leader exited. A leaked descendant
+                # may still hold stdout open; stop it and drain buffered
+                # bytes instead of turning a completed stage into a timeout.
+                if terminate_group_on_success and process.poll() is not None:
+                    stop_group()
         if error == "overflow":
             raise CommandOutputLimit("Git command output exceeds limit")
         require(error is None, "local Git object read failed or timed out")
@@ -802,7 +825,7 @@ def _bounded_command(command, *, env, maximum, timeout, cwd=None, terminate_grou
             # On other systems kill the directly spawned process only.
             try:
                 if group:
-                    os.killpg(process.pid, signal.SIGKILL)
+                    stop_group()
                 elif process.poll() is None:
                     process.kill()
             except ProcessLookupError:

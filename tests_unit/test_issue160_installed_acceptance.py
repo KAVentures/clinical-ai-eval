@@ -333,3 +333,23 @@ def test_successful_stage_terminates_descendant_with_closed_stdout(tmp_path):
     assert row["state"] == "passed"
     time.sleep(2.2)
     assert not (work / "hospital-launch" / "leaked-child").exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX subprocess runner")
+def test_completed_stage_stops_descendant_retaining_stdout_and_keeps_receipt(tmp_path):
+    import time
+    script = tmp_path / "fake-python"
+    raw = json.dumps(native_fixture("hospital-launch")).encode("utf-8")
+    child = "import time; from pathlib import Path; time.sleep(2); Path('leaked-child').touch()"
+    script.write_text("#!" + sys.executable + "\nimport subprocess,sys\n"
+                      "subprocess.Popen([sys.executable,'-c'," + repr(child) + "])\n"
+                      "sys.stdout.buffer.write(" + repr(raw) + ")\n")
+    script.chmod(0o700)
+    work, retained = tmp_path / "work", tmp_path / "retained"
+    work.mkdir()
+    retained.mkdir()
+    row = runner._execute(script, "hospital-launch", 1, work, retained)
+    assert row["state"] == "passed"
+    assert (retained / "hospital-launch.json").read_bytes() == raw
+    time.sleep(2.2)
+    assert not (work / "hospital-launch" / "leaked-child").exists()
