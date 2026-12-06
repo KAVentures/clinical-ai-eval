@@ -380,10 +380,28 @@ def _verify_episode_inventory(cases,episodes,cells,reported_coverage):
         raise buyer.BuyerError("scored cells do not match episode traces")
 
 
-def _verify(directory,row):
-    dest=_workspace(directory,row["id"])
-    b=row["binding"]
-    buyer_research._safe_tree(dest)
+def _output_snapshot(ws):
+    """Bound and bind the actual bytes and directory roster of one package."""
+    buyer_research._safe_tree(ws)
+    dirs=[]
+    files={}
+    for path in sorted(ws.rglob("*")):
+        relative=path.relative_to(ws).as_posix()
+        if path.is_symlink() or not buyer_research._relative(relative):
+            raise buyer.BuyerError("invalid conversation output path")
+        if path.is_dir():
+            dirs.append(relative)
+        elif path.is_file():
+            files[relative]=_sha(_read(path,buyer_research.MAX_BYTES))
+        else:
+            raise buyer.BuyerError("invalid conversation output entry")
+        if len(dirs)+len(files)>buyer_research.MAX_FILES:
+            raise buyer.BuyerError("conversation output exceeds inventory limit")
+    buyer_research._safe_tree(ws)
+    return dirs,files
+
+
+def _verify_frozen_inputs(dest,b):
     for k,v in b["file_sha256"].items():
         if k not in ("project.yaml","panel.toml","pack/cases.json","pack/pack.json"):
             raise buyer.BuyerError("unexpected input inventory")
@@ -391,6 +409,18 @@ def _verify(directory,row):
             raise buyer.BuyerError("frozen conversation input changed")
     if any(manifest.hash_file(manifest.definition_file(k))!=v for k,v in b["definitions"].items()):
         raise buyer.BuyerError("scientific definitions changed")
+    
+
+def _verify(directory,row):
+    dest=_workspace(directory,row["id"])
+    b=row["binding"]
+    buyer_research._safe_tree(dest)
+    _verify_frozen_inputs(dest,b)
+    out=dest/"out"
+    if out.is_symlink() or {p.name for p in out.iterdir()}!={"run_"+FAMILY}:
+        raise buyer.BuyerError("unexpected family output")
+    ws=out/("run_"+FAMILY)
+    before=_output_snapshot(ws)
     cfg=project.load(dest)
     cfg.require_valid()
     panel=pipeline.load_panel(dest/"panel.toml")
@@ -402,10 +432,6 @@ def _verify(directory,row):
         # Staged packs with no pack_id are resolved with the original ID
         # above; reject any other authority or content change.
         raise buyer.BuyerError("patient pack descriptor changed")
-    out=dest/"out"
-    if out.is_symlink() or {p.name for p in out.iterdir()}!={"run_"+FAMILY}:
-        raise buyer.BuyerError("unexpected family output")
-    ws=out/("run_"+FAMILY)
     meta=buyer_research._preflight(ws)
     if meta["family_id"]!=FAMILY or meta["executor"]!="patient_episode" or manifest.verify_manifest(ws)["verdict"]!=manifest.VALID:
         raise buyer.BuyerError("invalid patient episode package")
@@ -426,7 +452,7 @@ def _verify(directory,row):
                           claim.pack_authority(desc),claim.target_provenance(target))
     if (analysis["case_pack"]["content_hash"]!=desc["content_hash"]
             or target["target_id"]!=b["target"]["name"] or target["version"]!=b["target"]["version"]
-            or target["is_mock"] is not False or analysis["claim_authority"]!=derived.as_dict()
+            or target["is_mock"] is not False or buyer_plan._canonical(analysis["claim_authority"])!=buyer_plan._canonical(derived.as_dict())
             or derived.effective_claim not in ("none","demonstration","internal_regression")):
         raise buyer.BuyerError("patient package scope or claim mismatch")
     # The canonical manifest omits some executor-specific auxiliaries. Bind
@@ -440,11 +466,12 @@ def _verify(directory,row):
     if any(e.get("errors") or e["target_id"]!=b["target"]["name"]
            or e["target_version"]!=b["target"]["version"] for e in episodes):
         raise buyer.BuyerError("episode transport error or target mismatch")
-    file_hashes={p.relative_to(ws).as_posix():_sha(_read(p,buyer_research.MAX_BYTES))
-                 for p in sorted(ws.rglob("*")) if p.is_file()}
+    _verify_frozen_inputs(dest,b)
+    if {p.name for p in out.iterdir()}!={"run_"+FAMILY} or _output_snapshot(ws)!=before:
+        raise buyer.BuyerError("conversation output changed during verification")
     return {"manifest_hash":meta["manifest_hash"],"family":FAMILY,"claim":derived.effective_claim,
             "n_episodes":len(episodes),"n_review_items":analysis["n_review_selected"],
-            "output_sha256":file_hashes,"decision_grade":False}
+            "output_sha256":before[1],"decision_grade":False}
 
 
 def execute(directory,identifier,approved_digest,*,allow_candidate_calls=False,allow_model_calls=False):
@@ -466,7 +493,8 @@ def execute(directory,identifier,approved_digest,*,allow_candidate_calls=False,a
     result={"reason":"execution or verification failed","decision_grade":False}
     try:
         current,files=_material(directory,**{k:b[k] for k in ("plan_id","connector_id","pack_id","panel_id","governance")})
-        if buyer_plan._canonical(current)!=buyer_plan._canonical(b):
+        if (buyer_plan._canonical(current)!=buyer_plan._canonical(b)
+                or {name:_sha(raw) for name,raw in files.items()}!=b["file_sha256"]):
             raise buyer.BuyerError("approved inputs changed")
         dest=_root(directory)/identifier
         dest.mkdir(mode=0o700)
@@ -486,6 +514,12 @@ def execute(directory,identifier,approved_digest,*,allow_candidate_calls=False,a
                 os.fsync(f.fileno())
             if _read(path,MAX_PACK_BYTES)!=raw:
                 raise buyer.BuyerError("conversation staged input changed")
+        _verify_frozen_inputs(dest,b)
+        expected_dirs={parent.as_posix() for name in files for parent in Path(name).parents if parent!=Path(".")}
+        expected_files=set(files)
+        actual_dirs,actual_files=_output_snapshot(dest)
+        if set(actual_dirs)!=expected_dirs or set(actual_files)!=expected_files or actual_files!=b["file_sha256"]:
+            raise buyer.BuyerError("conversation staged input roster changed")
         env=os.environ.copy()
         env["PYTHONPATH"]=str(Path(__file__).resolve().parents[1])
         with access.db(directory) as db:
@@ -513,6 +547,8 @@ def execute(directory,identifier,approved_digest,*,allow_candidate_calls=False,a
                 except access.AccessDenied:
                     final="failed"
                     result={"reason":"execution or verification failed","decision_grade":False}
+            if final=="failed":
+                result={"reason":"execution or verification failed","decision_grade":False}
             _transition(db,claimed,final,result)
             writes.audit(db,row["owner"],"conversation-"+final,identifier)
     return {"id":identifier,"status":final,"decision_grade":False}

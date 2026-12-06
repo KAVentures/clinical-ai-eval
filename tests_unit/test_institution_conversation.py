@@ -90,6 +90,20 @@ class ConversationJobTests(unittest.TestCase):
         reviewer=access.login(self.root,"reviewer",self.password)
         self.assertEqual(self.request("/conversation",token=reviewer)["status"],"403 Forbidden")
         ws=self.root/"conversation-jobs"/job["id"]/"out"/"run_patient_red_flag"
+        episode_file=ws/"episodes.jsonl"
+        episode_bytes=episode_file.read_bytes()
+        original=conversation._verify_episode_inventory
+        def drift(*args,**kwargs):
+            result=original(*args,**kwargs)
+            episode_file.write_bytes(episode_bytes+b"\n")
+            return result
+        with access.db(self.root) as db:
+            row=conversation._row(db,job["id"])
+        with patch.object(conversation,"_verify_episode_inventory",side_effect=drift):
+            with self.assertRaisesRegex(buyer.BuyerError,"output changed during verification"):
+                conversation._verify(self.root,row)
+        episode_file.write_bytes(episode_bytes)
+        self.assertEqual(conversation.overview(self.root,actor)[0]["status"],"completed")
         (ws/"episodes.jsonl").write_text("{}")
         self.assertEqual(conversation.overview(self.root,actor)[0]["status"],"invalid")
 
@@ -176,6 +190,20 @@ class ConversationJobTests(unittest.TestCase):
                 with access.db(self.root) as db:
                     self.assertEqual(conversation._row(db,queued["id"])["status"],"queued")
                     db.execute("DROP TRIGGER fixture_fault")
+        self.assertEqual(self.requests,[])
+
+    def test_changed_material_bytes_never_reach_canonical_runner(self):
+        queued=conversation.prepare(self.root,self.actor,self.spec)
+        original=conversation._material
+        def corrupt(*args,**kwargs):
+            binding,files=original(*args,**kwargs)
+            files["project.yaml"]+=b"\n"
+            return binding,files
+        with patch.object(conversation,"_material",side_effect=corrupt), \
+             patch.object(conversation.subprocess,"run") as runner:
+            result=conversation.execute(self.root,queued["id"],queued["binding_hash"],allow_candidate_calls=True)
+            self.assertEqual(result["status"],"failed")
+            runner.assert_not_called()
         self.assertEqual(self.requests,[])
 
     def test_claim_drift_refuses_runner_and_does_not_overwrite_replacement(self):
