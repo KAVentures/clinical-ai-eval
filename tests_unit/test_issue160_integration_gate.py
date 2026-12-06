@@ -376,3 +376,111 @@ def test_empty_directory_preflight_and_regular_read_policies(tmp_path):
     assert gate._read_regular(path, 1) == b"a"
     with pytest.raises(gate.GateError):
         gate._read_regular(path, 1, single_link=True)
+
+
+@pytest.mark.parametrize("size", [0, 1, 65535, 65536, 65537, 131072])
+def test_local_command_accepts_exact_output_budget(size):
+    import sys
+    command = [sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'x' * %d)" % size]
+    assert gate._bounded_command(command, env=os.environ.copy(), maximum=size, timeout=10) == (
+        0, b"x" * size)
+
+
+@pytest.mark.parametrize("maximum", [0, 1, 65536, 100000])
+def test_local_command_refuses_overflow_without_waiting_for_natural_exit(maximum):
+    import sys
+    import time
+    command = [sys.executable, "-c",
+               "import sys,time; sys.stdout.buffer.write(b'x' * %d); sys.stdout.flush(); time.sleep(20)"
+               % (maximum + 1)]
+    start = time.monotonic()
+    with pytest.raises(gate.GateError, match="output exceeds limit"):
+        gate._bounded_command(command, env=os.environ.copy(), maximum=maximum, timeout=10)
+    assert time.monotonic() - start < 10
+
+
+@pytest.mark.parametrize("script", [
+    "import time; time.sleep(20)",
+    "import os,time; os.close(1); time.sleep(20)",
+    "import sys,time; sys.stdout.write('partial'); sys.stdout.flush(); time.sleep(20)",
+])
+def test_local_command_deadline_covers_read_and_exit(script):
+    import sys
+    import time
+    start = time.monotonic()
+    with pytest.raises(gate.GateError, match="timed out"):
+        gate._bounded_command([sys.executable, "-c", script],
+                              env=os.environ.copy(), maximum=100, timeout=0.25)
+    assert time.monotonic() - start < 10
+
+
+def test_local_command_reports_exit_without_retaining_stderr():
+    import sys
+    script = "import sys; sys.stderr.write('private marker' * 100000); sys.exit(7)"
+    assert gate._bounded_command([sys.executable, "-c", script], env=os.environ.copy(),
+                                 maximum=0, timeout=10) == (7, b"")
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX process group cleanup")
+def test_local_command_deadline_releases_descendant_stdout():
+    import sys
+    import time
+    script = ("import subprocess,sys; subprocess.Popen([sys.executable,'-c',"
+              "'import time;time.sleep(20)']); sys.exit(0)")
+    start = time.monotonic()
+    with pytest.raises(gate.GateError, match="timed out"):
+        gate._bounded_command([sys.executable, "-c", script],
+                              env=os.environ.copy(), maximum=10, timeout=0.25)
+    assert time.monotonic() - start < 10
+
+
+@pytest.mark.parametrize("maximum,timeout", [(-1, 1), (True, 1), (1, 0), (1, float("inf")),
+                                             (1, float("nan")), (1, True)])
+def test_local_command_validates_budget_before_launch(monkeypatch, maximum, timeout):
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: pytest.fail("invalid command launched"))
+    with pytest.raises(gate.GateError, match="resource budget"):
+        gate._bounded_command(["unused"], env={}, maximum=maximum, timeout=timeout)
+
+
+def test_git_read_rejects_live_budget_and_preserves_original_refs(repository, monkeypatch):
+    root, base = repository
+    reader = gate.Git(root)
+    before = git(root, "show-ref")
+    monkeypatch.setattr(gate, "MAX_TREE_BYTES", 100)
+    with pytest.raises(gate.GateError, match="output exceeds limit"):
+        reader.tree(base)
+    assert git(root, "show-ref") == before
+    assert git(root, "status", "--porcelain") == ""
+
+
+def test_tree_path_count_checked_before_parsing(monkeypatch):
+    raw = b"invalid\0" * 1000
+    monkeypatch.setattr(gate, "MAX_PATHS", 999)
+    monkeypatch.setattr(gate, "_entry", lambda *a: pytest.fail("excess path roster parsed"))
+    with pytest.raises(gate.GateError, match="path limit"):
+        gate.parse_tree(raw, "sha1")
+
+
+@pytest.mark.parametrize("kind", ["oversized_row", "oversized_path", "oversized_header", "prefix"])
+def test_tree_parser_bounds_and_prefix_conflicts(kind, monkeypatch):
+    monkeypatch.setattr(gate, "MAX_PATH_BYTES", 16)
+    row = b"100644 blob " + b"a" * 40 + b"\t"
+    if kind == "oversized_row":
+        raw = row + b"x" * 10000 + b"\0"
+    elif kind == "oversized_path":
+        raw = row + b"x" * 17 + b"\0"
+    elif kind == "oversized_header":
+        raw = b"x" * 80 + b"\tx\0"
+    else:
+        raw = row + b"x\0" + row + b"x/child\0"
+    with pytest.raises(gate.GateError):
+        gate.parse_tree(raw, "sha1")
+
+
+def test_tree_parser_exact_multibyte_path_limit(monkeypatch):
+    monkeypatch.setattr(gate, "MAX_PATH_BYTES", 16)
+    name = "å" * 8
+    raw = b"100644 blob " + b"a" * 40 + b"\t" + name.encode("utf-8") + b"\0"
+    assert list(gate.parse_tree(raw, "sha1")) == [name]
+    with pytest.raises(gate.GateError):
+        gate.parse_tree(raw[:-1] + "å".encode("utf-8") + b"\0", "sha1")

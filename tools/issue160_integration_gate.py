@@ -12,7 +12,9 @@ import hashlib
 import json
 import math
 import os
+import queue
 import re
+import signal
 import stat
 import struct
 import zipfile
@@ -20,6 +22,8 @@ import zlib
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 PLAN = "issue160-integration-content-plan/1"
@@ -690,19 +694,116 @@ def _tree_digest(entries):
 def parse_tree(raw, object_format):
     require(isinstance(raw, bytes) and len(raw) <= MAX_TREE_BYTES, "Git tree output exceeds limit")
     require(not raw or raw.endswith(b"\0"), "truncated Git tree output")
-    rows = raw[:-1].split(b"\0") if raw else []
-    require(len(rows) <= MAX_PATHS, "Git tree path limit exceeded")
+    count = raw.count(b"\0")
+    require(count <= MAX_PATHS, "Git tree path limit exceeded")
     result = {}
-    for row in rows:
+    start = 0
+    for _ in range(count):
+        stop = raw.find(b"\0", start)
+        # Bound the individual row before slicing or decoding it. A maximum
+        # SHA-256 header has six mode bytes, two spaces, six kind bytes
+        # and 64 hexadecimal bytes, followed by one tab.
+        require(stop - start <= 79 + MAX_PATH_BYTES, "Git tree row exceeds limit")
+        tab = raw.find(b"\t", start, stop)
+        require(start < tab <= start + 78 and 0 < stop - tab - 1 <= MAX_PATH_BYTES,
+                "malformed or unsupported Git tree entry")
         try:
-            header, raw_path = row.split(b"\t", 1)
-            mode, kind, oid = header.decode("ascii").split(" ")
-            path = _path(raw_path.decode("utf-8"))
+            mode, kind, oid = raw[start:tab].decode("ascii").split(" ")
+            path = _path(raw[tab + 1:stop].decode("utf-8"))
         except (ValueError, UnicodeError) as exc:
             raise GateError("malformed or unsupported Git tree entry") from exc
         require(path not in result, "duplicate Git tree path")
         result[path] = _entry({"mode": mode, "type": kind, "oid": oid}, object_format)
-    return _tree(result, object_format)
+        start = stop + 1
+    require(not any(_paths(result)), "invalid flat Git tree")
+    return result
+
+
+_COMMAND_BLOCK = 65536
+_COMMAND_CLEANUP_SECONDS = 5
+
+
+def _bounded_command(command, *, env, maximum, timeout):
+    """Run a trusted local executable with a live stdout and time budget.
+
+    The pipe reader retains at most maximum bytes plus a one-byte overflow
+    sentinel; no unbounded temporary stdout file is created. Stderr is
+    discarded rather than copied into private diagnostics. The deadline
+    covers both EOF and process exit, including a process that closes stdout
+    and then hangs. This is not a sandbox for untrusted executables.
+    """
+    require(type(maximum) is int and maximum >= 0 and
+            type(timeout) in (int, float) and math.isfinite(timeout) and timeout > 0,
+            "invalid Git command resource budget")
+    deadline = time.monotonic() + timeout
+    process = None
+    reader = None
+    started = False
+    completed = False
+    output = queue.Queue(maxsize=1)
+    group = os.name == "posix"
+
+    def consume(pipe):
+        try:
+            with pipe:
+                raw = bytearray()
+                while True:
+                    block = pipe.read(min(_COMMAND_BLOCK, maximum - len(raw) + 1))
+                    if not block:
+                        break
+                    require(len(block) <= maximum - len(raw),
+                            "Git command output exceeds limit")
+                    raw.extend(block)
+            output.put((bytes(raw), None))
+        except BaseException as exc:
+            # Do not propagate subprocess content or arbitrary exception
+            # messages into receipts; the caller receives fixed diagnostics.
+            output.put((None, "overflow" if isinstance(exc, GateError) else "read"))
+
+    try:
+        process = subprocess.Popen(command, env=env, stdout=subprocess.PIPE,
+                                   stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                                   bufsize=0, start_new_session=group)
+        reader = threading.Thread(target=consume, args=(process.stdout,), daemon=True)
+        reader.start()
+        started = True
+        try:
+            raw, error = output.get(timeout=max(0, deadline - time.monotonic()))
+        except queue.Empty as exc:
+            raise GateError("local Git object read failed or timed out") from exc
+        require(error != "overflow", "Git command output exceeds limit")
+        require(error is None, "local Git object read failed or timed out")
+        remaining = deadline - time.monotonic()
+        require(remaining > 0, "local Git object read failed or timed out")
+        code = process.wait(timeout=remaining)
+        completed = True
+        return code, raw
+    except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+        raise GateError("local Git object read failed or timed out") from exc
+    finally:
+        if process is not None and not completed:
+            # Git is launched in a new POSIX session, so timeout/overflow
+            # also stops a descendant that retains its stdout pipe.
+            # On other systems kill the directly spawned process only.
+            try:
+                if group:
+                    os.killpg(process.pid, signal.SIGKILL)
+                elif process.poll() is None:
+                    process.kill()
+            except ProcessLookupError:
+                pass
+            finally:
+                try:
+                    process.wait(timeout=_COMMAND_CLEANUP_SECONDS)
+                except subprocess.TimeoutExpired as exc:
+                    raise GateError("local Git command cleanup timed out") from exc
+                if not started:
+                    process.stdout.close()
+        if started:
+            # A descendant retaining a pipe on a non-POSIX host must not
+            # make the caller block indefinitely on close or join.
+            reader.join(timeout=_COMMAND_CLEANUP_SECONDS)
+            require(not reader.is_alive(), "local Git command reader cleanup timed out")
 
 
 class Git:
@@ -724,19 +825,12 @@ class Git:
         # protocols or lazy fetch of missing objects. Use trusted Git/OS.
         command = ["git", "--no-pager", "-c", "core.hooksPath=" + os.devnull,
                    "-C", self.repository, *args]
-        try:
-            with tempfile.TemporaryFile() as output:
-                result = subprocess.run(command, env=self.env, stdout=output, stderr=subprocess.DEVNULL,
-                                        stdin=subprocess.DEVNULL, timeout=GIT_TIMEOUT, check=False)
-                require(output.tell() <= MAX_TREE_BYTES, "Git command output exceeds limit")
-                output.seek(0)
-                raw = output.read(MAX_TREE_BYTES + 1)
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            raise GateError("local Git object read failed or timed out") from exc
+        code, raw = _bounded_command(command, env=self.env, maximum=MAX_TREE_BYTES,
+                                     timeout=GIT_TIMEOUT)
         if allow_one:
-            require(result.returncode in (0, 1), "Git ancestry check failed")
-            return result.returncode == 0
-        require(result.returncode == 0, "pinned Git object unavailable")
+            require(code in (0, 1), "Git ancestry check failed")
+            return code == 0
+        require(code == 0, "pinned Git object unavailable")
         return raw
 
     def commit(self, oid):
