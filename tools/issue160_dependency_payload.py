@@ -160,7 +160,10 @@ def inspect_distribution(path, record):
                         require(entry.file_size <= MAX_METADATA_BYTES, "dependency metadata exceeds limit")
                     index[name] = entry
                 require(required <= set(index), "required dependency wheel metadata missing")
-                ends = gate.zip_member_ends(archive)
+                limits = {entry.filename: (0 if entry.is_dir() else
+                          MAX_METADATA_BYTES if entry.filename in required else MAX_FILE_BYTES)
+                          for entry in entries}
+                ends = gate.preflight_zip_file_layout(archive, limits, handle, before.st_size)
                 # Explicit directory records must also encode empty bytes;
                 # a declared empty directory must not hide a compressed file.
                 for entry in entries:

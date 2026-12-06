@@ -423,6 +423,10 @@ def _zip_member_span(archive, entry, maximum, read_at, length, *, allow_empty, m
     require(start <= limit and 0 <= entry.compress_size <= limit - start,
             "ZIP compressed member exceeds archive span")
     end = start + entry.compress_size
+    require(method in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED),
+            "unsupported ZIP compression")
+    if method == zipfile.ZIP_STORED:
+        require(entry.compress_size == entry.file_size, "stored ZIP member length differs")
     if flags & 8:
         _zip_descriptor(read_at, end, limit, entry, zip64 or entry.compress_size > 0xffffffff or
                         entry.file_size > 0xffffffff)
@@ -438,6 +442,41 @@ def zip_member_ends(archive):
     require(len(offsets) == len(set(offsets)) and all(0 <= x < archive.start_dir for x in offsets),
             "duplicate or invalid ZIP local header offsets")
     return dict(zip(offsets, offsets[1:] + [archive.start_dir]))
+
+
+def _preflight_zip_layout(archive, limits, read_at, length, *, allow_empty):
+    """Check all declared local spans before consuming any expanded member.
+
+    The caller has already checked central directory count, names, member
+    types and aggregate expansion. This preflight additionally binds the
+    complete local-header, descriptor and neighbouring-member layout.
+    """
+    entries = archive.infolist()
+    names = {entry.filename for entry in entries}
+    require(len(names) == len(entries) and names == set(limits),
+            "ZIP layout limit roster differs")
+    ends = zip_member_ends(archive)
+    for entry in entries:
+        _zip_member_span(archive, entry, limits[entry.filename], read_at, length,
+                         allow_empty=allow_empty, member_end=ends[entry.header_offset])
+    return ends
+
+
+def preflight_zip_layout(archive, limits, *, archive_bytes):
+    """Preflight immutable evidence bytes against exact per-name limits."""
+    require(isinstance(archive_bytes, bytes), "immutable ZIP bytes required")
+    return _preflight_zip_layout(
+        archive, limits, lambda offset, size: archive_bytes[offset:offset + size],
+        len(archive_bytes), allow_empty=False)
+
+
+def preflight_zip_file_layout(archive, limits, handle, length):
+    """Preflight a wheel's complete member layout using bounded file reads."""
+    require(type(length) is int and length >= 0, "invalid ZIP file length")
+    def read_at(offset, size):
+        handle.seek(offset)
+        return handle.read(size)
+    return _preflight_zip_layout(archive, limits, read_at, length, allow_empty=True)
 
 
 def _iter_zip_member(archive, entry, maximum, read_at, length, *, allow_empty, member_end):

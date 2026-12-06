@@ -413,3 +413,21 @@ def test_wheel_stream_rejects_declared_prefix_even_under_new_approved_hash(tmp_p
         assert archive.read("caeval/last.py") == b"abc"
     with pytest.raises(payload.PayloadError):
         payload.inspect_wheel(path, hashlib.sha256(data).hexdigest(), DIST)
+
+
+def test_application_wheel_preflights_late_local_header_before_hashing(tmp_path, monkeypatch):
+    import struct
+    path = tmp_path / "approved.whl"
+    wheel(path, {**APP, **META})
+    raw = bytearray(path.read_bytes())
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        late = archive.infolist()[-1].header_offset
+    struct.pack_into("<L", raw, late + 14, 0)
+    path.write_bytes(raw)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("invalid local layout reached member hashing")
+
+    monkeypatch.setattr(payload, "_wheel_member_hash", forbidden)
+    with pytest.raises(payload.PayloadError):
+        payload.inspect_wheel(path, hashlib.sha256(raw).hexdigest(), DIST)

@@ -252,7 +252,8 @@ def inspect_wheel(path, expected_sha, dist_info):
                 require(all(dist_info + "/" + name in index for name in ("METADATA", "WHEEL", "RECORD")),
                         "required wheel metadata absent")
                 _check_namespace(index)
-                ends = gate.zip_member_ends(archive)
+                ends = gate.preflight_zip_file_layout(
+                    archive, dict.fromkeys(index, MAX_FILE_BYTES), handle, before.st_size)
                 for name, entry in index.items():
                     retain = name in (dist_info + "/RECORD", dist_info + "/WHEEL")
                     members[name], raw = _wheel_member_hash(

@@ -353,16 +353,20 @@ def read_archive(raw, expected):
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
             entries = archive.infolist()
             require(0 < len(entries) <= len(REPORT_NAMES), "invalid payload archive member count")
+            names = set()
             reports = {}
             for entry in entries:
                 name = entry.filename
-                require(entry.orig_filename == name and name in REPORT_NAMES and name not in reports and
+                require(entry.orig_filename == name and name in REPORT_NAMES and name not in names and
                         not entry.is_dir() and not (entry.flag_bits & 1) and
                         stat.S_IFMT(entry.external_attr >> 16) in (0, stat.S_IFREG) and
                         entry.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED) and
                         0 < entry.file_size <= MAX_ENTRY, "invalid payload archive member")
+                names.add(name)
+            gate.preflight_zip_layout(archive, dict.fromkeys(names, MAX_ENTRY), archive_bytes=raw)
+            for entry in entries:
                 data = gate.read_zip_member(archive, entry, MAX_ENTRY, archive_bytes=raw)
-                reports[name] = gate.decode_json(data, MAX_ENTRY)
+                reports[entry.filename] = gate.decode_json(data, MAX_ENTRY)
             return reports
     except gate.ZIP_READ_ERRORS as exc:
         raise gate.GateError("invalid retained payload archive") from exc

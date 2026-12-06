@@ -379,3 +379,40 @@ def test_streamed_wheel_blocks_are_bounded_and_exact(compression, payload):
                                                member_end=ends[entry.header_offset]))
     assert all(0 < len(block) <= gate._ZIP_BLOCK for block in blocks)
     assert b"".join(blocks) == payload
+
+
+@pytest.mark.parametrize("kind", ["bytes", "file"])
+def test_full_layout_detects_late_header_before_expansion(kind, monkeypatch):
+    raw = pack(3, compression=zipfile.ZIP_DEFLATED)
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        late = archive.infolist()[-1].header_offset
+    forged = patch(raw, late + 14, "<L", 0)
+    handle = io.BytesIO(forged)
+    with zipfile.ZipFile(handle) as archive:
+        limits = {entry.filename: 1024 for entry in archive.infolist()}
+        # An attempted expanded read would enter this iterator. The full
+        # layout pass uses only bounded local metadata reads.
+        def forbidden(*args, **kwargs):
+            pytest.fail("layout preflight must not expand member payload")
+        monkeypatch.setattr(gate, "_iter_zip_member", forbidden)
+        with pytest.raises(gate.GateError, match="local member size or CRC"):
+            if kind == "bytes":
+                gate.preflight_zip_layout(archive, limits, archive_bytes=forged)
+            else:
+                gate.preflight_zip_file_layout(archive, limits, handle, len(forged))
+
+
+@pytest.mark.parametrize("change", ["missing", "extra", "too_small"])
+def test_layout_limits_must_match_exact_roster(change):
+    raw = pack(2)
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        limits = {entry.filename: 1024 for entry in archive.infolist()}
+        name = archive.infolist()[0].filename
+        if change == "missing":
+            del limits[name]
+        elif change == "extra":
+            limits["extra.json"] = 1024
+        else:
+            limits[name] = 1
+        with pytest.raises(gate.GateError):
+            gate.preflight_zip_layout(archive, limits, archive_bytes=raw)

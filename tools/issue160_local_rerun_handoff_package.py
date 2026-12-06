@@ -267,6 +267,7 @@ def open_package(raw, manifest_pin, package_pin, *, authorized=False):
                 gate.require(name not in index, "duplicate handoff archive member")
                 index[name] = entry
             same(sorted(index), sorted((MANIFEST, *MEMBERS)), "handoff archive member roster differs")
+            gate.preflight_zip_layout(archive, {name: LIMITS[name] for name in index}, archive_bytes=raw)
             manifest_bytes = bundle._read_entry(archive, index.pop(MANIFEST), LIMITS[MANIFEST], raw)
             manifest = bundle._json(manifest_bytes)
             p, declared = _manifest_rows(manifest, manifest_pin)

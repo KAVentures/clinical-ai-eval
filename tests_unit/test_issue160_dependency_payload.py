@@ -327,3 +327,21 @@ def test_explicit_directory_cannot_hide_nonempty_compressed_stream(tmp_path):
     record["sha256"] = hashlib.sha256(data).hexdigest()
     with pytest.raises(ERRORS):
         dep.inspect_distribution(path, record)
+
+
+def test_dependency_preflights_late_local_header_before_hashing(tmp_path, monkeypatch):
+    import struct
+    path, record, _ = make_wheel(tmp_path, "fixture", {"x.py": b"synthetic"})
+    raw = bytearray(path.read_bytes())
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        late = archive.infolist()[-1].header_offset
+    struct.pack_into("<L", raw, late + 14, 0)
+    path.write_bytes(raw)
+    record["sha256"] = hashlib.sha256(raw).hexdigest()
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("invalid local layout reached member hashing")
+
+    monkeypatch.setattr(app, "_wheel_member_hash", forbidden)
+    with pytest.raises(ERRORS):
+        dep.inspect_distribution(path, record)

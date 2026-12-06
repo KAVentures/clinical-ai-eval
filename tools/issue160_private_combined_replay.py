@@ -361,6 +361,8 @@ def open_package(raw, manifest_pin, *, authorized=False):
                 total += entry.file_size
                 gate.require(total <= MAX_AGGREGATE + MAX_MANIFEST, "private replay archive budget exceeded")
             gate.require(MANIFEST_NAME in index, "private replay manifest missing")
+            gate.preflight_zip_layout(archive, {name: entry.file_size for name, entry in index.items()},
+                                      archive_bytes=raw)
             manifest = _json(_read_entry(archive, index.pop(MANIFEST_NAME), MAX_MANIFEST, raw))
             p, declared = _manifest_rows(manifest, manifest_pin)
             same(sorted(index), sorted(declared), "archive member roster differs from manifest")
