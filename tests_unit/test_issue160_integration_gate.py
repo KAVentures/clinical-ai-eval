@@ -484,3 +484,22 @@ def test_tree_parser_exact_multibyte_path_limit(monkeypatch):
     assert list(gate.parse_tree(raw, "sha1")) == [name]
     with pytest.raises(gate.GateError):
         gate.parse_tree(raw[:-1] + "å".encode("utf-8") + b"\0", "sha1")
+
+
+def test_bounded_command_supports_explicit_working_directory(tmp_path):
+    import sys
+    command = [sys.executable, "-c", "import pathlib; print(pathlib.Path.cwd())"]
+    code, raw = gate._bounded_command(command, env=os.environ.copy(), maximum=4096,
+                                      timeout=10, cwd=tmp_path)
+    assert code == 0
+    assert Path(os.fsdecode(raw).strip()).resolve() == tmp_path.resolve()
+
+
+def test_bounded_command_distinguishes_timeout_and_overflow():
+    import sys
+    with pytest.raises(gate.CommandTimeout):
+        gate._bounded_command([sys.executable, "-c", "import time; time.sleep(20)"],
+                              env=os.environ.copy(), maximum=100, timeout=0.25)
+    with pytest.raises(gate.CommandOutputLimit):
+        gate._bounded_command([sys.executable, "-c", "print('overflow')"],
+                              env=os.environ.copy(), maximum=1, timeout=10)

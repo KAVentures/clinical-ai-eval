@@ -723,7 +723,15 @@ _COMMAND_BLOCK = 65536
 _COMMAND_CLEANUP_SECONDS = 5
 
 
-def _bounded_command(command, *, env, maximum, timeout):
+class CommandTimeout(GateError):
+    """The subprocess did not complete its output and exit within the deadline."""
+
+
+class CommandOutputLimit(GateError):
+    """The subprocess emitted more stdout bytes than authorized."""
+
+
+def _bounded_command(command, *, env, maximum, timeout, cwd=None, terminate_group_on_success=False):
     """Run a trusted local executable with a live stdout and time budget.
 
     The pipe reader retains at most maximum bytes plus a one-byte overflow
@@ -735,6 +743,9 @@ def _bounded_command(command, *, env, maximum, timeout):
     require(type(maximum) is int and maximum >= 0 and
             type(timeout) in (int, float) and math.isfinite(timeout) and timeout > 0,
             "invalid Git command resource budget")
+    require(type(terminate_group_on_success) is bool and
+            (not terminate_group_on_success or os.name == "posix"),
+            "POSIX process-group cleanup required")
     deadline = time.monotonic() + timeout
     process = None
     reader = None
@@ -761,7 +772,7 @@ def _bounded_command(command, *, env, maximum, timeout):
             output.put((None, "overflow" if isinstance(exc, GateError) else "read"))
 
     try:
-        process = subprocess.Popen(command, env=env, stdout=subprocess.PIPE,
+        process = subprocess.Popen(command, env=env, cwd=cwd, stdout=subprocess.PIPE,
                                    stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
                                    bufsize=0, start_new_session=group)
         reader = threading.Thread(target=consume, args=(process.stdout,), daemon=True)
@@ -770,18 +781,22 @@ def _bounded_command(command, *, env, maximum, timeout):
         try:
             raw, error = output.get(timeout=max(0, deadline - time.monotonic()))
         except queue.Empty as exc:
-            raise GateError("local Git object read failed or timed out") from exc
-        require(error != "overflow", "Git command output exceeds limit")
+            raise CommandTimeout("local Git object read failed or timed out") from exc
+        if error == "overflow":
+            raise CommandOutputLimit("Git command output exceeds limit")
         require(error is None, "local Git object read failed or timed out")
         remaining = deadline - time.monotonic()
-        require(remaining > 0, "local Git object read failed or timed out")
+        if remaining <= 0:
+            raise CommandTimeout("local Git object read failed or timed out")
         code = process.wait(timeout=remaining)
         completed = True
         return code, raw
-    except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+    except subprocess.TimeoutExpired as exc:
+        raise CommandTimeout("local Git object read failed or timed out") from exc
+    except (OSError, RuntimeError) as exc:
         raise GateError("local Git object read failed or timed out") from exc
     finally:
-        if process is not None and not completed:
+        if process is not None and (not completed or terminate_group_on_success):
             # Git is launched in a new POSIX session, so timeout/overflow
             # also stops a descendant that retains its stdout pipe.
             # On other systems kill the directly spawned process only.
