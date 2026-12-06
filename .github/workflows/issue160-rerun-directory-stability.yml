@@ -53,6 +53,8 @@ on:
       - tests_unit/test_issue160_release_payload.py
       - tests_unit/test_issue160_dependency_payload.py
       - tests_unit/test_issue160_install_record_audit.py
+      - tools/issue160_pytest_event_junit.py
+      - tests_unit/test_issue160_pytest_event_junit.py
       - .github/workflows/issue160-rerun-directory-stability.yml
 permissions:
   contents: read
@@ -105,4 +107,5 @@ jobs:
             tests_unit/test_issue160_json_custody.py \
             tests_unit/test_issue160_release_payload.py \
             tests_unit/test_issue160_dependency_payload.py \
-            tests_unit/test_issue160_install_record_audit.py
+            tests_unit/test_issue160_install_record_audit.py \
+            tests_unit/test_issue160_pytest_event_junit.py
