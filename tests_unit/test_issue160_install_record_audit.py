@@ -381,3 +381,16 @@ def test_audit_custody_not_serialized(prepared):
     bound = audit.audit(destination, receipt, SOURCE, RELEASE,
                         _expected_site_snapshot=custody["site"])
     assert bound == audit.audit(destination, receipt, SOURCE, RELEASE)
+
+
+@pytest.mark.parametrize("line_end", [b"\n", b"\r\n", b"\r"])
+def test_installed_record_preserves_quoted_path(line_end):
+    raw = b'"a,""quoted"".py",,' + line_end + b"b.py,,"
+    rows = audit.parse_record(raw, ("lib", "python3.13", "site-packages"))
+    assert [r["site_path"] for r in rows.values()] == ['a,"quoted".py', "b.py"]
+
+
+def test_installed_record_rejects_wide_row_before_csv_decoding(monkeypatch):
+    monkeypatch.setattr(app.csv, "reader", lambda *a, **k: pytest.fail("wide RECORD reached decoder"))
+    with pytest.raises(audit.RecordError, match="malformed installed RECORD"):
+        audit.parse_record(b"," * (2 * app.MAX_PATH + 257), ("lib", "site-packages"))

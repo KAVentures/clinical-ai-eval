@@ -497,3 +497,48 @@ def test_application_ignores_unrelated_root_contents(tmp_path, approved, monkeyp
     monkeypatch.setattr(os, "scandir", scan)
     assert payload.summarize([], payload.compare_installed(site, observed, DIST))[
         "installed_stable_payload_matches"]
+
+
+@pytest.mark.parametrize("line_end", ["\n", "\r\n", "\r"])
+@pytest.mark.parametrize("final_terminator", [True, False])
+def test_record_stream_preserves_quoted_paths_and_line_endings(line_end, final_terminator):
+    name = 'caeval/a,"quoted".py'
+    raw = b"fixture"
+    members = {name: payload._hashes(raw), DIST + "/RECORD": payload._hashes(b"")}
+    data = io.StringIO(newline="")
+    writer = csv.writer(data, lineterminator=line_end)
+    checksum = base64.urlsafe_b64encode(hashlib.sha256(raw).digest()).decode().rstrip("=")
+    writer.writerow([name, "sha256=" + checksum, str(len(raw))])
+    writer.writerow([DIST + "/RECORD", "", ""])
+    value = data.getvalue()
+    if not final_terminator:
+        value = value[:-len(line_end)]
+    payload._record(value.encode(), members, DIST + "/RECORD")
+
+
+def test_wide_record_rejected_before_csv_field_allocation(monkeypatch):
+    raw = b"," * (2 * payload.MAX_PATH + 257)
+    monkeypatch.setattr(payload.csv, "reader", lambda *a, **k: pytest.fail("overwide RECORD decoded"))
+    with pytest.raises(payload.PayloadError, match="row exceeds byte limit"):
+        list(payload._record_rows(raw, 1))
+
+
+def test_record_count_precedes_excess_row_decoding(monkeypatch):
+    original = payload.csv.reader
+    observed = []
+
+    def spy(*args, **kwargs):
+        observed.append(True)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(payload.csv, "reader", spy)
+    with pytest.raises(payload.PayloadError, match="row count exceeds"):
+        list(payload._record_rows(b"a,,\nb,,\nc,,\n", 2))
+    assert len(observed) == 2
+
+
+@pytest.mark.parametrize("raw", [b'\n', b'"unterminated,,\n', b'"line\nbreak",,\n',
+                                b'a,,,\n', b'a,\xff,\n', b'a,,\n\n'])
+def test_record_rejects_malformed_or_multiline_physical_rows(raw):
+    with pytest.raises(payload.PayloadError):
+        list(payload._record_rows(raw, 100))

@@ -11,9 +11,7 @@ from __future__ import annotations
 import argparse
 import base64
 import configparser
-import csv
 import hashlib
-import io
 import os
 from pathlib import Path
 import re
@@ -126,14 +124,12 @@ def parse_record(raw, site_parts, max_rows=MAX_ROWS):
     rows = {}
     aliases = set()
     try:
-        for fields in csv.reader(io.StringIO(raw.decode("utf-8"), newline=""), strict=True):
-            require(len(fields) == 3 and len(rows) < max_rows, "invalid or excessive installed RECORD rows")
-            name, checksum, size = fields
+        for name, checksum, size in app._record_rows(raw, max_rows):
             path, site_path = _relative(name, site_parts)
             require(path.casefold() not in aliases, "duplicate or case-aliased installed RECORD path")
             aliases.add(path.casefold())
             rows[path] = {"path": path, "site_path": site_path, "claim": _claim(checksum, size)}
-    except (UnicodeError, csv.Error) as exc:
+    except app.PayloadError as exc:
         raise RecordError("malformed installed RECORD") from exc
     require(bool(rows), "empty installed RECORD")
     return rows

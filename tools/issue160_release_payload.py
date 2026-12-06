@@ -188,27 +188,59 @@ def _wheel_info(raw):
             fields.get_all("Wheel-Version") == ["1.0"], "only the current pure-Python wheel layout is supported")
 
 
+_RECORD_END = re.compile(rb"\r\n|\r|\n")
+
+
+def _record_rows(raw, maximum_rows):
+    """Stream bounded physical RECORD rows before invoking the CSV decoder.
+
+    Accepted fields are ASCII package paths, canonical SHA-256 commitments,
+    and decimal byte counts. Paths can contain quoted commas or quotes, but
+    no valid field can contain CR or LF. Thus an oversized or unterminated
+    physical record can be refused without allocating an arbitrary number
+    of CSV fields. Preserve LF, CRLF, CR and a final row without a terminator.
+    """
+    require(isinstance(raw, bytes) and type(maximum_rows) is int and maximum_rows >= 0,
+            "invalid wheel RECORD input or row budget")
+    # At worst a quoted ASCII path doubles every quote; the remaining two
+    # fields, delimiters and quotes fit comfortably within 256 extra bytes.
+    maximum_row = 2 * MAX_PATH + 256
+    position = count = 0
+
+    def decode(start, stop):
+        require(0 < stop - start <= maximum_row, "wheel RECORD row exceeds byte limit")
+        try:
+            row = next(csv.reader([raw[start:stop].decode("utf-8")], strict=True))
+        except (csv.Error, UnicodeError, StopIteration) as exc:
+            raise PayloadError("invalid wheel RECORD encoding") from exc
+        require(len(row) == 3, "invalid wheel RECORD row")
+        return row
+
+    for boundary in _RECORD_END.finditer(raw):
+        require(count < maximum_rows, "wheel RECORD row count exceeds limit")
+        yield decode(position, boundary.start())
+        count += 1
+        position = boundary.end()
+    if position < len(raw):
+        require(count < maximum_rows, "wheel RECORD row count exceeds limit")
+        yield decode(position, len(raw))
+
+
 def _record(raw, members, record_path):
     require(len(raw) <= MAX_FILE_BYTES, "wheel RECORD too large")
-    try:
-        rows = csv.reader(io.StringIO(raw.decode("utf-8"), newline=""), strict=True)
-        seen = set()
-        for row in rows:
-            require(len(row) == 3, "invalid wheel RECORD row")
-            path, checksum, size = row
-            _path(path)
-            require(path in members and path not in seen, "unexpected or duplicated wheel RECORD member")
-            seen.add(path)
-            if path == record_path:
-                require(checksum == size == "", "RECORD must not self-hash")
-            else:
-                entry = members[path]
-                expected = base64.urlsafe_b64encode(bytes.fromhex(entry["sha256"])).decode("ascii").rstrip("=")
-                require(checksum == "sha256=" + expected and size == str(entry["bytes"]),
-                        "wheel RECORD digest or size differs")
-        require(seen == set(members), "wheel RECORD omits members")
-    except (csv.Error, UnicodeError) as exc:
-        raise PayloadError("invalid wheel RECORD encoding") from exc
+    seen = set()
+    for path, checksum, size in _record_rows(raw, len(members)):
+        _path(path)
+        require(path in members and path not in seen, "unexpected or duplicated wheel RECORD member")
+        seen.add(path)
+        if path == record_path:
+            require(checksum == size == "", "RECORD must not self-hash")
+        else:
+            entry = members[path]
+            expected = base64.urlsafe_b64encode(bytes.fromhex(entry["sha256"])).decode("ascii").rstrip("=")
+            require(checksum == "sha256=" + expected and size == str(entry["bytes"]),
+                    "wheel RECORD digest or size differs")
+    require(seen == set(members), "wheel RECORD omits members")
 
 
 def inspect_wheel(path, expected_sha, dist_info):
