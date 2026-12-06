@@ -82,22 +82,31 @@ def _plan(value, pin):
     return p
 
 
-def _files(directory, rows):
+def _directory_reader(directory, rows):
+    """Stream exact package bytes under one bounded roster observation.
+
+    Retain only identities and paths between reads, never the full
+    collection. The native preflight and replay still check every pin.
+    """
     root = Path(directory)
-    gate.require(root.is_dir() and not root.is_symlink(), "private package directory required")
-    expected = {"package-%03d.zip" % i for i in range(1, len(rows) + 1)}
-    seen = set()
-    total = 0
-    for entry in root.iterdir():
-        gate.require(entry.name in expected and entry.name not in seen and
-                     not entry.is_symlink() and entry.is_file(), "unexpected private package directory member")
-        size = entry.stat().st_size
-        gate.require(0 < size <= bundle.MAX_PACKAGE, "private package size outside limit")
-        total += size
-        gate.require(total <= MAX_TOTAL_PACKAGE_BYTES, "aggregate native history package limit exceeded")
-        seen.add(entry.name)
-    same(sorted(seen), sorted(expected), "private package directory incomplete")
-    return [root / name for name in sorted(expected)]
+    expected = ["package-%03d.zip" % i for i in range(1, len(rows) + 1)]
+    entries, before = bundle._capture_directory(root, expected, label="history package")
+    gate._preflight_directory_bytes(before, dict.fromkeys(expected, bundle.MAX_PACKAGE),
+                                    MAX_TOTAL_PACKAGE_BYTES)
+    sizes = {name: info[4] for name, info in before[1]}
+
+    def read(index):
+        gate.require(type(index) is int and 0 <= index < len(expected),
+                     "private history package index differs")
+        name = expected[index]
+        raw = bundle._read_regular(entries[name], sizes[name])
+        gate.require(len(raw) == sizes[name], "private history package size changed")
+        return raw
+
+    def confirm():
+        bundle._confirm_directory(root, expected, before, label="history package")
+
+    return read, confirm
 
 
 def _preflight(read_package, rows):
@@ -196,10 +205,10 @@ def capture(repository, plan, plan_pin, read_package, *, authorized=False):
 def capture_directory(repository, plan, plan_pin, directory, *, authorized=False):
     gate.require(authorized is True, "explicit private history replay authorization required")
     p = _plan(plan, plan_pin)
-    paths = _files(directory, p["package_roster"])
-    return capture(repository, plan, plan_pin,
-                   lambda index: bundle._read_regular(paths[index], bundle.MAX_PACKAGE),
-                   authorized=True)
+    read, confirm = _directory_reader(directory, p["package_roster"])
+    result = capture(repository, plan, plan_pin, read, authorized=True)
+    confirm()
+    return result
 
 
 def verify(report, pin, *inputs, authorized=False):
@@ -290,11 +299,11 @@ def extend_directory(repository, prior, prior_pin, prior_plan, prior_plan_pin,
                      current_plan, current_plan_pin, directory, *, authorized=False):
     gate.require(authorized is True, "explicit private history replay authorization required")
     _, new, _ = _extension_plans(prior_plan, prior_plan_pin, current_plan, current_plan_pin)
-    paths = _files(directory, new["package_roster"])
-    return extend(repository, prior, prior_pin, prior_plan, prior_plan_pin,
-                  current_plan, current_plan_pin,
-                  lambda index: bundle._read_regular(paths[index], bundle.MAX_PACKAGE),
-                  authorized=True)
+    read, confirm = _directory_reader(directory, new["package_roster"])
+    result = extend(repository, prior, prior_pin, prior_plan, prior_plan_pin,
+                    current_plan, current_plan_pin, read, authorized=True)
+    confirm()
+    return result
 
 
 def verify_extension(report, pin, *inputs, authorized=False):

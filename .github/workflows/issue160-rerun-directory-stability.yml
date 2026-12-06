@@ -37,6 +37,8 @@ on:
       - tools/issue160_cross_pr_test_assurance.py
       - tests_unit/test_issue160_native_collection_assembly.py
       - tests_unit/test_issue160_cross_pr_test_assurance.py
+      - tools/issue160_native_replay_history.py
+      - tests_unit/test_issue160_native_replay_history.py
       - .github/workflows/issue160-rerun-directory-stability.yml
 permissions:
   contents: read
@@ -80,4 +82,5 @@ jobs:
             tests_unit/test_issue160_ci_pytest_raw_replay.py \
             tests_unit/test_issue160_ci_pytest_matrix.py \
             tests_unit/test_issue160_native_collection_assembly.py \
-            tests_unit/test_issue160_cross_pr_test_assurance.py
+            tests_unit/test_issue160_cross_pr_test_assurance.py \
+            tests_unit/test_issue160_native_replay_history.py

@@ -291,6 +291,8 @@ def _prepared(root, pins):
     pins = _pins(pins)
     names = ["prepared-%03d.json" % index for index in range(1, len(pins) + 1)]
     found, before = batch._capture_members(root, names, label="prepared response")
+    gate._preflight_directory_bytes(before, dict.fromkeys(names, batch.MAX_ITEM_BYTES + MAX_PLAN_BYTES),
+                                    batch.MAX_INPUT_BYTES + MAX_PLAN_BYTES)
     result, total = [], 0
     for name in names:
         entry = found[name]

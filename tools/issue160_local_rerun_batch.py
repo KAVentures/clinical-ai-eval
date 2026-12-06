@@ -563,6 +563,7 @@ def _read_items(root, count):
                  "invalid local batch directory item count")
     names = ["response-%03d.json" % index for index in range(1, count + 1)]
     found, before = _capture_members(root, names, label="local batch response")
+    gate._preflight_directory_bytes(before, dict.fromkeys(names, MAX_ITEM_BYTES), MAX_INPUT_BYTES)
     total = 0
     values = []
     for name in names:
