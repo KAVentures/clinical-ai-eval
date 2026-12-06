@@ -133,6 +133,7 @@ def _archive(raw, expected):
     gate.require(hashlib.sha256(raw).hexdigest() == gate._digest(expected),
                  "citation artifact archive digest differs")
     try:
+        gate.preflight_zip(raw, 2)
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
             entries = archive.infolist()
             gate.require(len(entries) == 2 and {entry.filename for entry in entries} == {"manifest.json", "report.json"},
@@ -143,13 +144,11 @@ def _archive(raw, expected):
                              not (entry.flag_bits & 1) and stat.S_IFMT(entry.external_attr >> 16) in (0, stat.S_IFREG) and
                              entry.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED) and
                              0 < entry.file_size <= MAX_ENTRY, "unsupported citation archive member")
-                with archive.open(entry) as handle:
-                    data = handle.read(MAX_ENTRY + 1)
-                gate.require(len(data) == entry.file_size, "citation archive member length differs")
+                data = gate.read_zip_member(archive, entry, MAX_ENTRY)
                 docs[entry.filename] = json.loads(data.decode("utf-8"), object_pairs_hook=gate._unique,
                                                   parse_constant=gate._constant)
             return docs
-    except (OSError, ValueError, UnicodeError, RuntimeError, EOFError, RecursionError, zipfile.BadZipFile) as exc:
+    except gate.ZIP_READ_ERRORS as exc:
         raise gate.GateError("invalid citation receipt archive") from exc
 
 

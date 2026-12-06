@@ -351,6 +351,7 @@ def read_archive(raw, expected):
     require(isinstance(raw, bytes) and 0 < len(raw) <= MAX_ARCHIVE and
             hashlib.sha256(raw).hexdigest() == expected, "payload archive digest or size differs")
     try:
+        gate.preflight_zip(raw, len(REPORT_NAMES))
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
             entries = archive.infolist()
             require(0 < len(entries) <= len(REPORT_NAMES), "invalid payload archive member count")
@@ -362,13 +363,11 @@ def read_archive(raw, expected):
                         stat.S_IFMT(entry.external_attr >> 16) in (0, stat.S_IFREG) and
                         entry.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED) and
                         0 < entry.file_size <= MAX_ENTRY, "invalid payload archive member")
-                with archive.open(entry) as handle:
-                    data = handle.read(MAX_ENTRY + 1)
-                require(len(data) == entry.file_size and len(data) <= MAX_ENTRY, "payload receipt length differs")
+                data = gate.read_zip_member(archive, entry, MAX_ENTRY)
                 reports[name] = json.loads(data.decode("utf-8"), object_pairs_hook=gate._unique,
                                            parse_constant=gate._constant)
             return reports
-    except (OSError, ValueError, UnicodeError, RuntimeError, EOFError, RecursionError, zipfile.BadZipFile) as exc:
+    except gate.ZIP_READ_ERRORS as exc:
         raise gate.GateError("invalid retained payload archive") from exc
 
 

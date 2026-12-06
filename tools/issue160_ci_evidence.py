@@ -361,6 +361,7 @@ def _read_archive(raw, expected):
     gate.require(isinstance(raw, bytes) and 0 < len(raw) <= MAX_ARCHIVE, "bounded artifact archive required")
     gate.require(hashlib.sha256(raw).hexdigest() == expected, "artifact archive digest differs")
     try:
+        gate.preflight_zip(raw, len(acceptance.STAGES) + 2)
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
             entries = archive.infolist()
             names = {x.filename for x in entries}
@@ -377,10 +378,7 @@ def _read_archive(raw, expected):
                              stat.S_IFMT(mode) in (0, stat.S_IFREG) and
                              entry.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED) and
                              0 < entry.file_size <= MAX_ENTRY, "unsupported receipt archive member")
-                with archive.open(entry) as handle:
-                    data = handle.read(MAX_ENTRY + 1)
-                gate.require(len(data) == entry.file_size and len(data) <= MAX_ENTRY,
-                             "receipt archive member length differs")
+                data = gate.read_zip_member(archive, entry, MAX_ENTRY)
                 if entry.filename in required:
                     docs[entry.filename] = json.loads(data.decode("utf-8"), object_pairs_hook=gate._unique,
                                                       parse_constant=gate._constant)
@@ -388,7 +386,7 @@ def _read_archive(raw, expected):
                     stage = entry.filename[len("receipts/"):-len(".json")]
                     receipts[stage] = data
             return docs, receipts
-    except (OSError, ValueError, UnicodeError, RuntimeError, EOFError, RecursionError, zipfile.BadZipFile) as exc:
+    except gate.ZIP_READ_ERRORS as exc:
         raise gate.GateError("invalid receipt archive") from exc
 
 

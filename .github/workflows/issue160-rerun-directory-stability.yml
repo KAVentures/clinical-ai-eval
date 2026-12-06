@@ -39,6 +39,13 @@ on:
       - tests_unit/test_issue160_cross_pr_test_assurance.py
       - tools/issue160_native_replay_history.py
       - tests_unit/test_issue160_native_replay_history.py
+      - tools/issue160_citation_ci_evidence.py
+      - tools/issue160_payload_receipts.py
+      - tools/issue160_local_rerun_handoff_package.py
+      - tests_unit/test_issue160_citation_ci_evidence.py
+      - tests_unit/test_issue160_payload_receipts.py
+      - tests_unit/test_issue160_local_rerun_handoff_package.py
+      - tests_unit/test_issue160_zip_preflight.py
       - .github/workflows/issue160-rerun-directory-stability.yml
 permissions:
   contents: read
@@ -83,4 +90,8 @@ jobs:
             tests_unit/test_issue160_ci_pytest_matrix.py \
             tests_unit/test_issue160_native_collection_assembly.py \
             tests_unit/test_issue160_cross_pr_test_assurance.py \
-            tests_unit/test_issue160_native_replay_history.py
+            tests_unit/test_issue160_native_replay_history.py \
+            tests_unit/test_issue160_citation_ci_evidence.py \
+            tests_unit/test_issue160_payload_receipts.py \
+            tests_unit/test_issue160_local_rerun_handoff_package.py \
+            tests_unit/test_issue160_zip_preflight.py

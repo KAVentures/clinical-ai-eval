@@ -257,6 +257,7 @@ def open_package(raw, manifest_pin, package_pin, *, authorized=False):
                  "bounded private handoff package required")
     same(bundle._sha(raw), gate._digest(package_pin), "handoff package byte pin differs")
     try:
+        gate.preflight_zip(raw, len(MEMBERS) + 1)
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
             entries = archive.infolist()
             gate.require(len(entries) == len(MEMBERS) + 1, "handoff package member count differs")
@@ -277,7 +278,7 @@ def open_package(raw, manifest_pin, package_pin, *, authorized=False):
                 data = bundle._read_entry(archive, index[name], row["size_bytes"])
                 same(bundle._sha(data), row["sha256"], "handoff member byte digest differs")
                 files[name] = data
-    except (OSError, ValueError, RuntimeError, EOFError, UnicodeError, RecursionError, zipfile.BadZipFile) as exc:
+    except gate.ZIP_READ_ERRORS as exc:
         raise gate.GateError("invalid private handoff package") from exc
     h, value = bundle._json(files[HANDOFF]), bundle._json(files[SUPPLEMENT])
     rebuilt, expected = _bytes(h, p["handoff_sha256"], value, p["supplement_sha256"])

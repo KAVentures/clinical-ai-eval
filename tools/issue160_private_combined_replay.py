@@ -344,11 +344,7 @@ def _member_info(entry):
 
 
 def _read_entry(archive, entry, maximum):
-    with archive.open(entry) as handle:
-        raw = handle.read(maximum + 1)
-    gate.require(len(raw) == entry.file_size and len(raw) <= maximum,
-                 "private replay archive member length differs")
-    return raw
+    return gate.read_zip_member(archive, entry, maximum)
 
 
 def open_package(raw, manifest_pin, *, authorized=False):
@@ -358,6 +354,7 @@ def open_package(raw, manifest_pin, *, authorized=False):
     gate.require(isinstance(raw, bytes) and 0 < len(raw) <= MAX_PACKAGE,
                  "bounded private replay package required")
     try:
+        gate.preflight_zip(raw, len(JSON_NAMES) + len(ARCHIVES) + len(OPTIONAL_JSON) + 1)
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
             entries = archive.infolist()
             gate.require(len(entries) <= len(JSON_NAMES) + len(ARCHIVES) + len(OPTIONAL_JSON) + 1,
@@ -381,7 +378,7 @@ def open_package(raw, manifest_pin, *, authorized=False):
                 data = _read_entry(archive, index[name], row["size_bytes"])
                 same(_sha(data), row["sha256"], "archive member digest differs from manifest")
                 members[name] = data
-    except (OSError, ValueError, RuntimeError, EOFError, UnicodeError, RecursionError, zipfile.BadZipFile) as exc:
+    except gate.ZIP_READ_ERRORS as exc:
         raise gate.GateError("invalid private replay package") from exc
     same(_manifest(members, p["semantic_pins"]), manifest, "private replay manifest does not reproduce")
     return manifest, members

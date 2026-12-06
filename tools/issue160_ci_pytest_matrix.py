@@ -265,6 +265,7 @@ def _archive(raw, expected):
                  "bounded pytest matrix archive required")
     same(hashlib.sha256(raw).hexdigest(), gate._digest(expected), "pytest matrix archive digest differs")
     try:
+        gate.preflight_zip(raw, 1)
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
             members = archive.infolist()
             gate.require(len(members) == 1 and members[0].filename == MEMBER,
@@ -275,11 +276,9 @@ def _archive(raw, expected):
                          and member.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
                          and 0 < member.file_size <= MAX_RECEIPT_BYTES,
                          "unsupported minimized pytest archive member")
-            with archive.open(member) as handle:
-                data = handle.read(MAX_RECEIPT_BYTES + 1)
-            same(len(data), member.file_size, "pytest summary member length differs")
+            data = gate.read_zip_member(archive, member, MAX_RECEIPT_BYTES)
             return bundle._json(data)
-    except (OSError, ValueError, UnicodeError, RuntimeError, EOFError, RecursionError, zipfile.BadZipFile) as exc:
+    except gate.ZIP_READ_ERRORS as exc:
         raise gate.GateError("invalid minimized pytest archive") from exc
 
 

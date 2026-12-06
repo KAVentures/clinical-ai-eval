@@ -13,6 +13,9 @@ import json
 import os
 import re
 import stat
+import struct
+import zipfile
+import zlib
 import subprocess
 import sys
 import tempfile
@@ -209,6 +212,98 @@ def _preflight_directory_bytes(snapshot, limits, aggregate, *, exact_sizes=None)
         total += size
         require(total <= aggregate, "private directory aggregate byte budget exceeded")
     return total
+
+
+# End-of-central-directory and central-directory fixed layouts from the
+# ZIP specification. Preflight scans metadata only, without allocating a
+# ZipInfo object per member or decompressing any untrusted entry.
+_ZIP_END = struct.Struct("<4s4H2LH")
+_ZIP_CENTRAL = struct.Struct("<4s6H3L5H2L")
+_ZIP64_LOCATOR = struct.Struct("<4sLQL")
+_ZIP64_END = struct.Struct("<4sQ2H2L4Q")
+ZIP_READ_ERRORS = (OSError, ValueError, UnicodeError, RuntimeError, EOFError,
+                   RecursionError, zipfile.BadZipFile, zlib.error, NotImplementedError)
+
+
+def preflight_zip(raw, maximum_members):
+    """Bound the *actual* central directory before opening a private ZIP.
+
+    ZIP's declared member count is not a trusted allocation bound: Python
+    reads central records until the declared byte span is exhausted. Check
+    both counts and the complete span using fixed-size unpacking. Permit
+    standard single-disk ZIP and the fixed ZIP64 end records understood by
+    the stdlib, including ordinary archive comments and prepended bytes.
+    Per-member paths, compression, size, digests and schema are still
+    checked by each native consumer. This does not authenticate the ZIP.
+    """
+    require(type(maximum_members) is int and maximum_members > 0 and
+            isinstance(raw, bytes) and len(raw) >= _ZIP_END.size,
+            "bounded ZIP central directory required")
+    # Match the stdlib's fast path for archives without comments; otherwise
+    # search only the last maximum-comment span, never the whole archive.
+    end = len(raw) - _ZIP_END.size
+    if raw[end:end + 4] != b"PK\x05\x06" or raw[-2:] != b"\x00\x00":
+        end = raw.rfind(b"PK\x05\x06", max(0, end - 65535))
+    require(end >= 0 and end + _ZIP_END.size <= len(raw),
+            "ZIP end record unavailable")
+    _, disk, central_disk, local_count, count, size, offset, comment = _ZIP_END.unpack_from(raw, end)
+    require(end + _ZIP_END.size + comment <= len(raw),
+            "truncated ZIP comment")
+    require(disk == central_disk == 0 and local_count == count,
+            "multi-disk ZIP refused")
+    central_end = end
+    locator = end - _ZIP64_LOCATOR.size
+    if locator >= 0 and raw[locator:locator + 4] == b"PK\x06\x07":
+        _, locator_disk, zip64_offset, disks = _ZIP64_LOCATOR.unpack_from(raw, locator)
+        record = locator - _ZIP64_END.size
+        require(locator_disk == 0 and disks == 1 and record >= 0,
+                "invalid ZIP64 locator")
+        signature, length, _, _, disk64, central_disk64, local64, count64, size64, offset64 = (
+            _ZIP64_END.unpack_from(raw, record))
+        require(signature == b"PK\x06\x06" and length == 44 and
+                disk64 == central_disk64 == 0 and local64 == count64,
+                "unsupported ZIP64 end record")
+        require(count in (count64, 0xffff) and size in (size64, 0xffffffff) and
+                offset in (offset64, 0xffffffff), "inconsistent ZIP64 end records")
+        count, size, offset = count64, size64, offset64
+        central_end = record
+        require(zip64_offset == offset + size, "ZIP64 record offset differs")
+    else:
+        require(count != 0xffff and size != 0xffffffff and offset != 0xffffffff,
+                "ZIP64 locator required")
+    require(count <= maximum_members and size <= central_end and offset <= central_end - size,
+            "ZIP central directory exceeds member or byte bound")
+    start = central_end - size
+    cursor = start
+    seen = 0
+    while cursor < central_end:
+        require(seen < maximum_members and seen < count and
+                central_end - cursor >= _ZIP_CENTRAL.size,
+                "ZIP central directory member count or length differs")
+        fields = _ZIP_CENTRAL.unpack_from(raw, cursor)
+        require(fields[0] == b"PK\x01\x02" and fields[13] == 0,
+                "invalid or multi-disk ZIP central record")
+        # filename, extra and comment byte lengths are 16-bit. No slicing or
+        # decoding of their content is necessary to bound the actual roster.
+        length = _ZIP_CENTRAL.size + fields[10] + fields[11] + fields[12]
+        require(fields[10] > 0 and length <= central_end - cursor,
+                "truncated ZIP central record")
+        cursor += length
+        seen += 1
+    require(cursor == central_end and seen == count,
+            "ZIP central directory count differs")
+    return seen
+
+
+def read_zip_member(archive, entry, maximum):
+    """Read one previously validated member using its observed size."""
+    require(type(maximum) is int and 0 < entry.file_size <= maximum,
+            "ZIP member exceeds size limit")
+    with archive.open(entry) as handle:
+        raw = handle.read(entry.file_size + 1)
+    require(len(raw) == entry.file_size and len(raw) <= maximum,
+            "ZIP member byte length differs")
+    return raw
 
 
 def read_json(path):
