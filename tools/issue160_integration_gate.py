@@ -310,6 +310,8 @@ def read_zip_member(archive, entry, maximum):
 # Use an explicit cross-version numeric-token limit: older supported
 # Python builds may lack the newer default integer conversion safeguard.
 MAX_JSON_NUMBER_CHARS = 4300
+MAX_JSON_NESTING = 256
+_JSON_STRUCTURE = re.compile(rb'["\\\\{}\[\]]')
 
 
 def _json_int(token):
@@ -327,11 +329,44 @@ def _json_float(token):
     return value
 
 
+def _preflight_json_nesting(raw):
+    """Bound nesting independently of Python's process recursion settings.
+
+    Scan structural ASCII bytes only. UTF-8 multibyte sequences cannot
+    contain these bytes; escaped characters and braces inside strings do
+    not contribute to depth. The actual decoder still checks all syntax.
+    """
+    depth = 0
+    quoted = False
+    escaped_at = -1
+    for match in _JSON_STRUCTURE.finditer(raw):
+        position = match.start()
+        character = raw[position]
+        if quoted:
+            if position == escaped_at:
+                continue
+            if character == 92:  # backslash
+                escaped_at = position + 1
+            elif character == 34:  # quote
+                quoted = False
+            continue
+        if character == 34:
+            quoted = True
+        elif character in (91, 123):  # [ {
+            depth += 1
+            require(depth <= MAX_JSON_NESTING, "JSON nesting exceeds limit")
+        elif character in (93, 125):  # ] }
+            depth -= 1
+            require(depth >= 0, "invalid JSON structure")
+    require(depth == 0 and not quoted, "incomplete JSON structure")
+
+
 def decode_json(raw, maximum):
     """Decode bounded UTF-8 evidence without duplicate keys or nonfinite numbers."""
     require(type(maximum) is int and isinstance(raw, bytes) and 0 < len(raw) <= maximum,
             "bounded nonempty JSON input required")
     try:
+        _preflight_json_nesting(raw)
         return json.loads(raw.decode("utf-8"), object_pairs_hook=_unique,
                           parse_constant=_constant, parse_int=_json_int,
                           parse_float=_json_float)

@@ -132,3 +132,30 @@ def test_direct_archive_file_read_refuses_mutation(tmp_path, monkeypatch, consum
         with pytest.raises(gate.GateError):
             read(target)
     assert len(visits) == 2
+
+
+@pytest.mark.parametrize("opening,closing", [(b"[", b"]"), (b'{"x":', b"}")])
+def test_nesting_boundary_independent_of_runtime_recursion_setting(opening, closing):
+    import sys
+    depth = gate.MAX_JSON_NESTING
+    ordinary = opening * depth + b"0" + closing * depth
+    excessive = opening * (depth + 1) + b"0" + closing * (depth + 1)
+    original = sys.getrecursionlimit()
+    try:
+        sys.setrecursionlimit(max(original, depth * 20))
+        assert gate.decode_json(ordinary, len(ordinary)) is not None
+        with pytest.raises(gate.GateError) as error:
+            gate.decode_json(excessive, len(excessive))
+        assert "nesting exceeds limit" in str(error.value.__cause__)
+    finally:
+        sys.setrecursionlimit(original)
+
+
+@pytest.mark.parametrize("value", [
+    "[" * 1000, "}" * 1000, '"' + "[" * 1000, "\\" + '"' + "{" * 1000,
+    "\\\\" + '"' + "]" * 1000, "Unicode ✓ [ ] { }",
+    {"quote": '"', "slash": "\\", "many": ["[" * 1000, "\\" * 1000]},
+])
+def test_json_structure_scanner_does_not_count_quoted_or_escaped_bytes(value):
+    raw = gate.canonical(value)
+    assert gate.decode_json(raw, len(raw)) == value
