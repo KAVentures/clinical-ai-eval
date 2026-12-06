@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+import stat
 import sys
 
 from . import issue160_ci_evidence as ci
@@ -158,25 +159,43 @@ def build(repository, collection_directory, collection_pin, ci_plan, ci_pin, ros
     return result, output
 
 
-def _directories(root):
-    gate.require(root.is_dir() and not root.is_symlink(), "private native assembly directory required")
-    for name in ("supplemental", "supplemental/archives"):
-        directory = root / name
-        gate.require(directory.is_dir() and not directory.is_symlink(), "exact supplemental directory required")
-
-
-def _roster(root, names, *, published):
-    _directories(root)
-    fixed = {name for name in names if "/" not in name}
-    fixed.add("supplemental")
+def _capture_roster(root, *, published):
+    """Observe the three bounded directories and all expected leaf identities."""
+    top = {name for name in FIXED if "/" not in name} | {"supplemental"}
     if published:
-        fixed.add(MANIFEST)
-    same(sorted(path.name for path in root.iterdir()), sorted(fixed), "assembly root roster differs")
-    same(sorted(path.name for path in (root / "supplemental").iterdir()),
-         ["archives", "matrix.json", "observation.json"], "supplemental directory roster differs")
-    expected = sorted(Path(name).name for name in names if name.startswith("supplemental/archives/"))
-    same(sorted(path.name for path in (root / "supplemental/archives").iterdir()), expected,
-         "supplemental archive roster differs")
+        top.add(MANIFEST)
+    first, a = bundle._capture_directory(root, top, label="assembly root", regular=False)
+    middle_names = {"archives", "matrix.json", "observation.json"}
+    middle, b = bundle._capture_directory(first["supplemental"], middle_names,
+                                          label="assembly supplemental", regular=False)
+    archive_names = {Path(name).name for name in OPTIONAL}
+    archives, d = bundle._capture_directory(middle["archives"], label="assembly archives",
+                                            maximum_members=len(archive_names))
+    gate.require(set(archives) <= archive_names, "unexpected assembled supplemental archive")
+    entries, identities = {}, {}
+    for prefix, paths, snapshot, directory_name in (
+        ("", first, a, "supplemental"),
+        ("supplemental/", middle, b, "archives"),
+        ("supplemental/archives/", archives, d, None),
+    ):
+        for name, info in snapshot[1]:
+            if name == directory_name:
+                gate.require(stat.S_ISDIR(info[2]), "assembly directory type differs")
+            else:
+                gate.require(stat.S_ISREG(info[2]), "assembly leaf type differs")
+                entries[prefix + name] = paths[name]
+                identities[prefix + name] = info
+    limits = {name: _limit(name) for name in entries}
+    leaf_snapshot = (a[0], tuple(sorted(identities.items())))
+    gate._preflight_directory_bytes(leaf_snapshot, limits,
+                                    MAX_TOTAL + (MAX_MANIFEST if published else 0))
+    return entries, (a, b, d), leaf_snapshot
+
+
+def _confirm_roster(root, expected, before, *, published):
+    entries, observed, _ = _capture_roster(root, published=published)
+    gate.require(set(entries) == set(expected) and observed == before,
+                 "assembly directory changed during read")
 
 
 def prepare(directory, *inputs, protected=(), authorized=False):
@@ -188,17 +207,22 @@ def prepare(directory, *inputs, protected=(), authorized=False):
     (root / "supplemental/archives").mkdir(mode=0o700)
     for name, raw in sorted(files.items()):
         bundle._write_private(root / name, raw)
-    _roster(root, files, published=False)
+    entries, before, _ = _capture_roster(root, published=False)
+    gate.require(set(entries) == set(files), "assembly publication member roster differs")
     for name, raw in files.items():
-        gate.require(bundle._read_regular(root / name, _limit(name)) == raw, "published assembly bytes differ")
+        gate.require(bundle._read_regular(entries[name], len(raw)) == raw, "published assembly bytes differ")
+    _confirm_roster(root, files, before, published=False)
     bundle._write_private(root / MANIFEST, _json(value))
+    retained, checked = _read(root, value["sha256"])
+    same(retained, value, "published assembly manifest differs")
+    gate.require(checked == files, "published assembly directory differs")
     return value
 
 
 def _read(directory, pin):
     root = Path(directory)
-    _directories(root)
-    raw = bundle._read_regular(root / MANIFEST, MAX_MANIFEST)
+    entries, before, leaf_snapshot = _capture_roster(root, published=True)
+    raw = bundle._read_regular(entries[MANIFEST], MAX_MANIFEST)
     value = bundle._json(raw)
     p = gate.open_envelope(value, SCHEMA, pin)
     gate.require(raw == _json(value), "noncanonical native assembly manifest")
@@ -208,22 +232,32 @@ def _read(directory, pin):
     rows = p["members"]
     gate.require(isinstance(rows, list) and len(FIXED) <= len(rows) <= len(FIXED)+len(OPTIONAL),
                  "bounded native assembly roster required")
-    files, total = {}, 0
+    index, total = {}, 0
     for row in rows:
         gate.fields(row, ("name", "size_bytes", "sha256"))
         name, size = row["name"], row["size_bytes"]
-        gate.require(name in FIXED + OPTIONAL and name not in files, "unexpected assembled member")
+        gate.require(name in FIXED + OPTIONAL and name not in index, "unexpected assembled member")
         gate.require(type(size) is int and 0 < size <= min(_limit(name), MAX_TOTAL-total),
                      "assembled member size exceeds byte budget")
-        raw = bundle._read_regular(root / name, size)
-        same(len(raw), size, "assembled member size differs")
-        same(bundle._sha(raw), gate._digest(row["sha256"]), "assembled member digest differs")
-        files[name] = raw
+        gate._digest(row["sha256"])
+        index[name] = row
         total += size
+    gate.require(set(FIXED) <= set(index) and set(entries) == set(index) | {MANIFEST},
+                 "assembly directory roster differs from manifest")
+    exact_sizes = {name: row["size_bytes"] for name, row in index.items()}
+    exact_sizes[MANIFEST] = len(raw)
+    gate._preflight_directory_bytes(leaf_snapshot, {name: _limit(name) for name in entries},
+                                    MAX_TOTAL + MAX_MANIFEST, exact_sizes=exact_sizes)
+    files = {}
+    for name, row in index.items():
+        data = bundle._read_regular(entries[name], row["size_bytes"])
+        same(len(data), row["size_bytes"], "assembled member size differs")
+        same(bundle._sha(data), row["sha256"], "assembled member digest differs")
+        files[name] = data
     expected, total = _members(files)
     same(rows, expected, "native assembly member roster differs")
     same(p["total_member_bytes"], total, "native assembly byte denominator differs")
-    _roster(root, files, published=True)
+    _confirm_roster(root, set(files) | {MANIFEST}, before, published=True)
     return value, files
 
 

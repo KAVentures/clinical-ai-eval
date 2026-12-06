@@ -298,3 +298,49 @@ def test_event_to_event_changes_are_descriptive_not_test_identity_pairs(prepared
     assert row["reported_count_delta"]["passed"] == 1
     assert not row["paired_test_identity_established"]
     assert not value["payload"]["test_identity_pairing_established"]
+
+
+def synthetic_side(root):
+    root.mkdir()
+    gate.write_json(root / "observation.json", {"synthetic": "observation"})
+    gate.write_json(root / "matrix.json", {"synthetic": "matrix"})
+    archives = root / "archives"
+    archives.mkdir()
+    (archives / "pytest-3.9.zip").write_bytes(b"fixture")
+    return archives
+
+
+def test_supplemental_side_retains_nested_archive_roster(tmp_path):
+    root = tmp_path / "side"
+    synthetic_side(root)
+    assert cross._read_side(root) == ({"synthetic": "observation"}, {"synthetic": "matrix"}, {"3.9": b"fixture"})
+
+
+@pytest.mark.parametrize("kind", ["extra_archive", "replace_archive", "replace_outer_json", "remove_archive"])
+def test_supplemental_side_refuses_mutation_between_outer_and_inner_reads(tmp_path, monkeypatch, kind):
+    root = tmp_path / "side"
+    archives = synthetic_side(root)
+    original = gate.read_json
+    reads = []
+
+    def interrupted(path):
+        value = original(path)
+        reads.append(path)
+        if len(reads) == 2:
+            victim = archives / "pytest-3.9.zip"
+            if kind == "extra_archive":
+                (archives / "pytest-3.12.zip").write_bytes(b"fixture")
+            elif kind == "remove_archive":
+                victim.unlink()
+            else:
+                if kind == "replace_outer_json":
+                    victim = root / "observation.json"
+                replacement = tmp_path / "replacement"
+                replacement.write_bytes(victim.read_bytes())
+                replacement.replace(victim)
+        return value
+
+    monkeypatch.setattr(gate, "read_json", interrupted)
+    with pytest.raises(gate.GateError):
+        cross._read_side(root)
+    assert len(reads) == 2
