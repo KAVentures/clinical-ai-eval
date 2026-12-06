@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+import stat
 import sys
 
 from . import issue160_ci_pytest_matrix as tested
@@ -561,11 +562,50 @@ def _exact_members(root, names, *, label, regular=True):
     return found
 
 
+def _member_identity(info):
+    """Portable observed file identity; deliberately excludes read-induced atime."""
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_nlink,
+            info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def _capture_members(root, names, *, label, regular=True):
+    """Capture a bounded roster and identities without following member symlinks.
+
+    These are before/after observations, not an atomic filesystem snapshot.
+    The caller must still verify the bytes and keep the source private.
+    """
+    root = Path(root)
+    try:
+        initial = root.lstat()
+        gate.require(stat.S_ISDIR(initial.st_mode),
+                     "private " + label + " directory required")
+        found = _exact_members(root, names, label=label, regular=regular)
+        members = []
+        for name, entry in sorted(found.items()):
+            info = entry.lstat()
+            gate.require(stat.S_ISREG(info.st_mode) or
+                         (not regular and stat.S_ISDIR(info.st_mode)),
+                         "unexpected " + label + " member type")
+            members.append((name, _member_identity(info)))
+        root_identity = _member_identity(initial)
+        gate.require(_member_identity(root.lstat()) == root_identity,
+                     label + " directory changed during enumeration")
+        return found, (root_identity, tuple(members))
+    except OSError as exc:
+        raise gate.GateError(label + " directory unavailable during enumeration") from exc
+
+
+def _confirm_members(root, names, expected, *, label, regular=True):
+    """Refuse an observed roster or identity change before returning evidence."""
+    _, observed = _capture_members(root, names, label=label, regular=regular)
+    gate.require(observed == expected, label + " directory changed during read")
+
+
 def _read_items(root, count):
     gate.require(type(count) is int and 1 <= count <= batch.MAX_RESPONSES,
                  "invalid local batch directory item count")
     names = ["response-%03d.json" % index for index in range(1, count + 1)]
-    found = _exact_members(root, names, label="local batch response")
+    found, before = _capture_members(root, names, label="local batch response")
     total = 0
     values = []
     for name in names:
@@ -577,6 +617,7 @@ def _read_items(root, count):
         total += len(raw)
         gate.require(total <= MAX_INPUT_BYTES, "local batch input budget exceeded")
         values.append(bundle._json(raw))
+    _confirm_members(root, names, before, label="local batch response")
     return values
 
 
