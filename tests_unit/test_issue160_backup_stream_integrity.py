@@ -391,3 +391,65 @@ def test_manifest_name_replaced_after_read_refused(tmp_path, monkeypatch):
                         lambda *args, **kwargs: SwapAfterRead(real(*args, **kwargs)))
     with pytest.raises(buyer.BuyerError, match="manifest changed during read"):
         backup._manifest_bytes(path)
+
+
+def test_restore_publication_detects_corruption_after_move(workspace,tmp_path,monkeypatch):
+    from pathlib import Path
+    checkpoint=tmp_path/"checkpoint"
+    receipt=backup.create(workspace,checkpoint,services_stopped=True)
+    dest=tmp_path/"restored"
+    original=Path.rename
+    seen=[]
+    def corrupt(path,target):
+        result=original(path,target)
+        if path.parent.name==".restore-staging" and path.name!=buyer.STATE_FILE and not seen:
+            seen.append(path.name)
+            target=Path(target)
+            victim=target if target.is_file() else next((p for p in target.rglob("*") if p.is_file()),None)
+            if victim is not None:
+                victim.write_bytes(b"changed")
+            else:
+                (target/"unexpected").write_bytes(b"changed")
+        return result
+    monkeypatch.setattr(Path,"rename",corrupt)
+    with pytest.raises(buyer.BuyerError,match="restore publication|backup inventory"):
+        backup.restore(checkpoint,dest,services_stopped=True,expected_backup_id=receipt["backup_id"])
+    assert seen
+    assert not dest.exists()
+
+
+def test_restore_does_not_remove_substituted_destination(workspace,tmp_path,monkeypatch):
+    checkpoint=tmp_path/"checkpoint"
+    receipt=backup.create(workspace,checkpoint,services_stopped=True)
+    dest=tmp_path/"restored"
+    original=backup._publish_restore
+    moved=tmp_path/"original-reserved"
+    def replace(stage,target,identity):
+        target.rename(moved)
+        target.mkdir()
+        (target/"unrelated").write_bytes(b"preserve")
+        return original(moved/stage.name,target,identity)
+    monkeypatch.setattr(backup,"_publish_restore",replace)
+    with pytest.raises(buyer.BuyerError,match="destination directory changed"):
+        backup.restore(checkpoint,dest,services_stopped=True,expected_backup_id=receipt["backup_id"])
+    assert (dest/"unrelated").read_bytes()==b"preserve"
+    assert not (dest/buyer.STATE_FILE).exists()
+    assert moved.is_dir()
+
+
+def test_restore_marker_is_last_and_final_inventory_is_verified(workspace,tmp_path,monkeypatch):
+    from pathlib import Path
+    checkpoint=tmp_path/"checkpoint"
+    receipt=backup.create(workspace,checkpoint,services_stopped=True)
+    dest=tmp_path/"restored"
+    original=Path.rename
+    names=[]
+    def observe(path,target):
+        if path.parent.name==".restore-staging":
+            assert not (dest/buyer.STATE_FILE).exists()
+            names.append(path.name)
+        return original(path,target)
+    monkeypatch.setattr(Path,"rename",observe)
+    backup.restore(checkpoint,dest,services_stopped=True,expected_backup_id=receipt["backup_id"])
+    assert names[-1]==buyer.STATE_FILE
+    assert buyer.load(dest)==buyer.load(workspace)

@@ -359,6 +359,80 @@ def check(backup,*,expected_backup_id=None):
             "clinical_validity":"not_established"}
 
 
+def _directory_identity(path):
+    info=path.lstat()
+    if not stat.S_ISDIR(info.st_mode):
+        raise buyer.BuyerError("backup destination directory changed")
+    return info.st_dev,info.st_ino
+
+
+def _require_directory(path,identity):
+    if _directory_identity(path)!=identity:
+        raise buyer.BuyerError("backup destination directory changed")
+
+
+def _cleanup_owned(path,identity):
+    # Never recursively delete a replacement directory created by another
+    # process. Stopped-service recovery still requires a trusted parent.
+    try:
+        if _directory_identity(path)==identity:
+            shutil.rmtree(path)
+    except FileNotFoundError:
+        pass
+    except buyer.BuyerError:
+        pass
+
+
+def _sync_directory(path):
+    if os.name=="posix":
+        fd=os.open(str(path),os.O_RDONLY|getattr(os,"O_DIRECTORY",0)|getattr(os,"O_NOFOLLOW",0))
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+def _publish_restore(stage,dest,identity):
+    """Move verified state into the reserved destination, root marker last."""
+    stage_identity=_directory_identity(stage)
+    dirs,files=_inventory(stage)
+    entries={rel:_read_file(stage/rel,info) for rel,info in files.items()}
+    snapshot={"directories":dirs,"files":entries}
+    _verify_workspace_bytes(stage,snapshot)
+    if buyer.STATE_FILE not in files:
+        raise buyer.BuyerError("restore state marker missing")
+    children={p.name for p in stage.iterdir()}
+    moved=set()
+    for name in sorted(children-{buyer.STATE_FILE}):
+        _require_directory(dest,identity)
+        _require_directory(stage,stage_identity)
+        if {p.name for p in dest.iterdir()}!=moved|{stage.name}:
+            raise buyer.BuyerError("restore destination inventory changed")
+        (stage/name).rename(dest/name)
+        moved.add(name)
+    # Verify all already-moved bytes before exposing the buyer root marker.
+    _require_directory(dest,identity)
+    _require_directory(stage,stage_identity)
+    if ({p.name for p in dest.iterdir()}!=moved|{stage.name}
+            or {p.name for p in stage.iterdir()}!={buyer.STATE_FILE}):
+        raise buyer.BuyerError("restore publication inventory changed")
+    for rel,entry in entries.items():
+        path=(stage if rel==buyer.STATE_FILE else dest)/rel
+        info=path.lstat()
+        if _read_file(path,(info.st_size,info.st_mtime_ns,info.st_ino))!=entry:
+            raise buyer.BuyerError("restore publication content changed")
+    for rel in dirs:
+        if not stat.S_ISDIR((dest/rel).lstat().st_mode):
+            raise buyer.BuyerError("restore publication directory changed")
+    _sync_directory(dest)
+    (stage/buyer.STATE_FILE).rename(dest/buyer.STATE_FILE)
+    stage.rmdir()
+    _require_directory(dest,identity)
+    _verify_workspace_bytes(dest,snapshot)
+    _sync_directory(dest)
+    _sync_directory(dest.parent)
+
+
 def create(directory,output,*,services_stopped=False):
     if services_stopped is not True:
         raise buyer.BuyerError("explicit confirmation of stopped services and workers required")
@@ -370,6 +444,7 @@ def create(directory,output,*,services_stopped=False):
     original_protected_checkpoint=_sqlite_check(root)
     _procurement_paths(root,root)
     dest.mkdir(mode=0o700)  # exclusive; never overwrite prior backup
+    identity=_directory_identity(dest)
     try:
         workspace=dest/"workspace"
         workspace.mkdir(mode=0o700)
@@ -392,10 +467,15 @@ def create(directory,output,*,services_stopped=False):
         if _sqlite_check(workspace)!=original_protected_checkpoint:
             raise buyer.BuyerError("copied protected metadata checkpoint differs")
         # The manifest is published last. Incomplete backups cannot verify.
+        _require_directory(dest,identity)
         buyer._write_json(dest/MANIFEST,doc,create=True)
-        return check(dest,expected_backup_id=doc["backup_id"])
+        result=check(dest,expected_backup_id=doc["backup_id"])
+        _require_directory(dest,identity)
+        _sync_directory(dest)
+        _sync_directory(dest.parent)
+        return result
     except BaseException:
-        shutil.rmtree(dest)
+        _cleanup_owned(dest,identity)
         raise
 
 
@@ -535,6 +615,7 @@ def restore(backup,destination,*,services_stopped=False,expected_backup_id=None)
     dirs,files=_inventory(source)
     original_protected_checkpoint=_sqlite_check(source)
     dest.mkdir(mode=0o700)  # exclusive; never overwrite an existing workspace
+    identity=_directory_identity(dest)
     try:
         stage=dest/".restore-staging"
         stage.mkdir(mode=0o700)
@@ -564,13 +645,11 @@ def restore(backup,destination,*,services_stopped=False,expected_backup_id=None)
         buyer.load(stage)
         # Publish the root state file last, only after relocation and session
         # revocation have completed. Partial destinations cannot be opened.
-        for p in sorted(stage.iterdir(),key=lambda p:p.name==buyer.STATE_FILE):
-            p.rename(dest/p.name)
-        stage.rmdir()
+        _publish_restore(stage,dest,identity)
         return {"backup_id":doc["backup_id"],"restored":True,
                 "sessions_revoked":True,"agent_grants_revoked":True,"evaluator_service_grants_revoked":True,
                 "monitoring_ingestion_grants_revoked":True,"monitoring_schedules_disabled":True,"decision_grade":False,
                 "clinical_validity":"not_established"}
     except BaseException:
-        shutil.rmtree(dest)
+        _cleanup_owned(dest,identity)
         raise
