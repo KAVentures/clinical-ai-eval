@@ -158,7 +158,9 @@ def _read_regular(path, maximum):
         with handle:
             gate.require(_file_identity(os.fstat(handle.fileno())) == expected,
                          "private replay member changed during open")
-            raw = handle.read(maximum + 1)
+            # The observed size is already within the caller's budget. Read
+            # only that size plus a growth sentinel, not the entire budget.
+            raw = handle.read(initial.st_size + 1)
             gate.require(len(raw) == initial.st_size and len(raw) <= maximum and
                          _file_identity(os.fstat(handle.fileno())) == expected and
                          _file_identity(path.lstat()) == expected,
@@ -191,16 +193,21 @@ def _capture_directory(root, names=None, *, label, regular=True, maximum_members
                      "private " + label + " directory required")
         found = {}
         members = []
-        for entry in root.iterdir():
-            gate.require(len(found) < limit and entry.name not in found
-                         and (expected is None or entry.name in expected),
-                         "unexpected " + label + " member")
-            info = entry.lstat()
-            gate.require(stat.S_ISREG(info.st_mode) or
-                         (not regular and stat.S_ISDIR(info.st_mode)),
-                         "unexpected " + label + " member type")
-            found[entry.name] = entry
-            members.append((entry.name, _file_identity(info)))
+        # Path.iterdir() may materialize the full listing on supported
+        # Python versions. A streaming scan enforces the limit while walking.
+        with os.scandir(root) as entries:
+            for item in entries:
+                name = item.name
+                gate.require(len(found) < limit and name not in found
+                             and (expected is None or name in expected),
+                             "unexpected " + label + " member")
+                entry = root / name
+                info = entry.lstat()
+                gate.require(stat.S_ISREG(info.st_mode) or
+                             (not regular and stat.S_ISDIR(info.st_mode)),
+                             "unexpected " + label + " member type")
+                found[name] = entry
+                members.append((name, _file_identity(info)))
         gate.require(expected is None or set(found) == expected,
                      label + " directory incomplete")
         root_identity = _file_identity(initial)

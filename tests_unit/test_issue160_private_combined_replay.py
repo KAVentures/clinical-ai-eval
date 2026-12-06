@@ -643,3 +643,70 @@ def test_directory_discovery_refuses_special_files(tmp_path):
         pytest.skip("FIFO creation not permitted")
     with pytest.raises(gate.GateError, match="member type"):
         bundle._capture_directory(tmp_path, label="synthetic", maximum_members=1)
+
+
+@pytest.mark.parametrize("grow", [False, True])
+def test_private_file_reader_allocates_from_observed_size(tmp_path, monkeypatch, grow):
+    member = tmp_path / "member"
+    member.write_bytes(b"abcd")
+    real_fdopen = os.fdopen
+    requested = []
+
+    class ReadObserver:
+        def __init__(self, handle):
+            self.handle = handle
+
+        def __enter__(self):
+            self.handle.__enter__()
+            return self
+
+        def __exit__(self, *exc):
+            return self.handle.__exit__(*exc)
+
+        def fileno(self):
+            return self.handle.fileno()
+
+        def read(self, size):
+            requested.append(size)
+            if grow:
+                with member.open("ab") as writer:
+                    writer.write(b"more evidence")
+            return self.handle.read(size)
+
+    with monkeypatch.context() as m:
+        m.setattr(bundle.os, "fdopen", lambda fd, mode: ReadObserver(real_fdopen(fd, mode)))
+        if grow:
+            with pytest.raises(gate.GateError, match="changed or exceeds limit"):
+                bundle._read_regular(member, 1024 * 1024)
+        else:
+            assert bundle._read_regular(member, 1024 * 1024) == b"abcd"
+    assert requested == [5]
+
+
+def test_directory_member_limit_stops_stream_and_closes_iterator(tmp_path, monkeypatch):
+    (tmp_path / "a").write_bytes(b"a")
+    (tmp_path / "b").write_bytes(b"b")
+    with os.scandir(tmp_path) as original:
+        real_entries = list(original)
+    visits = []
+    closed = []
+
+    class ObservedScan:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            closed.append(True)
+
+        def __iter__(self):
+            for entry in real_entries:
+                visits.append(entry.name)
+                yield entry
+            pytest.fail("directory traversal continued after the first excess member")
+
+    with monkeypatch.context() as m:
+        m.setattr(bundle.os, "scandir", lambda path: ObservedScan())
+        with pytest.raises(gate.GateError, match="unexpected"):
+            bundle._capture_directory(tmp_path, label="synthetic", maximum_members=1)
+    assert len(visits) == 2
+    assert closed == [True]
