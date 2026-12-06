@@ -572,3 +572,74 @@ def test_descriptor_is_closed_if_binary_stream_creation_fails(tmp_path, monkeypa
     assert len(leaked) == 1
     with pytest.raises(OSError):
         os.fstat(leaked[0])
+
+
+@pytest.mark.parametrize("from_ci_export", [False, True])
+def test_shared_directory_reader_preserves_exact_ordinary_roster(tmp_path, from_ci_export):
+    generated = {"run.json", "jobs.json", "artifacts.json"}
+    names = (set(bundle.JSON_NAMES) - generated | set(bundle.CI_EXPORT_NAMES)
+             if from_ci_export else set(bundle.JSON_NAMES))
+    expected = {name: b'{"synthetic":true}' for name in names}
+    for name, raw in expected.items():
+        (tmp_path / name).write_bytes(raw)
+    assert bundle._read_directory(tmp_path, from_ci_export=from_ci_export) == expected
+
+
+@pytest.mark.parametrize("from_ci_export", [False, True])
+@pytest.mark.parametrize("kind", ["extra", "removed", "replace", "rewrite"])
+def test_shared_directory_reader_rejects_observed_roster_mutation(tmp_path, monkeypatch,
+                                                                  from_ci_export, kind):
+    generated = {"run.json", "jobs.json", "artifacts.json"}
+    names = sorted(set(bundle.JSON_NAMES) - generated | set(bundle.CI_EXPORT_NAMES)
+                   if from_ci_export else set(bundle.JSON_NAMES))
+    for name in names:
+        (tmp_path / name).write_bytes(b"abcd")
+    first = tmp_path / names[0]
+    last = tmp_path / names[-1]
+    original = bundle._read_regular
+    changes = []
+
+    def interrupted(path, maximum):
+        raw = original(path, maximum)
+        if path == last:
+            changes.append(kind)
+            if kind == "extra":
+                (tmp_path / "extra.json").write_bytes(b"{}")
+            elif kind == "removed":
+                first.unlink()
+            elif kind == "replace":
+                replacement = tmp_path / "temporary"
+                replacement.write_bytes(b"abcd")
+                replacement.replace(first)
+            else:
+                initial = first.stat()
+                first.write_bytes(b"wxyz")
+                os.utime(first, ns=(initial.st_atime_ns, initial.st_mtime_ns + 2_000_000_000))
+        return raw
+
+    monkeypatch.setattr(bundle, "_read_regular", interrupted)
+    with pytest.raises(gate.GateError):
+        bundle._read_directory(tmp_path, from_ci_export=from_ci_export)
+    assert changes == [kind]
+
+
+def test_directory_discovery_requires_a_finite_limit_and_refuses_excess(tmp_path):
+    with pytest.raises(gate.GateError, match="bounded"):
+        bundle._capture_directory(tmp_path, label="synthetic")
+    (tmp_path / "a").write_bytes(b"a")
+    (tmp_path / "b").write_bytes(b"b")
+    with pytest.raises(gate.GateError, match="unexpected"):
+        bundle._capture_directory(tmp_path, label="synthetic", maximum_members=1)
+    with pytest.raises(gate.GateError, match="duplicate declared"):
+        bundle._capture_directory(tmp_path, ["a", "a"], label="synthetic")
+
+
+def test_directory_discovery_refuses_special_files(tmp_path):
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("FIFO creation not supported")
+    try:
+        os.mkfifo(tmp_path / "fifo")
+    except OSError:
+        pytest.skip("FIFO creation not permitted")
+    with pytest.raises(gate.GateError, match="member type"):
+        bundle._capture_directory(tmp_path, label="synthetic", maximum_members=1)

@@ -168,17 +168,62 @@ def _read_regular(path, maximum):
         raise gate.GateError("private replay member unavailable") from exc
 
 
+def _capture_directory(root, names=None, *, label, regular=True, maximum_members=None):
+    """Observe bounded directory and member identities without following symlinks.
+
+    With declared names, the exact roster is required. Discovery mode requires
+    an explicit finite limit and leaves schema-specific name validation to the
+    caller. The observation is not an atomic filesystem snapshot.
+    """
+    if names is not None:
+        expected = set(names)
+        gate.require(len(expected) == len(names), "duplicate declared " + label + " member")
+        limit = len(expected)
+    else:
+        expected = None
+        gate.require(type(maximum_members) is int and maximum_members > 0,
+                     "bounded " + label + " directory roster required")
+        limit = maximum_members
+    root = Path(root)
+    try:
+        initial = root.lstat()
+        gate.require(stat.S_ISDIR(initial.st_mode),
+                     "private " + label + " directory required")
+        found = {}
+        members = []
+        for entry in root.iterdir():
+            gate.require(len(found) < limit and entry.name not in found
+                         and (expected is None or entry.name in expected),
+                         "unexpected " + label + " member")
+            info = entry.lstat()
+            gate.require(stat.S_ISREG(info.st_mode) or
+                         (not regular and stat.S_ISDIR(info.st_mode)),
+                         "unexpected " + label + " member type")
+            found[entry.name] = entry
+            members.append((entry.name, _file_identity(info)))
+        gate.require(expected is None or set(found) == expected,
+                     label + " directory incomplete")
+        root_identity = _file_identity(initial)
+        gate.require(_file_identity(root.lstat()) == root_identity,
+                     label + " directory changed during enumeration")
+        return found, (root_identity, tuple(sorted(members)))
+    except OSError as exc:
+        raise gate.GateError(label + " directory unavailable during enumeration") from exc
+
+
+def _confirm_directory(root, names, expected, *, label, regular=True):
+    """Compare another exact bounded roster before returning evidence."""
+    _, observed = _capture_directory(root, names, label=label, regular=regular)
+    gate.require(observed == expected, label + " directory changed during read")
+
+
 def _read_directory(directory, *, from_ci_export=False):
     root = Path(directory)
-    gate.require(root.is_dir() and not root.is_symlink(), "private replay directory required")
-    entries = {}
-    for entry in root.iterdir():
-        gate.require(len(entries) < len(JSON_NAMES) + len(ARCHIVES) + len(OPTIONAL_JSON),
-                     "too many private replay members")
-        _limit(entry.name)
-        gate.require(entry.name != MANIFEST_NAME and entry.name not in entries,
-                     "unexpected private replay input")
-        entries[entry.name] = entry
+    entries, before = _capture_directory(
+        root, label="replay", maximum_members=len(JSON_NAMES) + len(ARCHIVES) + len(OPTIONAL_JSON))
+    for name in entries:
+        _limit(name)
+        gate.require(name != MANIFEST_NAME, "unexpected private replay input")
     if from_ci_export:
         generated = {"run.json", "jobs.json", "artifacts.json"}
         gate.require(not generated & set(entries) and set(CI_EXPORT_NAMES) <= set(entries),
@@ -193,6 +238,7 @@ def _read_directory(directory, *, from_ci_export=False):
         total += len(raw)
         gate.require(total <= MAX_AGGREGATE, "private replay input budget exceeded")
         result[name] = raw
+    _confirm_directory(root, names, before, label="replay")
     return result
 
 

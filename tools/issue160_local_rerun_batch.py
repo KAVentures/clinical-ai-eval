@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
-import stat
 import sys
 
 from . import issue160_ci_pytest_matrix as tested
@@ -547,52 +546,16 @@ def prepare_snapshot(value, pin, *inputs, authorized=False, **kwargs):
 
 def _exact_members(root, names, *, label, regular=True):
     """Bound directory traversal by a declared finite member roster."""
-    directory = Path(root)
-    gate.require(directory.is_dir() and not directory.is_symlink(),
-                 "private " + label + " directory required")
-    expected = set(names)
-    gate.require(len(expected) == len(names), "duplicate declared " + label + " member")
-    found = {}
-    for entry in directory.iterdir():
-        gate.require(entry.name in expected and entry.name not in found
-                     and not entry.is_symlink() and (not regular or entry.is_file()),
-                     "unexpected " + label + " member")
-        found[entry.name] = entry
-    same(sorted(found), sorted(expected), label + " directory incomplete")
-    return found
+    return _capture_members(root, names, label=label, regular=regular)[0]
 
 
 def _capture_members(root, names, *, label, regular=True):
-    """Capture a bounded roster and identities without following member symlinks.
-
-    These are before/after observations, not an atomic filesystem snapshot.
-    The caller must still verify the bytes and keep the source private.
-    """
-    root = Path(root)
-    try:
-        initial = root.lstat()
-        gate.require(stat.S_ISDIR(initial.st_mode),
-                     "private " + label + " directory required")
-        found = _exact_members(root, names, label=label, regular=regular)
-        members = []
-        for name, entry in sorted(found.items()):
-            info = entry.lstat()
-            gate.require(stat.S_ISREG(info.st_mode) or
-                         (not regular and stat.S_ISDIR(info.st_mode)),
-                         "unexpected " + label + " member type")
-            members.append((name, bundle._file_identity(info)))
-        root_identity = bundle._file_identity(initial)
-        gate.require(bundle._file_identity(root.lstat()) == root_identity,
-                     label + " directory changed during enumeration")
-        return found, (root_identity, tuple(members))
-    except OSError as exc:
-        raise gate.GateError(label + " directory unavailable during enumeration") from exc
+    """Reuse the shared private input directory identity observation."""
+    return bundle._capture_directory(root, names, label=label, regular=regular)
 
 
 def _confirm_members(root, names, expected, *, label, regular=True):
-    """Refuse an observed roster or identity change before returning evidence."""
-    _, observed = _capture_members(root, names, label=label, regular=regular)
-    gate.require(observed == expected, label + " directory changed during read")
+    bundle._confirm_directory(root, names, expected, label=label, regular=regular)
 
 
 def _read_items(root, count):
