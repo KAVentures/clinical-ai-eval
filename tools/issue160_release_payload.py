@@ -213,6 +213,9 @@ def inspect_wheel(path, expected_sha, dist_info):
             with zipfile.ZipFile(handle) as archive:
                 entries = archive.infolist()
                 require(0 < len(entries) <= MAX_FILES, "wheel member count exceeds limit")
+                index = {}
+                # Preflight the complete namespace and expansion denominator
+                # before decompressing even the first approved member.
                 for entry in entries:
                     name = _path(entry.filename)
                     mode = entry.external_attr >> 16
@@ -226,18 +229,22 @@ def inspect_wheel(path, expected_sha, dist_info):
                     require(0 <= entry.file_size <= MAX_FILE_BYTES, "wheel member too large")
                     total += entry.file_size
                     require(total <= MAX_TOTAL_BYTES, "expanded application wheel exceeds limit")
+                    index[name] = entry
+                require(all(dist_info + "/" + name in index for name in ("METADATA", "WHEEL", "RECORD")),
+                        "required wheel metadata absent")
+                _check_namespace(index)
+                for name, entry in index.items():
                     with archive.open(entry) as stream:
                         raw = stream.read(entry.file_size + 1)
                     require(len(raw) == entry.file_size, "wheel member length differs")
                     members[name] = _hashes(raw)
                     if name in (dist_info + "/RECORD", dist_info + "/WHEEL"):
                         metadata[name] = raw
-                require(all(dist_info + "/" + name in members for name in ("METADATA", "WHEEL", "RECORD")),
-                        "required wheel metadata absent")
-                _check_namespace(members)
                 _wheel_info(metadata[dist_info + "/WHEEL"])
                 _record(metadata[dist_info + "/RECORD"], members, dist_info + "/RECORD")
             require(_stable_identity(path, before, handle), "wheel changed during read")
+    except (PayloadError, OSError):
+        raise
     except gate.ZIP_READ_ERRORS as exc:
         raise PayloadError("malformed application wheel") from exc
     return members

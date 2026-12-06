@@ -354,3 +354,26 @@ def test_application_regular_open_closes_descriptor_on_stream_failure(tmp_path, 
     assert len(descriptors) == 1
     with pytest.raises(OSError):
         os.fstat(descriptors[0])
+
+
+@pytest.mark.parametrize("kind", ["late_root", "late_alias", "namespace", "missing_metadata", "expanded"])
+def test_complete_application_roster_checked_before_any_decompression(tmp_path, monkeypatch, kind):
+    path = tmp_path / "approved.whl"
+    files = {**APP, **META}
+    extras = []
+    if kind == "late_root":
+        extras = [("foreign/late.py", b"fixture")]
+    elif kind == "late_alias":
+        extras = [("caeval/ANALYSIS.py", b"fixture")]
+    elif kind == "namespace":
+        extras = [("caeval/analysis.py/child.py", b"fixture")]
+    elif kind == "missing_metadata":
+        del files[DIST + "/WHEEL"]
+    elif kind == "expanded":
+        files["caeval/large.py"] = b"x" * 10000
+    digest = wheel(path, files, extras=extras)
+    if kind == "expanded":
+        monkeypatch.setattr(payload, "MAX_TOTAL_BYTES", max(path.stat().st_size, 2000))
+    monkeypatch.setattr(zipfile.ZipFile, "open", lambda *a, **k: pytest.fail("invalid roster decompressed"))
+    with pytest.raises(payload.PayloadError):
+        payload.inspect_wheel(path, digest, DIST)

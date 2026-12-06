@@ -271,3 +271,28 @@ def test_dependency_wheel_refuses_observed_mutation_after_hash(tmp_path, monkeyp
     monkeypatch.setattr(dep.gate, "preflight_zip_file", interrupted)
     with pytest.raises(ERRORS + (OSError,)):
         dep.inspect_distribution(path, record)
+
+
+@pytest.mark.parametrize("kind", ["late_symlink", "late_alias", "namespace", "expanded", "metadata"])
+def test_complete_dependency_roster_checked_before_decompression(tmp_path, monkeypatch, kind):
+    files = {"first.py": b"fixture", "package/second.py": b"fixture"}
+    extras = []
+    if kind == "late_symlink":
+        entry = zipfile.ZipInfo("late.py")
+        entry.create_system = 3
+        entry.external_attr = 0o120777 << 16
+        extras = [(entry, b"target")]
+    elif kind == "late_alias":
+        extras = [("FIRST.py", b"fixture")]
+    elif kind == "namespace":
+        extras = [("first.py/child.py", b"fixture")]
+    elif kind == "expanded":
+        files["large.py"] = b"x" * 10000
+    path, record, _ = make_wheel(tmp_path, "fixture", files, extras=extras)
+    if kind == "expanded":
+        monkeypatch.setattr(dep, "MAX_TOTAL_BYTES", max(path.stat().st_size, 2000))
+    elif kind == "metadata":
+        monkeypatch.setattr(dep, "MAX_METADATA_BYTES", 1)
+    monkeypatch.setattr(zipfile.ZipFile, "open", lambda *a, **k: pytest.fail("invalid roster decompressed"))
+    with pytest.raises(ERRORS):
+        dep.inspect_distribution(path, record)

@@ -134,6 +134,9 @@ def inspect_distribution(path, record):
             with zipfile.ZipFile(handle) as archive:
                 entries = archive.infolist()
                 require(0 < len(entries) <= MAX_FILES_PER_WHEEL * 2, "wheel member roster exceeds limit")
+                index = {}
+                # Validate the entire declared file and directory roster
+                # and aggregate expansion before opening any member.
                 for entry in entries:
                     directory = entry.is_dir()
                     name = app._path(entry.filename[:-1] if directory else entry.filename)
@@ -151,18 +154,21 @@ def inspect_distribution(path, record):
                             "unsupported dependency wheel member type")
                     require(0 <= entry.file_size <= MAX_FILE_BYTES, "dependency wheel member exceeds size limit")
                     expanded += entry.file_size
-                    require(expanded <= MAX_TOTAL_BYTES and len(files) < MAX_FILES_PER_WHEEL,
+                    require(expanded <= MAX_TOTAL_BYTES and len(index) < MAX_FILES_PER_WHEEL,
                             "expanded dependency wheel exceeds limit")
+                    if name in required:
+                        require(entry.file_size <= MAX_METADATA_BYTES, "dependency metadata exceeds limit")
+                    index[name] = entry
+                require(required <= set(index), "required dependency wheel metadata missing")
+                for name, entry in index.items():
                     with archive.open(entry) as stream:
                         if name in required:
-                            require(entry.file_size <= MAX_METADATA_BYTES, "dependency metadata exceeds limit")
                             raw = stream.read(entry.file_size + 1)
                             require(len(raw) == entry.file_size, "dependency metadata length differs")
                             raw_metadata[name] = raw
                             files[name] = {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
                         else:
                             files[name] = _stream_hash(stream, entry.file_size, MAX_FILE_BYTES)
-                require(required <= set(files), "required dependency wheel metadata missing")
                 pure = _wheel_info(raw_metadata[dist_info + "/WHEEL"])
                 metadata = email.parser.BytesParser().parsebytes(raw_metadata[dist_info + "/METADATA"])
                 normalized = lambda name: re.sub(r"[-_.]+", "-", name).lower()
@@ -171,6 +177,8 @@ def inspect_distribution(path, record):
                         metadata.get_all("Version") == [record["version"]], "approved wheel metadata differs")
                 app._record(raw_metadata[dist_info + "/RECORD"], files, dist_info + "/RECORD")
             require(app._stable_identity(path, before, handle), "approved wheel changed during read")
+    except (DependencyError, app.PayloadError, OSError):
+        raise
     except gate.ZIP_READ_ERRORS as exc:
         raise DependencyError("invalid dependency wheel archive") from exc
     rows = []
