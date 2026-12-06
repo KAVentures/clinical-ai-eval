@@ -147,10 +147,20 @@ def _file_hash(path, remaining):
     with _regular_open(path) as handle:
         before = os.fstat(handle.fileno())
         require(0 <= before.st_size <= min(MAX_FILE_BYTES, remaining), "installed payload exceeds size limit")
-        raw = handle.read(before.st_size + 1)
-        require(len(raw) == before.st_size and _stable_identity(path, before, handle),
+        count = 0
+        digest = hashlib.sha256()
+        blob = hashlib.sha1(("blob %d\0" % before.st_size).encode("ascii"))
+        while True:
+            block = handle.read(min(65536, before.st_size - count + 1))
+            if not block:
+                break
+            count += len(block)
+            require(count <= before.st_size, "installed file changed during read")
+            digest.update(block)
+            blob.update(block)
+        require(count == before.st_size and _stable_identity(path, before, handle),
                 "installed file changed during read")
-        return _hashes(raw)
+        return {"bytes": count, "sha256": digest.hexdigest(), "git_blob_sha1": blob.hexdigest()}
 
 
 def _wheel_member_hash(archive, entry, maximum, handle, length, member_end, *, retain=False, git_blob=False):
@@ -311,35 +321,92 @@ def site_packages(destination):
     return _directory(python / "site-packages")
 
 
-def _walk_roots(site, dist_info):
-    """Strictly inventory only the application namespaces and metadata tree."""
+def _capture_installed_roster(site, owned, *, max_files, strict_top):
+    """Observe bounded site entries and selected namespaces without reading contents.
+
+    The application verifier ignores unrelated root contents. The dependency
+    verifier additionally records every top-level entry, without descending
+    into unowned roots. Compare a second observation before accepting any
+    payload rows. This detects observed changes, not all concurrent mutation.
+    """
+    require(type(max_files) is int and max_files > 0, "invalid installed inventory limit")
+    site = Path(site)
+    info = site.lstat()
+    require(stat.S_ISDIR(info.st_mode), "regular stopped-release directory required")
+    root_identity = gate._file_identity(info)
+    identities = {"": root_identity}
+    top = {}
     files = {}
     folded = set()
-    pending = []
+    pending = [(site, "")]
     count = 0
-    for root in (*PACKAGE_ROOTS, dist_info):
-        path = site / root
-        if path.is_symlink():
-            raise PayloadError("linked installed application root")
-        if path.exists():
-            pending.append((_directory(path), root))
     while pending:
         directory, prefix = pending.pop()
-        _directory(directory)
+        require(gate._file_identity(directory.lstat()) == identities[prefix],
+                "installed directory changed before enumeration")
         with os.scandir(directory) as scan:
             for item in scan:
                 count += 1
-                require(count <= MAX_FILES * 2, "installed application inventory exceeds limit")
-                path = _path(prefix + "/" + item.name)
-                require(path.casefold() not in folded, "case-colliding installed application paths")
+                require(count <= max_files * 2, "installed inventory exceeds limit")
+                name = item.name
+                if not prefix and not strict_top and name not in owned:
+                    # No path validation or stat of unrelated application roots;
+                    # only their names are needed for duplicate-distribution checks.
+                    top[name] = None
+                    continue
+                path = _path(prefix + "/" + name if prefix else name)
+                require(path.casefold() not in folded, "case-colliding installed paths")
                 folded.add(path.casefold())
-                if item.is_dir(follow_symlinks=False):
-                    pending.append((Path(item.path), path))
+                target = directory / name
+                observed = target.lstat()
+                is_directory = stat.S_ISDIR(observed.st_mode)
+                regular = stat.S_ISREG(observed.st_mode)
+                require(is_directory or regular, "nonregular installed entry")
+                identities[path] = gate._file_identity(observed)
+                if not prefix:
+                    top[name] = is_directory
+                    if name not in owned:
+                        continue
+                    require(strict_top or is_directory, "regular installed application directory required")
+                if is_directory:
+                    pending.append((target, path))
                 else:
-                    require(item.is_file(follow_symlinks=False), "nonregular installed application file")
-                    files[path] = Path(item.path)
-                    require(len(files) <= MAX_FILES, "installed application file count exceeds limit")
-    return files
+                    files[path] = target
+                    require(len(files) <= max_files, "installed file roster exceeds limit")
+        require(gate._file_identity(directory.lstat()) == identities[prefix],
+                "installed directory changed during enumeration")
+    require(gate._file_identity(site.lstat()) == root_identity,
+            "site-packages changed during enumeration")
+    return files, top, identities
+
+
+def _preflight_installed_bytes(paths, identities, maximum, aggregate):
+    """Check all observed stable-file sizes and link counts before any hash."""
+    require(type(maximum) is int and maximum >= 0 and
+            type(aggregate) is int and aggregate >= 0, "invalid installed byte budget")
+    total = 0
+    for path in paths:
+        identity = identities[path]
+        require(stat.S_ISREG(identity[2]) and identity[3] == 1 and 0 <= identity[4] <= maximum,
+                "installed payload exceeds size or link limit")
+        total += identity[4]
+        require(total <= aggregate, "installed aggregate byte budget exceeded")
+    return total
+
+
+def _application_inventory(site, dist_info):
+    files, top, identities = _capture_installed_roster(
+        site, set((*PACKAGE_ROOTS, dist_info)), max_files=MAX_FILES, strict_top=False)
+    for name in top:
+        folded = name.casefold().replace("-", "_")
+        if folded.startswith("clinical_ai_eval_") and folded.endswith(".dist_info"):
+            require(name == dist_info, "multiple application metadata directories")
+    return files, (top, identities)
+
+
+def _walk_roots(site, dist_info):
+    """Compatibility inventory helper; comparison retains both observations."""
+    return _application_inventory(site, dist_info)[0]
 
 
 def compare_installed(site, wheel, dist_info):
@@ -350,13 +417,10 @@ def compare_installed(site, wheel, dist_info):
     reported separately. Other distributions and Python itself are out of scope.
     """
     site = _directory(Path(site))
-    for index, sibling in enumerate(site.iterdir()):
-        require(index < MAX_FILES * 2, "site-packages root roster exceeds limit")
-        name = sibling.name.casefold().replace("-", "_")
-        if name.startswith("clinical_ai_eval_") and name.endswith(".dist_info"):
-            require(sibling.name == dist_info, "multiple application metadata directories")
     expected = {p: m for p, m in wheel.items() if p != dist_info + "/RECORD"}
-    files = _walk_roots(site, dist_info)
+    files, snapshot = _application_inventory(site, dist_info)
+    identities = snapshot[1]
+    _preflight_installed_bytes(set(expected) & set(files), identities, MAX_FILE_BYTES, MAX_TOTAL_BYTES)
     rows = []
     total = 0
     for path in sorted(set(expected) | set(files) | {dist_info + "/RECORD"}):
@@ -365,6 +429,8 @@ def compare_installed(site, wheel, dist_info):
         if actual is None:
             state = "missing_installed_file"
         elif wanted is not None:
+            require(gate._file_identity(actual.lstat()) == identities[path],
+                    "installed application changed before hashing")
             got = _file_hash(actual, MAX_TOTAL_BYTES - total)
             total += got["bytes"]
             state = "exact_wheel_bytes" if wanted == got else "changed_installed_file"
@@ -375,6 +441,9 @@ def compare_installed(site, wheel, dist_info):
         else:
             state = "unexpected_installed_file"
         rows.append({"path": path, "wheel": wanted, "installed": got, "state": state})
+    final_files, final_snapshot = _application_inventory(site, dist_info)
+    require(final_files == files and final_snapshot == snapshot,
+            "installed application roster changed during comparison")
     return rows
 
 

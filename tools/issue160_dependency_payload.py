@@ -262,61 +262,26 @@ def _file_hash(path, remaining):
         return result
 
 
-def _installed_inventory(site, expected):
-    """Inventory every approved root, and classify other top-level entries.
-
-    Other roots are not traversed or read. A bootstrap exception is explicit,
-    never considered approved content. Startup hooks are identified by name,
-    including hooks that were part of an approved wheel.
-    """
-    site = app._directory(Path(site))
+def _installed_inventory(site, expected, *, with_snapshot=False):
+    """Inventory approved namespaces; classify but do not traverse other roots."""
     owned = {path.split("/", 1)[0] for path in expected}
-    actual = {}
-    roots = []
-    pending = []
-    folded = set()
-    count = 0
-    with os.scandir(site) as scan:
-        for entry in scan:
-            count += 1
-            require(count <= MAX_FILES * 2, "installed site inventory exceeds limit")
-            name = app._path(entry.name)
-            require(name.casefold() not in folded, "case-colliding site-package roots")
-            folded.add(name.casefold())
-            directory = entry.is_dir(follow_symlinks=False)
-            regular = entry.is_file(follow_symlinks=False)
-            require(directory or regular, "nonregular site-package root")
-            if name in owned:
-                state = "approved_namespace"
-                if directory:
-                    pending.append((Path(entry.path), name))
-                else:
-                    actual[name] = Path(entry.path)
-            else:
-                state = "unverified_bootstrap_root" if _bootstrap(name) else "unexpected_unowned_root"
-            roots.append({"name": name, "state": state, "startup_hook_name": _startup_hook(name)})
-    while pending:
-        directory, prefix = pending.pop()
-        app._directory(directory)
-        with os.scandir(directory) as scan:
-            for entry in scan:
-                count += 1
-                require(count <= MAX_FILES * 2, "installed site inventory exceeds limit")
-                path = app._path(prefix + "/" + entry.name)
-                require(path.casefold() not in folded, "case-colliding installed dependency paths")
-                folded.add(path.casefold())
-                if entry.is_dir(follow_symlinks=False):
-                    pending.append((Path(entry.path), path))
-                else:
-                    require(entry.is_file(follow_symlinks=False), "nonregular installed dependency file")
-                    actual[path] = Path(entry.path)
-                    require(len(actual) <= MAX_FILES, "installed dependency file roster exceeds limit")
-    return actual, sorted(roots, key=lambda x: x["name"])
+    actual, top, identities = app._capture_installed_roster(
+        site, owned, max_files=MAX_FILES, strict_top=True)
+    roots = [{"name": name, "state": "approved_namespace" if name in owned else
+              "unverified_bootstrap_root" if _bootstrap(name) else "unexpected_unowned_root",
+              "startup_hook_name": _startup_hook(name)} for name in sorted(top)]
+    if with_snapshot:
+        return actual, roots, (top, identities)
+    return actual, roots
 
 
 def compare_installed(site, distributions):
     expected, metadata_roots, non_site = combine(distributions)
-    actual, roots = _installed_inventory(site, expected)
+    actual, roots, snapshot = _installed_inventory(site, expected, with_snapshot=True)
+    identities = snapshot[1]
+    stable = {path for path in set(expected) & set(actual)
+              if expected[path]["state"] == "stable_site_file"}
+    app._preflight_installed_bytes(stable, identities, MAX_FILE_BYTES, MAX_TOTAL_BYTES)
     rows = []
     total = 0
     for path in sorted(set(expected) | set(actual)):
@@ -326,6 +291,8 @@ def compare_installed(site, distributions):
         if current is None:
             state = "missing_installed_file"
         elif want is not None and want["state"] == "stable_site_file":
+            require(gate._file_identity(current.lstat()) == identities[path],
+                    "installed dependency changed before hashing")
             observed = _file_hash(current, MAX_TOTAL_BYTES - total)
             total += observed["bytes"]
             state = "exact_wheel_bytes" if all(observed[k] == want[k] for k in observed) else "changed_installed_file"
@@ -336,6 +303,9 @@ def compare_installed(site, distributions):
         else:
             state = "unexpected_installed_file"
         rows.append({"path": path, "wheel": want, "installed": observed, "state": state})
+    final_actual, final_roots, final_snapshot = _installed_inventory(site, expected, with_snapshot=True)
+    require(final_actual == actual and final_roots == roots and final_snapshot == snapshot,
+            "installed dependency roster changed during comparison")
     return rows, roots, non_site
 
 

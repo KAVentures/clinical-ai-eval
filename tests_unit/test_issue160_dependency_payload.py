@@ -345,3 +345,53 @@ def test_dependency_preflights_late_local_header_before_hashing(tmp_path, monkey
     monkeypatch.setattr(app, "_wheel_member_hash", forbidden)
     with pytest.raises(ERRORS):
         dep.inspect_distribution(path, record)
+
+
+@pytest.mark.parametrize("kind", ["rewrite", "replace", "remove", "extra", "unowned_root"])
+def test_installed_dependency_refuses_observed_roster_mutation(tmp_path, monkeypatch, kind):
+    site, dists = fixture(tmp_path)
+    original = dep._file_hash
+    calls = []
+
+    def interrupted(path, remaining):
+        result = original(path, remaining)
+        calls.append(path)
+        if len(calls) == 1:
+            raw = path.read_bytes()
+            if kind == "rewrite":
+                path.write_bytes(b"x" * len(raw))
+                os.utime(path, ns=(path.stat().st_atime_ns, path.stat().st_mtime_ns + 2_000_000_000))
+            elif kind == "replace":
+                target = tmp_path / "replacement"
+                target.write_bytes(raw)
+                target.replace(path)
+            elif kind == "remove":
+                path.unlink()
+            elif kind == "extra":
+                (site / "shared/late.py").write_bytes(b"synthetic")
+            else:
+                (site / "late-hook.pth").write_bytes(b"synthetic")
+        return result
+
+    monkeypatch.setattr(dep, "_file_hash", interrupted)
+    with pytest.raises(ERRORS + (OSError,)):
+        dep.compare_installed(site, dists)
+    assert calls
+
+
+def test_installed_dependency_preflights_all_stable_bytes_before_hash(tmp_path, monkeypatch):
+    site, dists = fixture(tmp_path)
+    expected, _, _ = dep.combine(dists)
+    stable = [row["bytes"] for row in expected.values() if row["state"] == "stable_site_file"]
+    monkeypatch.setattr(dep, "MAX_TOTAL_BYTES", sum(stable) - 1)
+    # Isolate the installed byte denominator from the approved expansion cap.
+    original = dep.combine
+    def retained_combine(distributions):
+        with monkeypatch.context() as m:
+            m.setattr(dep, "MAX_TOTAL_BYTES", 4 * 1024**3)
+            return original(distributions)
+    monkeypatch.setattr(dep, "combine", retained_combine)
+    monkeypatch.setattr(dep, "_file_hash",
+                        lambda *a, **k: pytest.fail("over-budget installed bytes hashed"))
+    with pytest.raises(ERRORS, match="aggregate byte budget"):
+        dep.compare_installed(site, dists)

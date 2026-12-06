@@ -431,3 +431,69 @@ def test_application_wheel_preflights_late_local_header_before_hashing(tmp_path,
     monkeypatch.setattr(payload, "_wheel_member_hash", forbidden)
     with pytest.raises(payload.PayloadError):
         payload.inspect_wheel(path, hashlib.sha256(raw).hexdigest(), DIST)
+
+
+@pytest.mark.parametrize("kind", ["rewrite", "replace", "remove", "extra", "metadata"])
+def test_installed_application_refuses_observed_roster_mutation(tmp_path, approved, monkeypatch, kind):
+    site, observed = installed(tmp_path, approved)
+    original = payload._file_hash
+    calls = []
+
+    def interrupted(path, remaining):
+        result = original(path, remaining)
+        calls.append(path)
+        if len(calls) == 1:
+            raw = path.read_bytes()
+            if kind == "rewrite":
+                path.write_bytes(b"x" * len(raw))
+                os.utime(path, ns=(path.stat().st_atime_ns, path.stat().st_mtime_ns + 2_000_000_000))
+            elif kind == "replace":
+                target = tmp_path / "replacement"
+                target.write_bytes(raw)
+                target.replace(path)
+            elif kind == "remove":
+                path.unlink()
+            elif kind == "extra":
+                (site / "caeval/late-extra.py").write_bytes(b"synthetic")
+            else:
+                (site / DIST / "RECORD").write_bytes(b"changed unverified metadata")
+        return result
+
+    monkeypatch.setattr(payload, "_file_hash", interrupted)
+    with pytest.raises((payload.PayloadError, OSError)):
+        payload.compare_installed(site, observed, DIST)
+    assert calls
+
+
+def test_installed_application_preflights_all_stable_bytes_before_hash(tmp_path, approved, monkeypatch):
+    site, observed = installed(tmp_path, approved)
+    sizes = [meta["bytes"] for name, meta in observed.items() if name != DIST + "/RECORD"]
+    monkeypatch.setattr(payload, "MAX_TOTAL_BYTES", sum(sizes) - 1)
+    monkeypatch.setattr(payload, "_file_hash",
+                        lambda *a, **k: pytest.fail("over-budget installed bytes hashed"))
+    with pytest.raises(payload.PayloadError, match="aggregate byte budget"):
+        payload.compare_installed(site, observed, DIST)
+
+
+def test_installed_application_streaming_hash_matches_original(tmp_path):
+    for size in (0, 1, 65536, 65537, 300000):
+        raw = bytes(range(256)) * (size // 256) + bytes(range(size % 256))
+        path = tmp_path / "member"
+        path.write_bytes(raw)
+        assert payload._file_hash(path, size) == payload._hashes(raw)
+
+
+def test_application_ignores_unrelated_root_contents(tmp_path, approved, monkeypatch):
+    site, observed = installed(tmp_path, approved)
+    unrelated = site / "unrelated"
+    unrelated.mkdir()
+    (unrelated / "private.txt").write_bytes(b"not in scope")
+    real = os.scandir
+
+    def scan(path):
+        assert Path(path) != unrelated, "unrelated root traversed"
+        return real(path)
+
+    monkeypatch.setattr(os, "scandir", scan)
+    assert payload.summarize([], payload.compare_installed(site, observed, DIST))[
+        "installed_stable_payload_matches"]
