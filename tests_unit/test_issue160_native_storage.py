@@ -99,6 +99,19 @@ class NativeLedgerTests(unittest.TestCase):
         with self.assertRaises(access.AccessDenied):
             self.ledger.inventory(self.db,"evidence","event",("id","digest"),2)
 
+    def test_secondary_lookup_cannot_become_whole_inventory_scan(self):
+        self.commit("a")
+        self.commit("b")
+        self.assertEqual(self.ledger.single(self.db,"evidence","a",secondary=("actor","admin"))["id"],"a")
+        self.assertIsNone(self.ledger.single(self.db,"evidence","a",secondary=("actor","other")))
+        for invalid in (("payload","{}"),("audit_seq","1"),("id","a"),("actor",None),
+                        ("actor",""),("actor) OR 1=1 --","admin")):
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(access.AccessDenied):
+                    self.ledger.single(self.db,"evidence","a",secondary=invalid)
+        with self.assertRaises(access.AccessDenied):
+            self.ledger.rows(self.db,"evidence",2,secondary=("actor","admin"))
+
     def test_unknown_table_projection_and_nontransactional_write_refused(self):
         with self.assertRaises(access.AccessDenied):
             self.ledger.rows(self.db,"unrelated",1)
