@@ -144,6 +144,12 @@ def read_run_secret(workspace) -> bytes | None:
     return _read_regular(_secret_path(Path(workspace)),MAX_SECRET_BYTES)
 
 
+def _missing_key_problem():
+    return (f"no {SECRET_FILE} in this workspace, so packet signatures cannot be "
+            "checked. Refusing to create one: verification must not modify the "
+            "package it is verifying.")
+
+
 def verify_packet(workspace, packet: dict, expected_run_id: str,
                   expected_manifest_hash: str, submitted_cells: list,
                   expected_reviewer_id: str | None = None) -> list:
@@ -159,7 +165,16 @@ def verify_packet(workspace, packet: dict, expected_run_id: str,
             or type(packet["synthetic"]) is not bool
             or any(not isinstance(packet[k],str) for k in PACKET_FIELDS if k!="synthetic")
             or not isinstance(packet["signature"],str)):
-        return ["review packet has invalid signed field types or unexpected fields"]
+        # A malformed complete packet remains invalid, but the missing-key
+        # diagnostic is independently important to a read-only verifier.
+        problems.append("review packet has invalid signed field types or unexpected fields")
+        try:
+            secret=read_run_secret(workspace)
+        except PacketError:
+            return problems+["run signing key cannot be read safely"]
+        if secret is None:
+            problems.append(_missing_key_problem())
+        return problems
 
     # --- F6: bind the packet to the reviewer it is being used FOR -----------
     # The signature covers `reviewer_id`, so a packet cannot be edited — but
@@ -176,10 +191,7 @@ def verify_packet(workspace, packet: dict, expected_run_id: str,
     except PacketError:
         return problems+["run signing key cannot be read safely"]
     if secret is None:
-        return problems + [
-            f"no {SECRET_FILE} in this workspace, so packet signatures cannot be "
-            f"checked. Refusing to create one: verification must not modify the "
-            f"package it is verifying."]
+        return problems+[_missing_key_problem()]
     if (len(packet["signature"])!=64 or not packet["signature"].isascii()
             or not hmac.compare_digest(_sign(secret,packet),packet["signature"])):
         problems.append(

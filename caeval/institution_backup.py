@@ -549,7 +549,7 @@ def restore(backup,destination,*,services_stopped=False,expected_backup_id=None)
         # before any relocation, revocation or authorized state mutation.
         _verify_workspace_bytes(stage,doc)
         if _sqlite_check(stage)!=original_protected_checkpoint:
-            raise buyer.BuyerError("copied protected metadata checkpoint differs")
+            raise buyer.BuyerError("copied protected metadata checkpoint changed during restore")
         relocation=_procurement_paths(stage,Path(doc["source_root"]))
         if relocation is not None:
             from . import procurement_workflow as pw

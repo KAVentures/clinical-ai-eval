@@ -22,6 +22,8 @@ on:
       - caeval/oversight_stratified_power.py
       - caeval/oversight_study_ledger.py
       - tests_unit/test_issue160_backup_stream_integrity.py
+      - tests_unit/test_issue160_backup_pin.py
+      - tests_unit/test_hardening_v20.py
       - tests_unit/test_institution_backup.py
       - tests_unit/test_monitor_ingestion.py
       - tests_unit/test_institution_monitoring.py
@@ -165,6 +167,8 @@ jobs:
             tests_unit/test_oversight_study_ledger.py \
             tests_unit/test_oversight_native_audit.py \
             tests_unit/test_issue160_backup_stream_integrity.py \
+            tests_unit/test_issue160_backup_pin.py \
+            tests_unit/test_hardening_v20.py \
             tests_unit/test_institution_backup.py \
             tests_unit/test_monitor_ingestion.py \
             tests_unit/test_lifecycle_monitor.py \
