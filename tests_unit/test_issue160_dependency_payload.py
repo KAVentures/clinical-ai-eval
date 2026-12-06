@@ -237,3 +237,37 @@ def test_wheel_only_has_no_installed_conclusion(tmp_path):
     assert result["unverified_bootstrap_root_count"] is None
     assert result["unverified_non_site_scheme_count"] == 3
     assert all(result[k] is False for k in dep.FLAGS)
+
+
+def test_dependency_wheel_roster_preflight_before_zipfile(tmp_path, monkeypatch):
+    path, record, _ = make_wheel(tmp_path, "fixture", {"x.py": b"fixture"})
+    monkeypatch.setattr(dep, "MAX_FILES_PER_WHEEL", 1)
+    monkeypatch.setattr(zipfile, "ZipFile", lambda *a, **k: pytest.fail("unbounded wheel parsed"))
+    with pytest.raises(ERRORS):
+        dep.inspect_distribution(path, record)
+
+
+@pytest.mark.parametrize("kind", ["replace", "rewrite", "unlink", "hardlink"])
+def test_dependency_wheel_refuses_observed_mutation_after_hash(tmp_path, monkeypatch, kind):
+    path, record, _ = make_wheel(tmp_path, "fixture", {"x.py": b"fixture"})
+    original = dep.gate.preflight_zip_file
+
+    def interrupted(handle, size, maximum):
+        result = original(handle, size, maximum)
+        if kind == "replace":
+            replacement = tmp_path / "replacement"
+            replacement.write_bytes(path.read_bytes())
+            replacement.replace(path)
+        elif kind == "rewrite":
+            before = path.stat()
+            path.write_bytes(path.read_bytes())
+            os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns + 2_000_000_000))
+        elif kind == "unlink":
+            path.unlink()
+        else:
+            os.link(path, tmp_path / "alias")
+        return result
+
+    monkeypatch.setattr(dep.gate, "preflight_zip_file", interrupted)
+    with pytest.raises(ERRORS + (OSError,)):
+        dep.inspect_distribution(path, record)

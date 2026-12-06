@@ -222,6 +222,7 @@ _ZIP_END = struct.Struct("<4s4H2LH")
 _ZIP_CENTRAL = struct.Struct("<4s6H3L5H2L")
 _ZIP64_LOCATOR = struct.Struct("<4sLQL")
 _ZIP64_END = struct.Struct("<4sQ2H2L4Q")
+MAX_ZIP_CENTRAL_BYTES = 128 * 1024 * 1024
 ZIP_READ_ERRORS = (OSError, ValueError, UnicodeError, RuntimeError, EOFError,
                    RecursionError, zipfile.BadZipFile, zlib.error, NotImplementedError)
 
@@ -237,30 +238,71 @@ def preflight_zip(raw, maximum_members):
     Per-member paths, compression, size, digests and schema are still
     checked by each native consumer. This does not authenticate the ZIP.
     """
+    require(isinstance(raw, bytes), "bounded ZIP bytes required")
+    return _preflight_zip_reader(lambda offset, size: raw[offset:offset + size],
+                                 len(raw), maximum_members)
+
+
+def preflight_zip_file(handle, expected_size, maximum_members):
+    """Apply the same framing bounds to a seekable approved wheel.
+
+    Only the bounded tail and fixed metadata records are read, never the
+    full wheel into memory. Leave the caller's original position unchanged.
+    The caller must independently verify the approved hash and observed
+    file identity; this helper does not attest those properties.
+    """
+    require(type(expected_size) is int and expected_size >= _ZIP_END.size,
+            "bounded seekable ZIP size required")
+    previous = handle.tell()
+    try:
+        handle.seek(0, os.SEEK_END)
+        require(handle.tell() == expected_size, "seekable ZIP size differs")
+        def read_at(offset, size):
+            handle.seek(offset)
+            return handle.read(size)
+        return _preflight_zip_reader(read_at, expected_size, maximum_members)
+    finally:
+        handle.seek(previous)
+
+
+def _preflight_zip_reader(read_at, length, maximum_members):
     require(type(maximum_members) is int and maximum_members > 0 and
-            isinstance(raw, bytes) and len(raw) >= _ZIP_END.size,
+            type(length) is int and length >= _ZIP_END.size,
             "bounded ZIP central directory required")
+
+    def exact(offset, size):
+        require(0 <= offset <= length and 0 <= size <= length - offset,
+                "ZIP metadata read outside archive")
+        data = read_at(offset, size)
+        require(isinstance(data, bytes) and len(data) == size,
+                "ZIP metadata read length differs")
+        return data
+
     # Match the stdlib's fast path for archives without comments; otherwise
     # search only the last maximum-comment span, never the whole archive.
-    end = len(raw) - _ZIP_END.size
-    if raw[end:end + 4] != b"PK\x05\x06" or raw[-2:] != b"\x00\x00":
-        end = raw.rfind(b"PK\x05\x06", max(0, end - 65535))
-    require(end >= 0 and end + _ZIP_END.size <= len(raw),
+    tail_start = max(0, length - _ZIP_END.size - 65535)
+    tail = exact(tail_start, length - tail_start)
+    tail_end = len(tail) - _ZIP_END.size
+    if tail[tail_end:tail_end + 4] != b"PK\x05\x06" or tail[-2:] != b"\x00\x00":
+        tail_end = tail.rfind(b"PK\x05\x06")
+    require(tail_end >= 0 and tail_end + _ZIP_END.size <= len(tail),
             "ZIP end record unavailable")
-    _, disk, central_disk, local_count, count, size, offset, comment = _ZIP_END.unpack_from(raw, end)
-    require(end + _ZIP_END.size + comment <= len(raw),
+    end = tail_start + tail_end
+    _, disk, central_disk, local_count, count, size, offset, comment = _ZIP_END.unpack_from(tail, tail_end)
+    require(end + _ZIP_END.size + comment <= length,
             "truncated ZIP comment")
     require(disk == central_disk == 0 and local_count == count,
             "multi-disk ZIP refused")
     central_end = end
     locator = end - _ZIP64_LOCATOR.size
-    if locator >= 0 and raw[locator:locator + 4] == b"PK\x06\x07":
-        _, locator_disk, zip64_offset, disks = _ZIP64_LOCATOR.unpack_from(raw, locator)
+    locator_bytes = exact(locator, _ZIP64_LOCATOR.size) if locator >= 0 else b""
+    if locator_bytes[:4] == b"PK\x06\x07":
+        _, locator_disk, zip64_offset, disks = _ZIP64_LOCATOR.unpack(locator_bytes)
         record = locator - _ZIP64_END.size
         require(locator_disk == 0 and disks == 1 and record >= 0,
                 "invalid ZIP64 locator")
         signature, length, _, _, disk64, central_disk64, local64, count64, size64, offset64 = (
-            _ZIP64_END.unpack_from(raw, record))
+            _ZIP64_END.unpack(exact(record, _ZIP64_END.size)))
         require(signature == b"PK\x06\x06" and length == 44 and
                 disk64 == central_disk64 == 0 and local64 == count64,
                 "unsupported ZIP64 end record")
@@ -270,9 +312,11 @@ def preflight_zip(raw, maximum_members):
         central_end = record
         require(zip64_offset == offset + size, "ZIP64 record offset differs")
     else:
-        require(count != 0xffff and size != 0xffffffff and offset != 0xffffffff,
-                "ZIP64 locator required")
-    require(count <= maximum_members and size <= central_end and offset <= central_end - size,
+        # Exactly 65,535 entries can be represented by an ordinary ZIP;
+        # the scanned actual count still must agree with the end record.
+        require(size != 0xffffffff and offset != 0xffffffff, "ZIP64 locator required")
+    require(count <= maximum_members and size <= min(central_end, MAX_ZIP_CENTRAL_BYTES)
+            and offset <= central_end - size,
             "ZIP central directory exceeds member or byte bound")
     start = central_end - size
     cursor = start
@@ -281,7 +325,7 @@ def preflight_zip(raw, maximum_members):
         require(seen < maximum_members and seen < count and
                 central_end - cursor >= _ZIP_CENTRAL.size,
                 "ZIP central directory member count or length differs")
-        fields = _ZIP_CENTRAL.unpack_from(raw, cursor)
+        fields = _ZIP_CENTRAL.unpack(exact(cursor, _ZIP_CENTRAL.size))
         require(fields[0] == b"PK\x01\x02" and fields[13] == 0,
                 "invalid or multi-disk ZIP central record")
         # filename, extra and comment byte lengths are 16-bit. No slicing or

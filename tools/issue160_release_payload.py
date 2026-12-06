@@ -20,6 +20,11 @@ import stat
 import sys
 import zipfile
 
+if __package__:
+    from . import issue160_integration_gate as gate
+else:
+    import issue160_integration_gate as gate
+
 SCHEMA = "issue160-application-payload/1"
 MAX_FILES = 12000
 MAX_FILE_BYTES = 64 * 1024 * 1024
@@ -112,14 +117,30 @@ def _hashes(raw):
 
 
 def _regular_open(path):
+    path = Path(path)
+    initial = path.lstat()
+    require(stat.S_ISREG(initial.st_mode) and initial.st_nlink == 1,
+            "regular unlinked file required")
     fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0) |
                  getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
-    handle = os.fdopen(fd, "rb")
-    info = os.fstat(handle.fileno())
-    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+    try:
+        handle = os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+    try:
+        require(_stable_identity(path, initial, handle), "installed file changed during open")
+        return handle
+    except BaseException:
         handle.close()
-        raise PayloadError("regular unlinked file required")
-    return handle
+        raise
+
+
+def _stable_identity(path, before, handle):
+    """Compare full observed metadata and final path, not only file size."""
+    expected = gate._file_identity(before)
+    return (gate._file_identity(os.fstat(handle.fileno())) == expected and
+            gate._file_identity(Path(path).lstat()) == expected)
 
 
 def _file_hash(path, remaining):
@@ -127,10 +148,8 @@ def _file_hash(path, remaining):
         before = os.fstat(handle.fileno())
         require(0 <= before.st_size <= min(MAX_FILE_BYTES, remaining), "installed payload exceeds size limit")
         raw = handle.read(before.st_size + 1)
-        after = os.fstat(handle.fileno())
-        require(len(raw) == before.st_size and
-                (before.st_size, before.st_mtime_ns, before.st_ino) ==
-                (after.st_size, after.st_mtime_ns, after.st_ino), "installed file changed during read")
+        require(len(raw) == before.st_size and _stable_identity(path, before, handle),
+                "installed file changed during read")
         return _hashes(raw)
 
 
@@ -188,6 +207,7 @@ def inspect_wheel(path, expected_sha, dist_info):
                 digest.update(block)
             require(size == before.st_size and digest.hexdigest() == expected_sha,
                     "application wheel differs from approved bytes")
+            gate.preflight_zip_file(handle, before.st_size, MAX_FILES)
             handle.seek(0)
             with zipfile.ZipFile(handle) as archive:
                 entries = archive.infolist()
@@ -216,10 +236,8 @@ def inspect_wheel(path, expected_sha, dist_info):
                 _check_namespace(members)
                 _wheel_info(metadata[dist_info + "/WHEEL"])
                 _record(metadata[dist_info + "/RECORD"], members, dist_info + "/RECORD")
-            after = os.fstat(handle.fileno())
-            require((before.st_size, before.st_mtime_ns, before.st_ino) ==
-                    (after.st_size, after.st_mtime_ns, after.st_ino), "wheel changed during read")
-    except (zipfile.BadZipFile, UnicodeError, EOFError, RuntimeError) as exc:
+            require(_stable_identity(path, before, handle), "wheel changed during read")
+    except gate.ZIP_READ_ERRORS as exc:
         raise PayloadError("malformed application wheel") from exc
     return members
 

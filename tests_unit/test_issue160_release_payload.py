@@ -301,3 +301,56 @@ def test_zip_special_file_refused(tmp_path):
     digest = wheel(path, extras=[(info, b"target")])
     with pytest.raises(payload.PayloadError):
         payload.inspect_wheel(path, digest, DIST)
+
+
+def test_application_wheel_roster_preflight_before_zipfile(approved, monkeypatch):
+    path, digest = approved
+    monkeypatch.setattr(payload, "MAX_FILES", 1)
+    monkeypatch.setattr(zipfile, "ZipFile", lambda *a, **k: pytest.fail("unbounded wheel parsed"))
+    with pytest.raises(payload.PayloadError):
+        payload.inspect_wheel(path, digest, DIST)
+
+
+@pytest.mark.parametrize("kind", ["replace", "rewrite", "unlink", "hardlink"])
+def test_application_wheel_mutation_after_hash_is_refused(approved, tmp_path, monkeypatch, kind):
+    path, digest = approved
+    original = payload.gate.preflight_zip_file
+
+    def interrupted(handle, size, maximum):
+        result = original(handle, size, maximum)
+        if kind == "replace":
+            replacement = tmp_path / "replacement"
+            replacement.write_bytes(path.read_bytes())
+            replacement.replace(path)
+        elif kind == "rewrite":
+            # Preserve exact bytes and size but expose an observed metadata change.
+            before = path.stat()
+            path.write_bytes(path.read_bytes())
+            os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns + 2_000_000_000))
+        elif kind == "unlink":
+            path.unlink()
+        else:
+            os.link(path, tmp_path / "alias")
+        return result
+
+    monkeypatch.setattr(payload.gate, "preflight_zip_file", interrupted)
+    with pytest.raises((payload.PayloadError, OSError)):
+        payload.inspect_wheel(path, digest, DIST)
+
+
+def test_application_regular_open_closes_descriptor_on_stream_failure(tmp_path, monkeypatch):
+    path = tmp_path / "regular"
+    path.write_bytes(b"fixture")
+    descriptors = []
+
+    def interrupted(fd, mode):
+        descriptors.append(fd)
+        raise OSError("synthetic stream creation failure")
+
+    with monkeypatch.context() as m:
+        m.setattr(os, "fdopen", interrupted)
+        with pytest.raises(OSError):
+            payload._regular_open(path)
+    assert len(descriptors) == 1
+    with pytest.raises(OSError):
+        os.fstat(descriptors[0])

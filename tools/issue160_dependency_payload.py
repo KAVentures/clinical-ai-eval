@@ -19,8 +19,10 @@ import zipfile
 
 if __package__:
     from . import issue160_release_payload as app
+    from . import issue160_integration_gate as gate
 else:
     import issue160_release_payload as app
+    import issue160_integration_gate as gate
 
 SCHEMA = "issue160-approved-dependency-payload/1"
 MAX_WHEELS = 150
@@ -57,10 +59,6 @@ def _stream_hash(handle, expected, limit):
         digest.update(block)
     require(count == expected, "dependency file length differs")
     return {"bytes": count, "sha256": digest.hexdigest()}
-
-
-def _unchanged(before, after):
-    return (before.st_size, before.st_mtime_ns, before.st_ino) == (after.st_size, after.st_mtime_ns, after.st_ino)
 
 
 def _register_path(kinds, path, directory):
@@ -130,6 +128,7 @@ def inspect_distribution(path, record):
             require(before.st_size == record["bytes"], "approved wheel byte size differs")
             observed = _stream_hash(handle, before.st_size, MAX_TOTAL_BYTES)
             require(observed["sha256"] == record["sha256"], "approved wheel digest differs")
+            gate.preflight_zip_file(handle, before.st_size, MAX_FILES_PER_WHEEL * 2)
             handle.seek(0)
             with zipfile.ZipFile(handle) as archive:
                 entries = archive.infolist()
@@ -170,8 +169,8 @@ def inspect_distribution(path, record):
                 require(len(name) == 1 and normalized(name[0]) == record["name"] and
                         metadata.get_all("Version") == [record["version"]], "approved wheel metadata differs")
                 app._record(raw_metadata[dist_info + "/RECORD"], files, dist_info + "/RECORD")
-            require(_unchanged(before, os.fstat(handle.fileno())), "approved wheel changed during read")
-    except (zipfile.BadZipFile, UnicodeError, EOFError, RuntimeError) as exc:
+            require(app._stable_identity(path, before, handle), "approved wheel changed during read")
+    except gate.ZIP_READ_ERRORS as exc:
         raise DependencyError("invalid dependency wheel archive") from exc
     rows = []
     local = {}
@@ -240,7 +239,7 @@ def _file_hash(path, remaining):
     with app._regular_open(path) as handle:
         before = os.fstat(handle.fileno())
         result = _stream_hash(handle, before.st_size, min(MAX_FILE_BYTES, remaining))
-        require(_unchanged(before, os.fstat(handle.fileno())), "installed dependency changed during read")
+        require(app._stable_identity(path, before, handle), "installed dependency changed during read")
         return result
 
 

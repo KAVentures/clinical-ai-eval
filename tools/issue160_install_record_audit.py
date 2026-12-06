@@ -65,17 +65,12 @@ def same(left, right, message):
     require(gate.canonical(left) == gate.canonical(right), message)
 
 
-def _unchanged(before, after):
-    return (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns) == (
-        after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns)
-
-
 def _read(path, limit):
     with app._regular_open(path) as handle:
         before = os.fstat(handle.fileno())
         require(0 <= before.st_size <= limit, "installed audit file exceeds limit")
         raw = handle.read(before.st_size + 1)
-        require(len(raw) == before.st_size and _unchanged(before, os.fstat(handle.fileno())),
+        require(len(raw) == before.st_size and app._stable_identity(path, before, handle),
                 "installed audit file changed during read")
         return raw
 

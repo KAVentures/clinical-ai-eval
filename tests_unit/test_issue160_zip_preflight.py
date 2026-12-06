@@ -188,3 +188,39 @@ def test_consumers_refuse_oversized_central_directory_before_zipfile(consumer, m
     monkeypatch.setattr(zipfile, "ZipFile", lambda *a, **k: pytest.fail("unbounded ZIP parsed"))
     with pytest.raises(gate.GateError):
         calls[consumer]()
+
+
+@pytest.mark.parametrize("zip64", [False, True])
+def test_seekable_zip_preflight_uses_only_bounded_metadata_reads(zip64):
+    raw = pack(9, compression=zipfile.ZIP_DEFLATED)
+    if zip64:
+        raw = zip64_end(raw)
+
+    class Bounded(io.BytesIO):
+        def read(self, size=-1):
+            assert 0 < size <= 65557, "unbounded stream metadata read"
+            return super().read(size)
+
+    stream = Bounded(raw)
+    stream.seek(7)
+    assert gate.preflight_zip_file(stream, len(raw), 9) == 9
+    assert stream.tell() == 7
+    with pytest.raises(gate.GateError):
+        gate.preflight_zip_file(stream, len(raw), 8)
+    assert stream.tell() == 7
+    with pytest.raises(gate.GateError):
+        gate.preflight_zip_file(stream, len(raw) - 1, 9)
+    assert stream.tell() == 7
+
+
+def test_central_directory_metadata_budget_precedes_record_reads(monkeypatch):
+    raw = pack(2)
+    end = end_offset(raw)
+    size = struct.unpack_from("<L", raw, end + 12)[0]
+    monkeypatch.setattr(gate, "MAX_ZIP_CENTRAL_BYTES", size)
+    assert gate.preflight_zip(raw, 2) == 2
+    monkeypatch.setattr(gate, "MAX_ZIP_CENTRAL_BYTES", size - 1)
+    with pytest.raises(gate.GateError, match="central directory exceeds"):
+        gate.preflight_zip(raw, 2)
+    with pytest.raises(gate.GateError, match="central directory exceeds"):
+        gate.preflight_zip_file(io.BytesIO(raw), len(raw), 2)

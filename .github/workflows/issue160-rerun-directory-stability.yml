@@ -47,6 +47,12 @@ on:
       - tests_unit/test_issue160_local_rerun_handoff_package.py
       - tests_unit/test_issue160_zip_preflight.py
       - tests_unit/test_issue160_json_custody.py
+      - tools/issue160_release_payload.py
+      - tools/issue160_dependency_payload.py
+      - tools/issue160_install_record_audit.py
+      - tests_unit/test_issue160_release_payload.py
+      - tests_unit/test_issue160_dependency_payload.py
+      - tests_unit/test_issue160_install_record_audit.py
       - .github/workflows/issue160-rerun-directory-stability.yml
 permissions:
   contents: read
@@ -96,4 +102,7 @@ jobs:
             tests_unit/test_issue160_payload_receipts.py \
             tests_unit/test_issue160_local_rerun_handoff_package.py \
             tests_unit/test_issue160_zip_preflight.py \
-            tests_unit/test_issue160_json_custody.py
+            tests_unit/test_issue160_json_custody.py \
+            tests_unit/test_issue160_release_payload.py \
+            tests_unit/test_issue160_dependency_payload.py \
+            tests_unit/test_issue160_install_record_audit.py
