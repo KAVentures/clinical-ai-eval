@@ -159,3 +159,66 @@ def test_nesting_boundary_independent_of_runtime_recursion_setting(opening, clos
 def test_json_structure_scanner_does_not_count_quoted_or_escaped_bytes(value):
     raw = gate.canonical(value)
     assert gate.decode_json(raw, len(raw)) == value
+
+
+@pytest.mark.parametrize("value", [
+    [0, 0, 0], {"a": 0, "b": 0, "c": 0}, [[0, 0, 0], [1, 2, 3]],
+    {"a": {"b": 0, "c": 0, "d": 0}},
+])
+def test_container_width_limit_accepts_exact_bound(value, monkeypatch):
+    monkeypatch.setattr(gate, "MAX_JSON_CONTAINER_ITEMS", 3)
+    raw = gate.canonical(value)
+    assert gate.decode_json(raw, len(raw)) == value
+
+
+@pytest.mark.parametrize("value", [
+    [0, 0, 0, 0], {"a": 0, "b": 0, "c": 0, "d": 0},
+    {"outer": [1, 2, 3, 4]}, [{"a": 1, "b": 2, "c": 3, "d": 4}],
+])
+def test_container_width_rejected_before_native_decoder(value, monkeypatch):
+    monkeypatch.setattr(gate, "MAX_JSON_CONTAINER_ITEMS", 3)
+    raw = gate.canonical(value)
+    monkeypatch.setattr(gate.json, "loads", lambda *a, **k: pytest.fail("overwide JSON decoded"))
+    with pytest.raises(gate.GateError) as error:
+        gate.decode_json(raw, len(raw))
+    assert "container item limit" in str(error.value.__cause__)
+
+
+@pytest.mark.parametrize("raw,budget", [
+    (b"[]", 1), (b"[0,0]", 2), (b'{"x":0}', 2),
+    (b'[{"x":0},{"y":0}]', 6), (b'{"a":[0,0],"b":{}}', 7),
+    (b'{"x":"[[[{{{,,,:::]]]}}}"}', 2),
+])
+def test_aggregate_structure_exact_budget(raw, budget, monkeypatch):
+    monkeypatch.setattr(gate, "MAX_JSON_STRUCTURAL_TOKENS", budget)
+    assert gate.decode_json(raw, len(raw)) == gate.json.loads(raw)
+    monkeypatch.setattr(gate, "MAX_JSON_STRUCTURAL_TOKENS", budget - 1)
+    monkeypatch.setattr(gate.json, "loads", lambda *a, **k: pytest.fail("overbudget JSON decoded"))
+    with pytest.raises(gate.GateError) as error:
+        gate.decode_json(raw, len(raw))
+    assert "aggregate limit" in str(error.value.__cause__)
+
+
+@pytest.mark.parametrize("raw", [b"[}", b"{]", b"[{]}", b"{[}]", b",", b":"])
+def test_mismatched_delimiters_rejected_before_native_decoder(raw, monkeypatch):
+    monkeypatch.setattr(gate.json, "loads", lambda *a, **k: pytest.fail("invalid structure decoded"))
+    with pytest.raises(gate.GateError):
+        gate.decode_json(raw, len(raw))
+
+
+def test_structural_budget_preserves_large_ordinary_roster():
+    # 100,000 actual rows, not a hypothetical line count. Keep the fixture
+    # compact while checking the documented integration roster scale.
+    value = [{"path": "tests_unit/test_%06d.py" % index,
+              "oid": "a" * 40, "mode": "100644", "type": "blob"}
+             for index in range(100000)]
+    raw = gate.canonical(value)
+    assert gate.decode_json(raw, len(raw)) == value
+
+
+def test_quotes_escapes_and_punctuation_do_not_spend_container_budget(monkeypatch):
+    monkeypatch.setattr(gate, "MAX_JSON_CONTAINER_ITEMS", 1)
+    monkeypatch.setattr(gate, "MAX_JSON_STRUCTURAL_TOKENS", 2)
+    value = {"escaped": ('\\",:[]{}' * 2000) + "✓"}
+    raw = gate.canonical(value)
+    assert gate.decode_json(raw, len(raw)) == value

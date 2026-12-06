@@ -551,7 +551,12 @@ def iter_zip_file_member(archive, entry, maximum, handle, length, *, member_end)
 # Python builds may lack the newer default integer conversion safeguard.
 MAX_JSON_NUMBER_CHARS = 4300
 MAX_JSON_NESTING = 256
-_JSON_STRUCTURE = re.compile(rb'["\\\\{}\[\]]')
+# A byte limit alone permits millions of tiny Python objects. These limits
+# apply to syntactic containers/separators, not string contents; the wide
+# container cap accommodates the 100,000-path and 100,000-case rosters.
+MAX_JSON_STRUCTURAL_TOKENS = 4_000_000
+MAX_JSON_CONTAINER_ITEMS = 250_000
+_JSON_STRUCTURE = re.compile(rb'["\\{}\[\],:]')
 
 
 def _json_int(token):
@@ -570,13 +575,16 @@ def _json_float(token):
 
 
 def _preflight_json_nesting(raw):
-    """Bound nesting independently of Python's process recursion settings.
+    """Bound depth, aggregate structure and per-container width before decoding.
 
-    Scan structural ASCII bytes only. UTF-8 multibyte sequences cannot
-    contain these bytes; escaped characters and braces inside strings do
-    not contribute to depth. The actual decoder still checks all syntax.
+    For valid JSON, commas plus one bound the number of array entries or
+    object fields in a nonempty container. Count opening delimiters,
+    commas and colons outside strings for the aggregate budget. The stack
+    stores at most MAX_JSON_NESTING pairs and never materializes tokens or
+    substrings. The native decoder still validates JSON grammar and values.
     """
-    depth = 0
+    stack = []
+    structural = 0
     quoted = False
     escaped_at = -1
     for match in _JSON_STRUCTURE.finditer(raw):
@@ -593,12 +601,21 @@ def _preflight_json_nesting(raw):
         if character == 34:
             quoted = True
         elif character in (91, 123):  # [ {
-            depth += 1
-            require(depth <= MAX_JSON_NESTING, "JSON nesting exceeds limit")
+            structural += 1
+            require(len(stack) < MAX_JSON_NESTING, "JSON nesting exceeds limit")
+            stack.append([93 if character == 91 else 125, 0])
         elif character in (93, 125):  # ] }
-            depth -= 1
-            require(depth >= 0, "invalid JSON structure")
-    require(depth == 0 and not quoted, "incomplete JSON structure")
+            require(bool(stack) and stack[-1][0] == character, "invalid JSON structure")
+            stack.pop()
+        elif character in (44, 58):  # comma, colon
+            structural += 1
+            require(bool(stack), "invalid JSON structure")
+            if character == 44:
+                stack[-1][1] += 1
+                require(stack[-1][1] < MAX_JSON_CONTAINER_ITEMS,
+                        "JSON container item limit exceeded")
+        require(structural <= MAX_JSON_STRUCTURAL_TOKENS, "JSON structure exceeds aggregate limit")
+    require(not stack and not quoted, "incomplete JSON structure")
 
 
 def decode_json(raw, maximum):
