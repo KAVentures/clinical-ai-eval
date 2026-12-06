@@ -411,3 +411,61 @@ def test_properties_and_escaped_output_remain_accepted_and_private(roster):
     assert "private-name" not in str(value)
     assert "private-value" not in str(value)
     assert "escaped" not in str(value)
+
+
+def test_streamed_utf8_validation_accepts_split_multibyte_sequence(roster):
+    # Align a two-byte UTF-8 character across the 64 KiB validation boundary.
+    prefix = b'<testsuite tests="1" failures="0" errors="0" skipped="0"><system-out>'
+    padding = b"x" * (65535 - len(prefix))
+    tail = b'</system-out><testcase name="one" classname="x" file="tests_unit/test_first.py"/></testsuite>'
+    raw = prefix + padding + "å".encode("utf-8") + tail
+    assert raw[65535:65537] == "å".encode("utf-8")
+    assert report.parse(raw, roster)["reported_case_count"] == 1
+    with pytest.raises(ValueError, match="UTF-8"):
+        report.parse(raw[:65536] + b"!" + raw[65537:], roster)
+
+
+def test_large_identity_refused_before_canonical_serialization(monkeypatch):
+    attrs = {"name": "x" * (report.MAX_IDENTITY_BYTES + 1), "classname": "fixture"}
+    monkeypatch.setattr(gate, "canonical",
+                        lambda *a, **k: pytest.fail("oversized identity serialized"))
+    with pytest.raises(ValueError, match="identity exceeds"):
+        report._identity(attrs)
+
+
+def test_legacy_parser_detaches_completed_cases_and_preserves_outcome_tags(roster, monkeypatch):
+    root = ET.Element("testsuites")
+    for group in range(3):
+        rows = [case("case-%s-%s" % (group, index), file="tests_unit/test_first.py",
+                     status=("passed", "failed", "error", "skipped")[index % 4])
+                for index in range(8)]
+        for row in rows:
+            props = ET.SubElement(row, "properties")
+            ET.SubElement(props, "property", {"name": "private", "value": "secret"})
+        root.append(suite(rows))
+    raw = ET.tostring(root, encoding="utf-8")
+    original = ET.iterparse
+    observed = []
+
+    def spy(*a, **k):
+        stack = []
+        for action, element in original(*a, **k):
+            if action == "start":
+                stack.append(element)
+                yield action, element
+            else:
+                parent = stack[-2] if len(stack) > 1 else None
+                yield action, element
+                if parent is not None and element.tag in ("testcase", "testsuite"):
+                    assert element not in list(parent), "completed case or suite retained"
+                    observed.append(element.tag)
+                stack.pop()
+
+    monkeypatch.setattr(ET, "iterparse", spy)
+    result = report.parse(raw, roster)
+    assert result["reported_suite_count"] == 3
+    assert result["reported_case_count"] == 24
+    assert result["reported_outcome_counts"] == dict.fromkeys(report.STATUSES, 6)
+    assert observed.count("testcase") == 24
+    assert observed.count("testsuite") == 3
+    assert "secret" not in str(result)

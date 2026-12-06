@@ -448,8 +448,10 @@ def _oid(value, object_format):
 
 
 def _path(value):
+    require(isinstance(value, str) and 0 < len(value) <= MAX_PATH_BYTES,
+            "unsupported Git path")
     try:
-        size = len(value.encode("utf-8")) if isinstance(value, str) else 0
+        size = len(value.encode("utf-8"))
     except UnicodeError as exc:
         raise GateError("unsupported Git path encoding") from exc
     require(isinstance(value, str) and bool(value) and size <= MAX_PATH_BYTES and
