@@ -188,6 +188,43 @@ def assert_portable_rejects_malformed_projection(document):
             portable.verify(doc, expected_digest=doc["digest"])
 
 
+def assert_no_private_reference_reviews(document):
+    """Distinguish the exact empty public imaging inventory from private data.
+
+    This fixture creates no imaging study. The unrelated canonical inventory
+    field happens to contain the substring "reference_reviews". Exempt only
+    that one empty field at its expected structural location; keep scanning
+    the rest of the entire dossier, including values and nested keys.
+    """
+    inspected = copy.deepcopy(document)
+    inventory = inspected["snapshot"]["payload"]["lifecycle_inventory"]
+    assert inventory.pop("diagnostic_imaging_reference_reviews") == []
+    assert b"reference_reviews" not in audit._canonical(inspected)
+
+
+def test_reference_review_privacy_assertion_exempts_only_empty_public_inventory():
+    doc = {"snapshot": {"payload": {"lifecycle_inventory": {
+        "diagnostic_imaging_reference_reviews": [], "protected_research_publications": [],
+    }}}}
+    assert_no_private_reference_reviews(doc)
+    for mutation in ("nonempty_public_inventory", "private_key", "private_value",
+                     "misplaced_public_inventory", "nested_private_key"):
+        changed = copy.deepcopy(doc)
+        inv = changed["snapshot"]["payload"]["lifecycle_inventory"]
+        if mutation == "nonempty_public_inventory":
+            inv["diagnostic_imaging_reference_reviews"] = [{"reference_reviews": []}]
+        elif mutation == "private_key":
+            changed["reference_reviews"] = []
+        elif mutation == "private_value":
+            inv["protected_research_publications"] = ["reference_reviews"]
+        elif mutation == "misplaced_public_inventory":
+            changed["diagnostic_imaging_reference_reviews"] = []
+        else:
+            inv["protected_research_publications"] = [{"raw_reference_reviews": []}]
+        with pytest.raises(AssertionError):
+            assert_no_private_reference_reviews(changed)
+
+
 def test_native_source_linked_research_withdrawal_and_recovery_is_candidate_scoped(tmp_path):
     item = prepare(tmp_path)
     root, actors, tokens = item["workspace"]
@@ -309,9 +346,10 @@ def test_native_source_linked_research_withdrawal_and_recovery_is_candidate_scop
     path_before = tmp_path / "portable-before.json"
     path_before.write_bytes(portable.encode(exported_before))
     assert portable.load(path_before) == exported_before
+    assert_no_private_reference_reviews(portable.load(path_before))
     for private in (a, b, a_head, b_head, original_head, original_pin,
                     package["sha256"], bundle["sha256"], ta, tb,
-                    "reference_reviews", "duration_seconds", "patient_group_key"):
+                    "duration_seconds", "patient_group_key"):
         assert private.encode("ascii") not in path_before.read_bytes()
     # Historical association withdrawal is explicit and terminal, not a
     # clinical control. It cannot change the other candidate or monitor.
