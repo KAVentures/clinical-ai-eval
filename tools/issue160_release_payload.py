@@ -12,7 +12,6 @@ import base64
 import csv
 import email.parser
 import hashlib
-import io
 import os
 from pathlib import Path
 import re

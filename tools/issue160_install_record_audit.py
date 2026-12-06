@@ -248,7 +248,34 @@ def _declared_scripts(root, site, distributions, expected, actual, *, observatio
     return owners, blockers
 
 
-def _row_state(row, owner, expected, actual, own_metadata, root, launchers, outside, budget, *, observations=None):
+def _index_non_site(outside):
+    """Index permitted data paths and header suffixes once per native roster."""
+    data, headers = set(), set()
+    for member in outside:
+        if member["scheme"] not in ("data", "headers"):
+            continue
+        suffix = member["wheel_path"].split("/", 2)[2]
+        (data if member["scheme"] == "data" else headers).add((member["distribution"], suffix))
+    return data, headers
+
+
+def _matches_non_site(index, owner, path):
+    data, headers = index
+    if (owner, path) in data:
+        return True
+    if not path.startswith("include/"):
+        return False
+    # Match the historical slash-delimited header suffix rule without
+    # scanning the complete non-site roster for each claimed file.
+    offset = path.find("/")
+    while offset >= 0:
+        if (owner, path[offset + 1:]) in headers:
+            return True
+        offset = path.find("/", offset + 1)
+    return False
+
+
+def _row_state(row, owner, expected, actual, own_metadata, root, launchers, outside_index, budget, *, observations=None):
     """Classify one claim using approved roster, native payload rows and filesystem."""
     path, relative, claim = row["path"], row["site_path"], row["claim"]
     want = expected.get(relative)
@@ -286,14 +313,8 @@ def _row_state(row, owner, expected, actual, own_metadata, root, launchers, outs
     # approved member with the same suffix under include; no contents are read.
     # Standard POSIX data paths are prefix-relative. Never accept arbitrary
     # self-claimed files elsewhere in the environment.
-    for member in outside:
-        if member["distribution"] != owner:
-            continue
-        suffix = member["wheel_path"].split("/", 2)[2]
-        if member["scheme"] == "data" and path == suffix:
-            return "unverified_non_site_claim", None
-        if member["scheme"] == "headers" and path.startswith("include/") and path.endswith("/" + suffix):
-            return "unverified_non_site_claim", None
+    if _matches_non_site(outside_index, owner, path):
+        return "unverified_non_site_claim", None
     return "unexpected_non_site_claim", None
 
 
@@ -339,6 +360,56 @@ def _preflight_records(root, site_prefix, distributions, observations):
     return records
 
 
+def _load_records(root, site_parts, distributions, records, observations):
+    """Decode and reconcile the entire ownership roster before launcher reads."""
+    site_prefix = "/".join(site_parts)
+    loaded, owners, namespaces = {}, {}, {}
+    total_bytes = total_rows = 0
+    for dist in distributions:
+        owner = dist["distribution"]
+        full = site_prefix + "/" + dist["dist_info"] + "/RECORD"
+        status, path = records[owner]
+        require(_file_state(root, full, observations=observations) == (status, path),
+                "installed RECORD changed before parsing")
+        if status != "regular":
+            loaded[owner] = (status, None, {})
+            continue
+        raw = _read(path, min(MAX_RECORD_BYTES, MAX_TOTAL_RECORD_BYTES - total_bytes))
+        total_bytes += len(raw)
+        claims = parse_record(raw, site_parts, MAX_ROWS - total_rows)
+        total_rows += len(claims)
+        for name in claims:
+            dep._register_path(namespaces, name, False)
+            require(name not in owners, "multiple distributions claim the same installed path")
+            owners[name] = owner
+        loaded[owner] = ("observed", _hash(raw)["sha256"], claims)
+    return loaded, total_rows
+
+
+def _preflight_launchers(root, loaded, launchers, observations):
+    """Bound all declared, claimed regular launchers before hashing any of them."""
+    total = 0
+    for name, owner in launchers.items():
+        row = loaded[owner][2].get(name)
+        if row is None or row["claim"] is None:
+            continue
+        status, _ = _file_state(root, name, observations=observations)
+        if status == "regular":
+            size = observations[name][4]
+            require(0 <= size <= MAX_LAUNCHER_BYTES, "installed launcher exceeds byte limit")
+            total += size
+            require(total <= MAX_TOTAL_LAUNCHER_BYTES,
+                    "installed launcher aggregate byte budget exceeded")
+    return total
+
+
+def _by_owner(rows):
+    grouped = {}
+    for path, owner in rows:
+        grouped.setdefault(owner, []).append(path)
+    return grouped
+
+
 def audit(destination, dependency_report, source, release_id, *, _expected_site_snapshot=None):
     """Join a fresh verified native dependency receipt to installed ownership rows.
 
@@ -366,42 +437,34 @@ def audit(destination, dependency_report, source, release_id, *, _expected_site_
                                             observations=observations)
     if p["approved_stable_site_payload_matches"] is not True:
         blockers.append("native_stable_payload_not_verified")
-    roster, owners, namespaces = [], {}, {}
-    total_bytes = total_rows = 0
+    loaded, total_rows = _load_records(root, site_parts, p["distributions"], records, observations)
+    _preflight_launchers(root, loaded, launchers, observations)
+    outside_index = _index_non_site(outside)
+    approved_paths = _by_owner((path, want["distribution"]) for path, want in expected.items())
+    launcher_paths = _by_owner(launchers.items())
+    roster = []
     budget = [MAX_TOTAL_LAUNCHER_BYTES]
     for dist in p["distributions"]:
         owner, metadata = dist["distribution"], dist["dist_info"]
-        record = metadata + "/RECORD"
-        full = site_prefix + "/" + record
-        status, path = records[owner]
-        require(_file_state(root, full, observations=observations) == (status, path),
-                "installed RECORD changed before parsing")
-        if status != "regular":
+        status, record_sha, claims = loaded[owner]
+        if status != "observed":
             blockers.append("record_" + status + ":" + owner)
             roster.append({"distribution": owner, "record_state": status, "record_sha256": None,
                            "rows": [], "missing_approved_record_paths": [], "missing_declared_launchers": []})
             continue
-        raw = _read(path, min(MAX_RECORD_BYTES, MAX_TOTAL_RECORD_BYTES - total_bytes))
-        total_bytes += len(raw)
-        claims = parse_record(raw, site_parts, MAX_ROWS - total_rows)
-        total_rows += len(claims)
         rows = []
         for name, row in sorted(claims.items()):
-            # Ownership must be globally unambiguous including directory aliases.
-            dep._register_path(namespaces, name, False)
-            require(name not in owners, "multiple distributions claim the same installed path")
-            owners[name] = owner
-            state, observed = _row_state(row, owner, expected, actual, metadata, root, launchers, outside, budget,
-                                         observations=observations)
+            state, observed = _row_state(row, owner, expected, actual, metadata, root, launchers, outside_index,
+                                         budget, observations=observations)
             rows.append({**row, "state": state, "observed_launcher": observed})
             if state not in ACCEPTED:
                 blockers.append("record_row:" + owner + ":" + name + ":" + state)
-        missing = sorted(path for path, want in expected.items() if want["distribution"] == owner and
-                         site_prefix + "/" + path not in claims)
-        missing_launchers = sorted(path for path, who in launchers.items() if who == owner and path not in claims)
+        missing = sorted(path for path in approved_paths.get(owner, ())
+                         if site_prefix + "/" + path not in claims)
+        missing_launchers = sorted(path for path in launcher_paths.get(owner, ()) if path not in claims)
         blockers.extend("approved_record_path_missing:" + owner + ":" + path for path in missing)
         blockers.extend("declared_launcher_missing_record:" + owner + ":" + path for path in missing_launchers)
-        roster.append({"distribution": owner, "record_state": "observed", "record_sha256": _hash(raw)["sha256"],
+        roster.append({"distribution": owner, "record_state": "observed", "record_sha256": record_sha,
                        "rows": rows, "missing_approved_record_paths": missing,
                        "missing_declared_launchers": missing_launchers})
     # Inspect the top-level bin roster, including unclaimed executable files.
