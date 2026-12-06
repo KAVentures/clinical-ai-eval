@@ -41,7 +41,7 @@ def test_valid_zip_preflight_and_member_reads(count, compression, comment):
     assert gate.preflight_zip(raw, count) == count
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
         for entry in archive.infolist():
-            assert gate.read_zip_member(archive, entry, 1024) == b'{"value":1}'
+            assert gate.read_zip_member(archive, entry, 1024, archive_bytes=raw) == b'{"value":1}'
 
 
 def test_false_small_count_does_not_allow_stdlib_allocation():
@@ -143,27 +143,13 @@ def test_preflight_invalid_input(kind):
 
 
 def test_member_read_uses_declared_size_not_global_limit():
-    class Entry:
-        file_size = 3
-
-    class Stream:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
-            return False
-
-        def read(self, size):
-            assert size == 4
-            return b"abc"
-
-    class Archive:
-        def open(self, entry):
-            return Stream()
-
-    assert gate.read_zip_member(Archive(), Entry(), 1024 * 1024) == b"abc"
-    with pytest.raises(gate.GateError):
-        gate.read_zip_member(Archive(), Entry(), 2)
+    raw = pack(1, compression=zipfile.ZIP_DEFLATED)
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        entry = archive.infolist()[0]
+        assert gate.read_zip_member(archive, entry, 1024 * 1024,
+                                    archive_bytes=raw) == b'{"value":1}'
+        with pytest.raises(gate.GateError, match="size limit"):
+            gate.read_zip_member(archive, entry, 2, archive_bytes=raw)
 
 
 @pytest.mark.parametrize("consumer", ["installed", "citation", "payload", "pytest", "combined", "handoff"])
@@ -236,3 +222,105 @@ def test_variable_length_central_records_preserve_archive_length_bound():
     raw = stream.getvalue()
     assert gate.preflight_zip(raw, 3) == 3
     assert gate.preflight_zip_file(io.BytesIO(raw), len(raw), 3) == 3
+
+
+def one_member(payload, compression, *, descriptor=False, zip64=False):
+    class Nonseekable(io.BytesIO):
+        def seek(self, *args):
+            raise OSError("nonseekable")
+
+    stream = Nonseekable() if descriptor else io.BytesIO()
+    with zipfile.ZipFile(stream, "w", compression=compression) as archive:
+        with archive.open("member.json", "w", force_zip64=zip64) as member:
+            member.write(payload)
+    return stream.getvalue()
+
+
+def read_one(raw, maximum=1024 * 1024):
+    assert gate.preflight_zip(raw, 1) == 1
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        return gate.read_zip_member(archive, archive.infolist()[0], maximum,
+                                    archive_bytes=raw)
+
+
+def set_member_commitment(raw, size, crc):
+    central = central_offset(raw)
+    raw = patch(raw, central + 16, "<L", crc)
+    raw = patch(raw, central + 24, "<L", size)
+    raw = patch(raw, 14, "<L", crc)
+    return patch(raw, 22, "<L", size)
+
+
+@pytest.mark.parametrize("compression", [zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED])
+def test_member_size_prefix_attack_is_not_a_valid_member(compression):
+    import zlib
+    raw = one_member(b"abcde", compression)
+    forged = set_member_commitment(raw, 3, zlib.crc32(b"abc"))
+    with zipfile.ZipFile(io.BytesIO(forged)) as archive:
+        assert archive.read("member.json") == b"abc"
+    with pytest.raises(gate.GateError, match="length differs|expands beyond"):
+        read_one(forged)
+
+
+def add_compressed_tail(raw, tail):
+    central = central_offset(raw)
+    compressed = struct.unpack_from("<L", raw, central + 20)[0]
+    value = raw[:central] + tail + raw[central:]
+    new_central = central + len(tail)
+    value = patch(value, new_central + 20, "<L", compressed + len(tail))
+    value = patch(value, 18, "<L", compressed + len(tail))
+    return patch(value, end_offset(value) + 16, "<L", new_central)
+
+
+def test_member_deflate_trailing_data_is_refused():
+    raw = one_member(b"synthetic", zipfile.ZIP_DEFLATED)
+    forged = add_compressed_tail(raw, b"extra compressed bytes")
+    with zipfile.ZipFile(io.BytesIO(forged)) as archive:
+        assert archive.read("member.json") == b"synthetic"
+    with pytest.raises(gate.GateError, match="trailing compressed"):
+        read_one(forged)
+
+
+@pytest.mark.parametrize("compression", [zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED])
+@pytest.mark.parametrize("descriptor", [False, True])
+@pytest.mark.parametrize("zip64", [False, True])
+def test_standard_local_header_variants_preserve_payload(compression, descriptor, zip64):
+    value = b"abc" * 100000
+    raw = one_member(value, compression, descriptor=descriptor, zip64=zip64)
+    assert read_one(raw) == value
+
+
+@pytest.mark.parametrize("field,offset,value", [
+    ("flags", 6, 8), ("method", 8, 99), ("size", 22, 1), ("crc", 14, 0),
+])
+def test_local_header_disagreement_refused(field, offset, value):
+    raw = one_member(b"synthetic", zipfile.ZIP_DEFLATED)
+    raw = patch(raw, offset, "<H" if field in ("flags", "method") else "<L", value)
+    with pytest.raises(gate.GateError, match="local"):
+        read_one(raw)
+
+
+def test_deflate_output_budget_bounds_each_decoder_call(monkeypatch):
+    import zlib
+    raw = one_member(b"z" * 300000, zipfile.ZIP_DEFLATED)
+    original = zlib.decompressobj
+    calls = []
+
+    class Decoder:
+        def __init__(self, *args):
+            self.inner = original(*args)
+
+        def __getattr__(self, key):
+            return getattr(self.inner, key)
+
+        def decompress(self, data, maximum):
+            assert 0 < maximum <= gate._ZIP_BLOCK
+            calls.append(maximum)
+            return self.inner.decompress(data, maximum)
+
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        monkeypatch.setattr(zlib, "decompressobj", Decoder)
+        result = gate.read_zip_member(archive, archive.infolist()[0], 300000,
+                                      archive_bytes=raw)
+    assert result == b"z" * 300000
+    assert len(calls) >= 5

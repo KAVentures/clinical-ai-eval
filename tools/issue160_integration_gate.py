@@ -340,15 +340,79 @@ def _preflight_zip_reader(read_at, length, maximum_members):
     return seen
 
 
-def read_zip_member(archive, entry, maximum):
-    """Read one previously validated member using its observed size."""
-    require(type(maximum) is int and 0 < entry.file_size <= maximum,
-            "ZIP member exceeds size limit")
-    with archive.open(entry) as handle:
-        raw = handle.read(entry.file_size + 1)
-    require(len(raw) == entry.file_size and len(raw) <= maximum,
-            "ZIP member byte length differs")
-    return raw
+_ZIP_LOCAL = struct.Struct("<4s5H3L2H")
+_ZIP_BLOCK = 65536
+
+
+def read_zip_member(archive, entry, maximum, *, archive_bytes):
+    """Verify and decode the exact stored/DEFLATE member of immutable bytes.
+
+    ZipExtFile may truncate output to ZipInfo.file_size and check the CRC
+    of only that prefix. An internally inconsistent stream can therefore
+    appear to match a smaller declared member. Keep stdlib local-header
+    and filename checks, then independently require the exact compressed
+    span, stream end, expanded byte count and CRC. Never extract paths.
+    This checks member framing, not the authenticity of the outer archive.
+    """
+    require(type(maximum) is int and 0 < entry.file_size <= maximum and
+            isinstance(archive_bytes, bytes), "ZIP member exceeds size limit")
+    offset = entry.header_offset
+    limit = archive.start_dir
+    require(type(offset) is int and type(limit) is int and
+            0 <= offset <= limit <= len(archive_bytes) and
+            limit - offset >= _ZIP_LOCAL.size,
+            "ZIP local header outside member span")
+    sig, _, flags, method, _, _, crc, compressed, expanded, name_len, extra_len = (
+        _ZIP_LOCAL.unpack_from(archive_bytes, offset))
+    require(sig == b"PK\x03\x04" and flags == entry.flag_bits and
+            method == entry.compress_type and not flags & 1 and name_len > 0,
+            "ZIP local header differs from central directory")
+    if not flags & 8:
+        # A ZIP64 local header can use 32-bit size sentinels. The central
+        # directory resolves the exact sizes; the stream below verifies them.
+        require(crc == entry.CRC and compressed in (entry.compress_size, 0xffffffff) and
+                expanded in (entry.file_size, 0xffffffff),
+                "ZIP local member size or CRC differs")
+    start = offset + _ZIP_LOCAL.size + name_len + extra_len
+    require(start <= limit and 0 < entry.compress_size <= limit - start,
+            "ZIP compressed member exceeds archive span")
+    end = start + entry.compress_size
+    # Retain stdlib validation of the local member name, supported flags and
+    # overlap checks. Do not rely on its potentially truncating payload read.
+    with archive.open(entry):
+        pass
+    if method == zipfile.ZIP_STORED:
+        require(entry.compress_size == entry.file_size,
+                "stored ZIP member length differs")
+        result = archive_bytes[start:end]
+    else:
+        require(method == zipfile.ZIP_DEFLATED, "unsupported ZIP compression")
+        decoder = zlib.decompressobj(-15)
+        result = bytearray()
+        cursor, pending = start, b""
+        while not decoder.eof:
+            if not pending and cursor < end:
+                stop = min(cursor + _ZIP_BLOCK, end)
+                pending = archive_bytes[cursor:stop]
+                cursor = stop
+            # At the boundary, retain a one-byte expansion sentinel. Never
+            # pass max_length=0 (which requests unbounded decompression).
+            output = decoder.decompress(
+                pending, min(_ZIP_BLOCK, entry.file_size - len(result) + 1))
+            require(len(result) + len(output) <= entry.file_size,
+                    "ZIP stream expands beyond declared member size")
+            result.extend(output)
+            remaining = decoder.unconsumed_tail
+            require(not decoder.unused_data, "trailing compressed ZIP member bytes")
+            require(decoder.eof or output or len(remaining) < len(pending),
+                    "incomplete or stalled ZIP member stream")
+            pending = remaining
+        require(cursor == end and not pending and not decoder.unused_data,
+                "trailing compressed ZIP member bytes")
+        result = bytes(result)
+    require(len(result) == entry.file_size and
+            zlib.crc32(result) == entry.CRC, "ZIP member byte length or CRC differs")
+    return result
 
 
 # Use an explicit cross-version numeric-token limit: older supported

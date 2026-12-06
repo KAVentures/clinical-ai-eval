@@ -336,8 +336,8 @@ def _member_info(entry):
     return name
 
 
-def _read_entry(archive, entry, maximum):
-    return gate.read_zip_member(archive, entry, maximum)
+def _read_entry(archive, entry, maximum, raw):
+    return gate.read_zip_member(archive, entry, maximum, archive_bytes=raw)
 
 
 def open_package(raw, manifest_pin, *, authorized=False):
@@ -361,14 +361,14 @@ def open_package(raw, manifest_pin, *, authorized=False):
                 total += entry.file_size
                 gate.require(total <= MAX_AGGREGATE + MAX_MANIFEST, "private replay archive budget exceeded")
             gate.require(MANIFEST_NAME in index, "private replay manifest missing")
-            manifest = _json(_read_entry(archive, index.pop(MANIFEST_NAME), MAX_MANIFEST))
+            manifest = _json(_read_entry(archive, index.pop(MANIFEST_NAME), MAX_MANIFEST, raw))
             p, declared = _manifest_rows(manifest, manifest_pin)
             same(sorted(index), sorted(declared), "archive member roster differs from manifest")
             members = {}
             for name in sorted(index):
                 row = declared[name]
                 same(index[name].file_size, row["size_bytes"], "archive member size differs from manifest")
-                data = _read_entry(archive, index[name], row["size_bytes"])
+                data = _read_entry(archive, index[name], row["size_bytes"], raw)
                 same(_sha(data), row["sha256"], "archive member digest differs from manifest")
                 members[name] = data
     except gate.ZIP_READ_ERRORS as exc:

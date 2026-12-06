@@ -377,7 +377,7 @@ def _read_archive(raw, expected):
                              stat.S_IFMT(mode) in (0, stat.S_IFREG) and
                              entry.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED) and
                              0 < entry.file_size <= MAX_ENTRY, "unsupported receipt archive member")
-                data = gate.read_zip_member(archive, entry, MAX_ENTRY)
+                data = gate.read_zip_member(archive, entry, MAX_ENTRY, archive_bytes=raw)
                 if entry.filename in required:
                     docs[entry.filename] = gate.decode_json(data, MAX_ENTRY)
                 else:

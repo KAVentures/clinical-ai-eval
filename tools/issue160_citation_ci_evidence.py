@@ -143,7 +143,7 @@ def _archive(raw, expected):
                              not (entry.flag_bits & 1) and stat.S_IFMT(entry.external_attr >> 16) in (0, stat.S_IFREG) and
                              entry.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED) and
                              0 < entry.file_size <= MAX_ENTRY, "unsupported citation archive member")
-                data = gate.read_zip_member(archive, entry, MAX_ENTRY)
+                data = gate.read_zip_member(archive, entry, MAX_ENTRY, archive_bytes=raw)
                 docs[entry.filename] = gate.decode_json(data, MAX_ENTRY)
             return docs
     except gate.ZIP_READ_ERRORS as exc:

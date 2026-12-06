@@ -267,7 +267,7 @@ def open_package(raw, manifest_pin, package_pin, *, authorized=False):
                 gate.require(name not in index, "duplicate handoff archive member")
                 index[name] = entry
             same(sorted(index), sorted((MANIFEST, *MEMBERS)), "handoff archive member roster differs")
-            manifest_bytes = bundle._read_entry(archive, index.pop(MANIFEST), LIMITS[MANIFEST])
+            manifest_bytes = bundle._read_entry(archive, index.pop(MANIFEST), LIMITS[MANIFEST], raw)
             manifest = bundle._json(manifest_bytes)
             p, declared = _manifest_rows(manifest, manifest_pin)
             gate.require(manifest_bytes == directory._json(manifest), "noncanonical handoff manifest bytes")
@@ -275,7 +275,7 @@ def open_package(raw, manifest_pin, package_pin, *, authorized=False):
             for name in sorted(index):
                 row = declared[name]
                 same(index[name].file_size, row["size_bytes"], "handoff member size differs")
-                data = bundle._read_entry(archive, index[name], row["size_bytes"])
+                data = bundle._read_entry(archive, index[name], row["size_bytes"], raw)
                 same(bundle._sha(data), row["sha256"], "handoff member byte digest differs")
                 files[name] = data
     except gate.ZIP_READ_ERRORS as exc:

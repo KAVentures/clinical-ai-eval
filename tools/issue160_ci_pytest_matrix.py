@@ -276,7 +276,7 @@ def _archive(raw, expected):
                          and member.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
                          and 0 < member.file_size <= MAX_RECEIPT_BYTES,
                          "unsupported minimized pytest archive member")
-            data = gate.read_zip_member(archive, member, MAX_RECEIPT_BYTES)
+            data = gate.read_zip_member(archive, member, MAX_RECEIPT_BYTES, archive_bytes=raw)
             return bundle._json(data)
     except gate.ZIP_READ_ERRORS as exc:
         raise gate.GateError("invalid minimized pytest archive") from exc
