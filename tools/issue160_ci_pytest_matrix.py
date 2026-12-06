@@ -471,17 +471,21 @@ def verify(report, pin, *inputs, authorized=False):
 
 def _read_archives(directory):
     root = Path(directory)
-    gate.require(root.is_dir() and not root.is_symlink(), "private pytest archive directory required")
     names = {"pytest-" + version + ".zip": version for version in VERSIONS}
+    entries, before = bundle._capture_directory(root, label="pytest archive",
+                                                maximum_members=len(names))
+    gate.require(set(entries) <= set(names), "unexpected private pytest archive file")
+    gate._preflight_directory_bytes(before, dict.fromkeys(entries, MAX_ARCHIVE_BYTES),
+                                    MAX_TOTAL_ARCHIVE_BYTES)
     result = {}
     total = 0
-    for entry in root.iterdir():
-        gate.require(entry.name in names and not entry.is_symlink() and entry.is_file(),
-                     "unexpected private pytest archive file")
-        data = bundle._read_regular(entry, MAX_ARCHIVE_BYTES)
+    # Missing archives remain a legitimate incomplete observation.
+    for name in sorted(entries):
+        data = bundle._read_regular(entries[name], min(MAX_ARCHIVE_BYTES, MAX_TOTAL_ARCHIVE_BYTES - total))
         total += len(data)
         gate.require(total <= MAX_TOTAL_ARCHIVE_BYTES, "pytest matrix archive budget exceeded")
-        result[names[entry.name]] = data
+        result[names[name]] = data
+    bundle._confirm_directory(root, set(entries), before, label="pytest archive")
     return result
 
 

@@ -465,6 +465,8 @@ def _read_events(directory, pins):
     root = Path(directory)
     expected = {"note-%05d.json" % index for index in range(1, len(pins) + 1)}
     entries, before = bundle._capture_directory(root, expected, label="note")
+    gate._preflight_directory_bytes(before, dict.fromkeys(expected, MAX_EVENT_BYTES),
+                                    MAX_EVENT_TOTAL_BYTES)
     total = 0
     events = []
     for name in sorted(expected):

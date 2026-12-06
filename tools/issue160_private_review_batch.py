@@ -214,6 +214,9 @@ def _pairs(directory, plan, plan_pin, journal, journal_pin):
              for index in range(1, len(p["ordered_response_roster"]) + 1)]
     expected = {name for pair in names for name in pair}
     entries, before = bundle._capture_directory(root, expected, label="response")
+    limits = {name: handoff.MAX_HANDOFF_BYTES if name.startswith("handoff-")
+              else handoff.MAX_RESPONSE_BYTES for name in expected}
+    gate._preflight_directory_bytes(before, limits, MAX_INPUT_BYTES)
     # The cumulative budget must constrain actual bytes read, not only
     # earlier size observations. Reject growth and roster changes on replay.
     total = 0

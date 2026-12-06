@@ -29,6 +29,10 @@ on:
       - tools/issue160_ci_evidence.py
       - tests_unit/test_issue160_ci_evidence.py
       - tests_unit/test_issue160_integration_gate.py
+      - tools/issue160_ci_pytest_raw_replay.py
+      - tools/issue160_ci_pytest_matrix.py
+      - tests_unit/test_issue160_ci_pytest_raw_replay.py
+      - tests_unit/test_issue160_ci_pytest_matrix.py
       - .github/workflows/issue160-rerun-directory-stability.yml
 permissions:
   contents: read
@@ -68,4 +72,6 @@ jobs:
             tests_unit/test_issue160_private_content_accounting_directory.py \
             tests_unit/test_issue160_integration_gate.py \
             tests_unit/test_issue160_installed_acceptance.py \
-            tests_unit/test_issue160_ci_evidence.py
+            tests_unit/test_issue160_ci_evidence.py \
+            tests_unit/test_issue160_ci_pytest_raw_replay.py \
+            tests_unit/test_issue160_ci_pytest_matrix.py

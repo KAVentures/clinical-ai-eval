@@ -150,6 +150,7 @@ def _read_directory(directory, *, from_ci_export=False):
         names = sorted(entries)
     else:
         names = _names(list(entries))
+    gate._preflight_directory_bytes(before, {name: _limit(name) for name in names}, MAX_AGGREGATE)
     result, total = {}, 0
     for name in names:
         raw = _read_regular(entries[name], min(_limit(name), MAX_AGGREGATE - total))

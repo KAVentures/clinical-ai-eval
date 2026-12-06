@@ -198,20 +198,19 @@ def _read_raw(directory, plan, plan_pin, value, pin):
     p = _plan(plan, plan_pin, value, pin)
     expected = {"pytest-" + row["python_version"] + ".xml": row for row in p["raw_report_roster"]}
     root = Path(directory)
-    gate.require(root.is_dir() and not root.is_symlink(), "private raw report directory required")
-    seen, total = set(), 0
-    for path in root.iterdir():
-        gate.require(path.name in expected and path.name not in seen and not path.is_symlink()
-                     and path.is_file(), "unexpected raw report directory member")
-        size = path.stat().st_size
-        same(size, expected[path.name]["raw_junit_size_bytes"], "raw report file byte count differs")
-        gate.require(0 < size <= junit.MAX_XML_BYTES, "raw report exceeds size limit")
-        total += size
-        gate.require(total <= MAX_TOTAL_RAW_BYTES, "aggregate raw report budget exceeded")
-        seen.add(path.name)
-    same(sorted(seen), sorted(expected), "raw report directory incomplete")
-    return {row["python_version"]: bundle._read_regular(root / name, junit.MAX_XML_BYTES)
-            for name, row in sorted(expected.items())}
+    entries, before = bundle._capture_directory(root, set(expected), label="raw report")
+    sizes = {name: row["raw_junit_size_bytes"] for name, row in expected.items()}
+    gate._preflight_directory_bytes(before, dict.fromkeys(expected, junit.MAX_XML_BYTES),
+                                    MAX_TOTAL_RAW_BYTES, exact_sizes=sizes)
+    total, result = 0, {}
+    for name, row in sorted(expected.items()):
+        raw = bundle._read_regular(entries[name], min(sizes[name], MAX_TOTAL_RAW_BYTES - total))
+        same(len(raw), sizes[name], "raw report file byte count differs")
+        same(junit._sha(raw), row["raw_junit_sha256"], "raw report file digest differs")
+        total += len(raw)
+        result[row["python_version"]] = raw
+    bundle._confirm_directory(root, set(expected), before, label="raw report")
+    return result
 
 
 def main(argv=None):
