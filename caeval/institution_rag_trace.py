@@ -80,7 +80,7 @@ def freeze(plan_id,vendor_id,target,*,nonce=None):
 
 def verify_plan(plan):
     d._keys(plan,"schema plan_id vendor_id target family pack corpus_digest definitions private_nonce slots decision_grade limitations digest")
-    d._require(freeze(plan["plan_id"],plan["vendor_id"],plan["target"],nonce=plan["private_nonce"])==plan,
+    d._require(d._digest(freeze(plan["plan_id"],plan["vendor_id"],plan["target"],nonce=plan["private_nonce"]))==d._digest(plan),
                "RAG rehearsal plan or scientific definitions changed")
 
 
@@ -139,7 +139,7 @@ def package(plan,doc):
 def verify(evidence,expected_digest=None):
     d._keys(evidence,"schema plan responses native_run corpus mode canonical_requirements_satisfied decision_grade limitations digest")
     rebuilt=package(evidence["plan"],evidence["responses"])
-    d._require(rebuilt==evidence and (expected_digest is None or expected_digest==rebuilt["digest"]),
+    d._require(d._digest(rebuilt)==d._digest(evidence) and (expected_digest is None or expected_digest==rebuilt["digest"]),
                "native RAG replay or trusted digest mismatch")
     return {"status":"REPLAY_VERIFIED","digest":rebuilt["digest"],"expected_digest_matched":expected_digest is not None,
             "n_traces":rebuilt["native_run"]["summary"]["n_traces"],"mode":"demonstration",

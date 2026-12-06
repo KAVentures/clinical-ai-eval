@@ -107,6 +107,31 @@ class MatchedRegressionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 m.protocol("rag_grounding",a,p,settings("reference_hit"))
 
+    def test_successor_plan_and_comparison_replay_are_type_exact(self):
+        for kind,pair,endpoint in (("imaging",image_pair,"resolved_accuracy"),
+                                   ("rag_grounding",rag_pair,"reference_hit")):
+            with self.subTest(kind=kind):
+                old,new=pair()
+                params=settings(endpoint)
+                protocol=m.protocol(kind,old,new["plan"],params)
+                result=m.analyse(old,new,protocol)
+                changed=copy.deepcopy(new["plan"])
+                changed["decision_grade"]=0
+                with self.assertRaises(ValueError):
+                    m.protocol(kind,old,changed,params)
+                changed=copy.deepcopy(protocol)
+                changed["decision_grade"]=0
+                self.assertEqual(changed,protocol)
+                with self.assertRaises(ValueError):
+                    m.analyse(old,new,changed)
+                for field in ("decision_grade","deployment_authorized","inference_performed"):
+                    altered=copy.deepcopy(result)
+                    altered[field]=0
+                    self.assertEqual(altered,result)
+                    with self.assertRaises(ValueError):
+                        m.verify(old,new,altered,result["digest"])
+                self.assertTrue(m.verify(old,new,result,result["digest"])["expected_digest_matched"])
+
     def test_unknown_gate_and_exact_margin_equality(self):
         a,b=image_pair()
         p=m.protocol("imaging",a,b["plan"],settings(max_unknown_bp=1000))

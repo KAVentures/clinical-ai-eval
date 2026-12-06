@@ -74,6 +74,27 @@ class PolicyTests(unittest.TestCase):
         snap=h.snapshot(p2,changed)
         self.assertFalse(h.evaluate(p2,snap,ratings(p2,snap))["referral_conditions_met"])
 
+    def test_type_substitutions_do_not_replay_under_original_digests(self):
+        p,status=simulated()
+        snap=h.snapshot(p,status)
+        reviews=ratings(p,snap)
+        decision=h.disposition(p,snap,reviews,"hold","Synthetic hold")
+        for field in ("decision_grade","deployment_authorized","clinical_acceptance"):
+            with self.subTest(field=field):
+                changed=copy.deepcopy(decision)
+                changed[field]=0
+                self.assertEqual(changed,decision)  # Python equality is insufficient.
+                with self.assertRaises(ValueError):
+                    h.package(status["programme"],status,p,snap,reviews,changed)
+        changed=copy.deepcopy(reviews)
+        changed[0]["external_artifact_verified"]=0
+        with self.assertRaises(ValueError):
+            h.evaluate(p,snap,changed)
+        changed=copy.deepcopy(snap)
+        changed["evidence_conditions_met"]=1
+        with self.assertRaises(ValueError):
+            h.package(status["programme"],status,p,changed,reviews,decision)
+
     def test_artifact_digest_and_assigned_reviewer_required(self):
         p,status=simulated()
         snap=h.snapshot(p,status)

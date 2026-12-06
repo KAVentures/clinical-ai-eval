@@ -53,6 +53,22 @@ class GroundingTests(unittest.TestCase):
         self.plan=g.freeze(spec(),nonce="a"*64,confirmed=True)
         self.docs=[traces(self.plan,cid) for cid in ("a","b")]
 
+    def test_offline_replay_rejects_numeric_authority_and_count_substitution(self):
+        changed=copy.deepcopy(self.plan)
+        changed["decision_grade"]=0
+        self.assertEqual(changed,self.plan)
+        with self.assertRaises(ValueError):
+            g.verify_plan(changed)
+        packet=g.review_packet(self.plan,self.docs,"doctor-a")
+        ev=g.package(self.plan,self.docs,{uid:ratings(packet) for uid in self.plan["spec"]["reviewers"]})
+        for field,value in (("decision_grade",0),("n_clusters",float(ev["n_clusters"]))):
+            changed=copy.deepcopy(ev)
+            changed[field]=value
+            self.assertEqual(changed,ev)
+            with self.assertRaises(ValueError):
+                g.verify(changed,ev["digest"])
+        self.assertTrue(g.verify(ev,ev["digest"])["expected_digest_matched"])
+
     def test_paired_controls_and_blind_packets(self):
         ex=g.exchange(self.plan,"a")
         self.assertEqual(len(ex["cases"]),2)
