@@ -196,10 +196,14 @@ def _read(directory, pin):
     root = Path(directory)
     expected = sorted((*NAMES, MANIFEST_NAME))
     entries, before = bundle._capture_directory(root, expected, label="review queue")
+    gate._preflight_directory_bytes(before, LIMITS, MAX_BYTES)
     raw = bundle._read_regular(entries[MANIFEST_NAME], LIMITS[MANIFEST_NAME])
     manifest = bundle._json(raw)
     p = _manifest(manifest, pin)
     gate.require(raw == _json(manifest), "noncanonical private manifest bytes")
+    sizes = {row["name"]: row["size_bytes"] for row in p["members"]}
+    sizes[MANIFEST_NAME] = len(raw)
+    gate._preflight_directory_bytes(before, LIMITS, MAX_BYTES, exact_sizes=sizes)
     files = {MANIFEST_NAME: raw}
     total = len(raw)
     for row in p["members"]:

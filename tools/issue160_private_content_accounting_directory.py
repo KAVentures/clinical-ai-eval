@@ -161,13 +161,19 @@ def _read(root, pin):
     root = Path(root)
     entries, before = bundle._capture_directory(
         root, label="accounting", maximum_members=len(LIMITS))
-    gate.require(MANIFEST in entries, "accounting directory incomplete")
+    gate.require(MANIFEST in entries and set(entries) <= set(LIMITS),
+                 "accounting directory roster differs")
+    limits = {name: LIMITS[name] for name in entries}
+    gate._preflight_directory_bytes(before, limits, MAX_DIRECTORY_BYTES)
     raw = bundle._read_regular(entries[MANIFEST], LIMITS[MANIFEST])
     value = bundle._json(raw)
     p, index = _manifest(value, pin)
     gate.require(raw == directory._json(value), "noncanonical accounting manifest bytes")
     names = [*index, MANIFEST]
     same(sorted(entries), sorted(names), "accounting directory roster differs")
+    sizes = {name: row["size_bytes"] for name, row in index.items()}
+    sizes[MANIFEST] = len(raw)
+    gate._preflight_directory_bytes(before, limits, MAX_DIRECTORY_BYTES, exact_sizes=sizes)
     files, total = {MANIFEST: raw}, len(raw)
     for name, row in index.items():
         data = bundle._read_regular(entries[name], min(row["size_bytes"], MAX_DIRECTORY_BYTES - total))

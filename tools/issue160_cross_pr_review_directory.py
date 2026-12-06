@@ -252,10 +252,14 @@ def _manifest(value, pin):
 def _read(root, pin):
     names = sorted(LIMITS)
     entries, before = bundle._capture_directory(root, names, label="cross-PR review")
+    gate._preflight_directory_bytes(before, LIMITS, MAX_BYTES)
     raw = bundle._read_regular(entries[MANIFEST], LIMITS[MANIFEST])
     value = bundle._json(raw)
     p = _manifest(value, pin)
     gate.require(raw == _json(value), "manifest bytes are not canonical")
+    sizes = {row["name"]: row["size_bytes"] for row in p["members"]}
+    sizes[MANIFEST] = len(raw)
+    gate._preflight_directory_bytes(before, LIMITS, MAX_BYTES, exact_sizes=sizes)
     files = {MANIFEST: raw}
     total = len(raw)
     for row in p["members"]:

@@ -406,6 +406,8 @@ def _read(directory, pin, *, schema=SCHEMA, flags=FLAGS, manifest_name=MANIFEST)
     entries, before = bundle._capture_directory(
         root, label="collection", maximum_members=MAX_REQUESTS + len(DERIVED) + 1)
     gate.require(manifest_name in entries, "collection directory incomplete")
+    limits = {name: MAX_MANIFEST if name == manifest_name else gate.MAX_DOC_BYTES for name in entries}
+    gate._preflight_directory_bytes(before, limits, MAX_TOTAL + MAX_MANIFEST)
     raw = bundle._read_regular(entries[manifest_name], MAX_MANIFEST)
     value = bundle._json(raw)
     p = gate.open_envelope(value, schema, pin)
@@ -417,26 +419,31 @@ def _read(directory, pin, *, schema=SCHEMA, flags=FLAGS, manifest_name=MANIFEST)
     rows = p["members"]
     gate.require(isinstance(rows, list) and 0 < len(rows) <= MAX_REQUESTS + len(DERIVED),
                  "bounded collection member roster required")
-    files = {}
-    total = 0
+    index, total = {}, 0
     for row in rows:
         gate.fields(row, ("name", "size_bytes", "sha256"))
         name, size = row["name"], row["size_bytes"]
         gate.require(isinstance(name, str) and name.isascii() and len(name) <= 128 and
                      all(ch.isalnum() or ch in "-." for ch in name) and not name.startswith(".") and
                      name.endswith((".json", ".zip")) and name not in (MANIFEST, manifest_name)
-                     and name in entries and name not in files,
+                     and name in entries and name not in index,
                      "unsafe or duplicate collection member")
         gate.require(type(size) is int and 0 < size <= min(gate.MAX_DOC_BYTES, MAX_TOTAL-total),
                      "collection member size exceeds limit")
-        digest = gate._digest(row["sha256"])
-        data = bundle._read_regular(entries[name], size)
-        same(len(data), size, "retained collection member size differs")
-        same(bundle._sha(data), digest, "retained collection member digest differs")
-        files[name] = data
+        gate._digest(row["sha256"])
+        index[name] = row
         total += size
-    expected = [*files, manifest_name]
+    expected = [*index, manifest_name]
     same(sorted(entries), sorted(expected), "collection directory roster differs")
+    sizes = {name: row["size_bytes"] for name, row in index.items()}
+    sizes[manifest_name] = len(raw)
+    gate._preflight_directory_bytes(before, limits, MAX_TOTAL + MAX_MANIFEST, exact_sizes=sizes)
+    files = {}
+    for name, row in index.items():
+        data = bundle._read_regular(entries[name], row["size_bytes"])
+        same(len(data), row["size_bytes"], "retained collection member size differs")
+        same(bundle._sha(data), row["sha256"], "retained collection member digest differs")
+        files[name] = data
     bundle._confirm_directory(root, expected, before, label="collection")
     same(p["total_member_bytes"], total, "collection byte denominator differs")
     same([row["name"] for row in rows], sorted(files), "collection member order differs")

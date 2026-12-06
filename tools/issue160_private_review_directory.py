@@ -481,13 +481,19 @@ def _read(directory, pin):
     # changes during that first read are checked against the initial roster.
     entries, before = bundle._capture_directory(
         root, label="review", maximum_members=len(LIMITS))
-    gate.require(MANIFEST in entries, "private review directory incomplete")
+    gate.require(MANIFEST in entries and set(entries) <= set(LIMITS),
+                 "private review directory roster differs")
+    limits = {name: LIMITS[name] for name in entries}
+    gate._preflight_directory_bytes(before, limits, MAX_DIRECTORY_BYTES)
     manifest_bytes = bundle._read_regular(entries[MANIFEST], LIMITS[MANIFEST])
     value = bundle._json(manifest_bytes)
     p, index = _manifest(value, pin)
     gate.require(manifest_bytes == _json(value), "noncanonical manifest bytes")
     expected = [*index, MANIFEST]
     same(sorted(entries), sorted(expected), "private review directory roster differs")
+    sizes = {name: row["size_bytes"] for name, row in index.items()}
+    sizes[MANIFEST] = len(manifest_bytes)
+    gate._preflight_directory_bytes(before, limits, MAX_DIRECTORY_BYTES, exact_sizes=sizes)
     files, total = {MANIFEST: manifest_bytes}, len(manifest_bytes)
     for name, row in index.items():
         raw = bundle._read_regular(entries[name], min(row["size_bytes"], MAX_DIRECTORY_BYTES - total))
