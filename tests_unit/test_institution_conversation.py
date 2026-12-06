@@ -151,6 +151,88 @@ class ConversationJobTests(unittest.TestCase):
         with self.assertRaises((ValueError, RuntimeError)):
             conversation.prepare(self.root,self.actor,self.spec)
 
+    def test_queue_and_claim_faults_never_dispatch(self):
+        with access.db(self.root) as db:
+            conversation._schema(db)
+            db.execute("""CREATE TRIGGER ignore_conversation BEFORE INSERT ON conversation_jobs
+                       BEGIN SELECT RAISE(IGNORE); END""")
+        with self.assertRaises(access.AccessDenied):
+            conversation.prepare(self.root,self.actor,self.spec)
+        with access.db(self.root) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM conversation_jobs").fetchone()[0],0)
+            db.execute("DROP TRIGGER ignore_conversation")
+        queued=conversation.prepare(self.root,self.actor,self.spec)
+        for clause in (
+            "BEFORE UPDATE ON conversation_jobs WHEN NEW.status='running' BEGIN SELECT RAISE(IGNORE);",
+            "BEFORE INSERT ON audit WHEN NEW.action='conversation-claimed' BEGIN SELECT RAISE(IGNORE);",
+        ):
+            with self.subTest(clause=clause):
+                with access.db(self.root) as db:
+                    db.execute("CREATE TRIGGER fixture_fault "+clause+" END")
+                with patch.object(conversation.subprocess,"run") as runner:
+                    with self.assertRaises(access.AccessDenied):
+                        conversation.execute(self.root,queued["id"],queued["binding_hash"],allow_candidate_calls=True)
+                    runner.assert_not_called()
+                with access.db(self.root) as db:
+                    self.assertEqual(conversation._row(db,queued["id"])["status"],"queued")
+                    db.execute("DROP TRIGGER fixture_fault")
+        self.assertEqual(self.requests,[])
+
+    def test_claim_drift_refuses_runner_and_does_not_overwrite_replacement(self):
+        queued=conversation.prepare(self.root,self.actor,self.spec)
+        original=conversation._material
+        def drift(*args,**kwargs):
+            result=original(*args,**kwargs)
+            with access.db(self.root) as db:
+                db.execute("UPDATE conversation_jobs SET result='{\"changed\":true}' WHERE id=?",(queued["id"],))
+            return result
+        with patch.object(conversation,"_material",side_effect=drift), \
+             patch.object(conversation.subprocess,"run") as runner:
+            with self.assertRaises(access.AccessDenied):
+                conversation.execute(self.root,queued["id"],queued["binding_hash"],allow_candidate_calls=True)
+            runner.assert_not_called()
+        with access.db(self.root) as db:
+            row=conversation._raw_row(db,queued["id"])
+            self.assertEqual(row["status"],"running")
+            self.assertEqual(json.loads(row["result"]),{"changed":True})
+        self.assertEqual(self.requests,[])
+
+    def test_terminal_audit_suppression_cannot_report_successful_completion(self):
+        queued=conversation.prepare(self.root,self.actor,self.spec)
+        with access.db(self.root) as db:
+            db.execute("""CREATE TRIGGER fixture_fault BEFORE INSERT ON audit
+                       WHEN NEW.action='conversation-failed' BEGIN SELECT RAISE(IGNORE); END""")
+        with patch.object(conversation.subprocess,"run",return_value=type("Process",(),{"returncode":1})()) as runner:
+            with self.assertRaises(access.AccessDenied):
+                conversation.execute(self.root,queued["id"],queued["binding_hash"],allow_candidate_calls=True)
+            runner.assert_called_once()
+        with access.db(self.root) as db:
+            self.assertEqual(conversation._row(db,queued["id"])["status"],"running")
+            self.assertEqual(db.execute("SELECT count(*) FROM audit WHERE action='conversation-failed'").fetchone()[0],0)
+        self.assertEqual(self.requests,[])
+
+    def test_duplicate_queue_binding_and_cancel_audit_fault_are_refused(self):
+        queued=conversation.prepare(self.root,self.actor,self.spec)
+        with access.db(self.root) as db:
+            original=conversation._raw_row(db,queued["id"])["binding"]
+            changed=original[:-1]+',"decision_grade":false}'
+            self.assertEqual(json.loads(original),json.loads(changed))
+            db.execute("UPDATE conversation_jobs SET binding=? WHERE id=?",(changed,queued["id"]))
+        with patch.object(conversation.subprocess,"run") as runner:
+            with self.assertRaises(access.AccessDenied):
+                conversation.execute(self.root,queued["id"],queued["binding_hash"],allow_candidate_calls=True)
+            runner.assert_not_called()
+        with access.db(self.root) as db:
+            db.execute("UPDATE conversation_jobs SET binding=? WHERE id=?",(original,queued["id"]))
+            db.execute("""CREATE TRIGGER fixture_fault BEFORE INSERT ON audit
+                       WHEN NEW.action='conversation-cancelled' BEGIN SELECT RAISE(IGNORE); END""")
+        with self.assertRaises(access.AccessDenied):
+            conversation.cancel(self.root,self.actor,queued["id"])
+        with access.db(self.root) as db:
+            self.assertEqual(conversation._row(db,queued["id"])["status"],"queued")
+            db.execute("DROP TRIGGER fixture_fault")
+        conversation.cancel(self.root,self.actor,queued["id"])
+
     def test_cancel_and_running_backup_gate(self):
         queued=conversation.prepare(self.root,self.actor,self.spec)
         conversation.cancel(self.root,self.actor,queued["id"])
