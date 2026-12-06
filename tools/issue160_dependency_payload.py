@@ -275,7 +275,7 @@ def _installed_inventory(site, expected, *, with_snapshot=False):
     return actual, roots
 
 
-def compare_installed(site, distributions):
+def compare_installed(site, distributions, *, _custody=None):
     expected, metadata_roots, non_site = combine(distributions)
     actual, roots, snapshot = _installed_inventory(site, expected, with_snapshot=True)
     identities = snapshot[1]
@@ -306,6 +306,9 @@ def compare_installed(site, distributions):
     final_actual, final_roots, final_snapshot = _installed_inventory(site, expected, with_snapshot=True)
     require(final_actual == actual and final_roots == roots and final_snapshot == snapshot,
             "installed dependency roster changed during comparison")
+    if _custody is not None:
+        require(type(_custody) is dict and not _custody, "empty private custody observation required")
+        _custody["site"] = final_snapshot
     return rows, roots, non_site
 
 
@@ -324,7 +327,7 @@ def summary(rows, roots, non_site):
             **{name: False for name in FLAGS}}
 
 
-def capture(bundle, release_id, destination=None):
+def capture(bundle, release_id, destination=None, *, _custody=None):
     if __package__:
         from . import offline_release as release, issue160_integration_gate as gate
     else:
@@ -343,13 +346,19 @@ def capture(bundle, release_id, destination=None):
         distributions.append(dist)
     _, _, non_site = combine(distributions)
     rows, roots = None, None
+    require(_custody is None or (type(_custody) is dict and not _custody and destination is not None),
+            "empty private installed custody observation required")
+    observed = {} if _custody is not None else None
     if destination is not None:
-        rows, roots, non_site = compare_installed(app.site_packages(destination), distributions)
+        rows, roots, non_site = compare_installed(app.site_packages(destination), distributions,
+                                                 _custody=observed)
     report = gate.seal(SCHEMA, {"release_id": release_id, "source_commit": manifest["source_commit"],
                                 "target": manifest["target"], "distributions": distributions,
                                 "installed_rows": rows, "installed_roots": roots,
                                 "non_site_scheme_members": non_site, **summary(rows, roots, non_site)})
     require(len(gate.canonical(report)) <= gate.MAX_DOC_BYTES, "dependency report exceeds portable size limit")
+    if _custody is not None:
+        _custody.update(observed)
     return report
 
 
