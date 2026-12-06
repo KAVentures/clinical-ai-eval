@@ -301,9 +301,9 @@ def _preflight_zip_reader(read_at, length, maximum_members):
         record = locator - _ZIP64_END.size
         require(locator_disk == 0 and disks == 1 and record >= 0,
                 "invalid ZIP64 locator")
-        signature, length, _, _, disk64, central_disk64, local64, count64, size64, offset64 = (
+        signature, record_length, _, _, disk64, central_disk64, local64, count64, size64, offset64 = (
             _ZIP64_END.unpack(exact(record, _ZIP64_END.size)))
-        require(signature == b"PK\x06\x06" and length == 44 and
+        require(signature == b"PK\x06\x06" and record_length == 44 and
                 disk64 == central_disk64 == 0 and local64 == count64,
                 "unsupported ZIP64 end record")
         require(count in (count64, 0xffff) and size in (size64, 0xffffffff) and
