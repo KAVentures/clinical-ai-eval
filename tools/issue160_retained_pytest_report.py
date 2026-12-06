@@ -96,8 +96,8 @@ def _plan(plan, pin, value, value_pin):
 
 
 def _count(value):
-    gate.require(isinstance(value, str) and UNSIGNED.fullmatch(value),
-                 "nonnegative canonical JUnit count required")
+    gate.require(isinstance(value, str) and 0 < len(value) <= len(str(MAX_CASES))
+                 and UNSIGNED.fullmatch(value), "nonnegative canonical JUnit count required")
     number = int(value)
     gate.require(number <= MAX_CASES, "JUnit case count exceeds limit")
     return number
@@ -209,6 +209,7 @@ def parse(raw, selected):
     depth, nodes, suite_index = 0, 0, 0
     stack = []
     suite = None
+    active_case = None
     try:
         for event, element in ET.iterparse(io.BytesIO(raw), events=("start", "end")):
             tag = element.tag
@@ -224,10 +225,17 @@ def parse(raw, selected):
                 if tag == "testsuite":
                     gate.require(suite is None and (depth == 1 or depth == 2 and parent == "testsuites"),
                                  "nested or misplaced JUnit suite")
+                    gate.require(suite_index < MAX_CASES, "JUnit suite count exceeds limit")
                     suite = {"declared": _suite_counts(element.attrib), "observed": Counter()}
                 elif tag == "testcase":
-                    gate.require(suite is not None and parent == "testsuite",
+                    gate.require(suite is not None and parent == "testsuite" and active_case is None,
                                  "misplaced JUnit testcase")
+                    gate.require(len(identities) < MAX_CASES, "JUnit testcase limit exceeded")
+                    ident = _identity(element.attrib)
+                    gate.require(ident not in identities, "duplicate reported JUnit testcase identity")
+                    identities.add(ident)
+                    path, unavailable = _file(element.attrib)
+                    active_case = {"path": path, "unavailable": unavailable, "status": None}
                 elif tag == "testsuites":
                     gate.require(depth == 1, "nested JUnit suite container")
                 elif parent == "testsuites":
@@ -238,6 +246,10 @@ def parse(raw, selected):
                 elif parent == "testcase":
                     gate.require(tag in ("failure", "error", "skipped", "system-out", "system-err", "properties"),
                                  "unsupported JUnit testcase child")
+                    if tag in ("failure", "error", "skipped"):
+                        gate.require(active_case is not None and active_case["status"] is None,
+                                     "multiple JUnit testcase outcomes")
+                        active_case["status"] = "failed" if tag == "failure" else tag
                 elif parent == "properties":
                     gate.require(tag == "property", "unsupported JUnit property child")
                 elif parent in ("failure", "error", "skipped", "system-out", "system-err", "property"):
@@ -250,12 +262,10 @@ def parse(raw, selected):
                          "invalid JUnit element stack")
             parent = stack[-2] if len(stack) > 1 else None
             if tag == "testcase":
-                ident = _identity(element.attrib)
-                gate.require(ident not in identities, "duplicate reported JUnit testcase identity")
-                identities.add(ident)
-                gate.require(len(identities) <= MAX_CASES, "JUnit testcase limit exceeded")
-                status = _case_status(element)
-                path, unavailable = _file(element.attrib)
+                gate.require(active_case is not None, "missing JUnit testcase state")
+                status = active_case["status"] or "passed"
+                path, unavailable = active_case["path"], active_case["unavailable"]
+                active_case = None
                 if unavailable:
                     association = unavailable
                 elif path not in selected:
@@ -268,6 +278,8 @@ def parse(raw, selected):
                 global_counts[status] += 1
                 suite["observed"][status] += 1
                 if path in selected:
+                    gate.require(path in by_path or len(by_path) < MAX_RETAINED_PATHS,
+                                 "retained test path roster exceeds limit")
                     by_path[path][status] += 1
             elif tag == "testsuite":
                 observed = _counts(suite["observed"])
@@ -277,18 +289,18 @@ def parse(raw, selected):
                                         "case_count": sum(observed.values())})
                 gate.require(suite_index <= MAX_CASES, "JUnit suite count exceeds limit")
                 suite = None
-            # Only direct child *tags* are needed to determine a testcase
-            # outcome. Discard text, attributes and finished descendants.
-            # Detach all other completed elements so the root does not
-            # retain one empty object for every processed case or suite.
-            if parent is not None and parent.tag != "testcase":
+            # Identity and outcome tags have already been observed at
+            # start events. Discard every completed child, including
+            # direct testcase children; no case accumulates empty nodes.
+            if parent is not None:
                 parent.remove(element)
             element.clear()
             stack.pop()
             depth -= 1
     except (ET.ParseError, UnicodeError, RecursionError) as exc:
         raise gate.GateError("invalid retained JUnit XML") from exc
-    gate.require(suite_index > 0 and not stack and suite is None, "JUnit report has no complete suite")
+    gate.require(suite_index > 0 and not stack and suite is None and active_case is None,
+                 "JUnit report has no complete suite")
     counts = _counts(global_counts)
     if root_declared is not None:
         same(counts, root_declared, "JUnit root denominator differs from suites")

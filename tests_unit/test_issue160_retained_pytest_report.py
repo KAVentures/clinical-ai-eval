@@ -456,8 +456,8 @@ def test_legacy_parser_detaches_completed_cases_and_preserves_outcome_tags(roste
             else:
                 parent = stack[-2] if len(stack) > 1 else None
                 yield action, element
-                if parent is not None and element.tag in ("testcase", "testsuite"):
-                    assert element not in list(parent), "completed case or suite retained"
+                if parent is not None:
+                    assert element not in list(parent), "completed XML child retained"
                     observed.append(element.tag)
                 stack.pop()
 
@@ -469,3 +469,81 @@ def test_legacy_parser_detaches_completed_cases_and_preserves_outcome_tags(roste
     assert observed.count("testcase") == 24
     assert observed.count("testsuite") == 3
     assert "secret" not in str(result)
+
+
+def test_case_children_detached_even_for_wide_case(roster, monkeypatch):
+    row = case("wide", file="tests_unit/test_first.py", status="failed")
+    for index in range(5000):
+        ET.SubElement(row, "system-out").text = "private output %d" % index
+    original = ET.iterparse
+    checked = []
+
+    def spy(*args, **kwargs):
+        stack = []
+        for action, element in original(*args, **kwargs):
+            if action == "start":
+                stack.append(element)
+                yield action, element
+            else:
+                parent = stack[-2] if len(stack) > 1 else None
+                yield action, element
+                if parent is not None and parent.tag == "testcase":
+                    assert element not in list(parent)
+                    checked.append(element.tag)
+                stack.pop()
+
+    monkeypatch.setattr(ET, "iterparse", spy)
+    result = report.parse(xml([row]), roster)
+    assert result["reported_outcome_counts"]["failed"] == 1
+    assert len(checked) >= 5000
+    assert "private output" not in str(result)
+
+
+def test_second_outcome_refused_before_case_end(roster, monkeypatch):
+    row = case("duplicate-outcome", status="failed")
+    ET.SubElement(row, "error")
+    original = ET.iterparse
+
+    def spy(*args, **kwargs):
+        for action, element in original(*args, **kwargs):
+            if action == "end" and element.tag == "testcase":
+                pytest.fail("duplicate outcome was not rejected at the start event")
+            yield action, element
+
+    monkeypatch.setattr(ET, "iterparse", spy)
+    with pytest.raises(gate.GateError, match="multiple JUnit testcase outcomes"):
+        report.parse(xml([row]), roster)
+
+
+def test_duplicate_identity_refused_before_second_case_children(roster, monkeypatch):
+    rows = [case("same"), case("same")]
+    original = ET.iterparse
+    visits = []
+
+    def spy(*args, **kwargs):
+        for action, element in original(*args, **kwargs):
+            if action == "start" and element.tag == "testcase":
+                visits.append(element)
+            if len(visits) == 2 and element is not visits[-1]:
+                pytest.fail("duplicate testcase children parsed")
+            yield action, element
+
+    monkeypatch.setattr(ET, "iterparse", spy)
+    with pytest.raises(gate.GateError, match="duplicate reported"):
+        report.parse(xml(rows), roster)
+    assert len(visits) == 2
+
+
+@pytest.mark.parametrize("value", ["0" * 100000, "9" * 100000, "1" * 4301])
+def test_oversized_suite_denominator_refused_before_integer_conversion(value):
+    with pytest.raises(gate.GateError, match="canonical JUnit count"):
+        report._count(value)
+
+
+def test_retained_path_budget_checked_before_second_path_is_added(roster, monkeypatch):
+    rows = [case("one", file="tests_unit/test_first.py"),
+            case("two", file="tests_unit/test_second.py")]
+    selected = {"tests_unit/test_first.py": "present", "tests_unit/test_second.py": "present"}
+    monkeypatch.setattr(report, "MAX_RETAINED_PATHS", 1)
+    with pytest.raises(gate.GateError, match="retained test path roster"):
+        report.parse(xml(rows), selected)
