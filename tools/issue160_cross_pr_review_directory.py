@@ -250,16 +250,19 @@ def _manifest(value, pin):
 
 
 def _read(root, pin):
-    gate.require(root.is_dir() and not root.is_symlink(), "private review directory required")
-    raw = bundle._read_regular(root / MANIFEST, LIMITS[MANIFEST])
+    names = sorted(LIMITS)
+    entries, before = bundle._capture_directory(root, names, label="cross-PR review")
+    raw = bundle._read_regular(entries[MANIFEST], LIMITS[MANIFEST])
     value = bundle._json(raw)
     p = _manifest(value, pin)
     gate.require(raw == _json(value), "manifest bytes are not canonical")
-    same(sorted(x.name for x in root.iterdir()), sorted(LIMITS), "directory member roster differs")
     files = {MANIFEST: raw}
+    total = len(raw)
     for row in p["members"]:
         name = row["name"]
-        member = bundle._read_regular(root / name, LIMITS[name])
+        member = bundle._read_regular(entries[name], min(row["size_bytes"], MAX_BYTES - total))
+        total += len(member)
+        gate.require(total <= MAX_BYTES, "private directory byte budget exceeded")
         gate.require(len(member) == row["size_bytes"] and _sha(member) == row["sha256"],
                      "private directory member bytes differ")
         files[name] = member
@@ -278,6 +281,7 @@ def _read(root, pin):
     same(rp["handoff_sha256"], p["handoff_sha256"], "worklist handoff differs")
     same(rp["previous"], p["previous"], "previous worklist scope differs")
     same(rp["current"], p["current"], "current worklist scope differs")
+    bundle._confirm_directory(root, names, before, label="cross-PR review")
     return value, files
 
 
@@ -290,11 +294,12 @@ def prepare(root, value, pin, repository, previous, previous_pin, current, curre
     target.mkdir(mode=0o700)
     for name in sorted(set(files) - {MANIFEST}):
         bundle._write_private(target / name, files[name])
-    for name in sorted(set(files) - {MANIFEST}):
-        gate.require(bundle._read_regular(target / name, LIMITS[name]) == files[name],
+    names = sorted(set(files) - {MANIFEST})
+    entries, before = bundle._capture_directory(target, names, label="cross-PR review publication")
+    for name in names:
+        gate.require(bundle._read_regular(entries[name], len(files[name])) == files[name],
                      "published private member differs")
-    same(sorted(x.name for x in target.iterdir()), sorted(set(files) - {MANIFEST}),
-         "unexpected member before manifest publication")
+    bundle._confirm_directory(target, names, before, label="cross-PR review publication")
     bundle._write_private(target / MANIFEST, files[MANIFEST])
     retained, checked = _read(target, manifest["sha256"])
     same(retained, manifest, "published manifest differs")
