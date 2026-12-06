@@ -55,6 +55,12 @@ on:
       - caeval/institution_rag_collection.py
       - caeval/rag_collection.py
       - caeval/institution_rag_comparison.py
+      - caeval/rag_paired_analysis.py
+      - tests_unit/test_rag_paired_analysis.py
+      - caeval/rag_grounding.py
+      - caeval/institution_rag_trace.py
+      - caeval/hospital_referral.py
+      - caeval/matched_version_regression.py
       - tests_unit/test_institution_rag_trace.py
       - tests_unit/test_rag_grounding.py
       - tests_unit/test_rag_collection.py
@@ -184,6 +190,7 @@ jobs:
             tests_unit/test_institution_imaging.py \
             tests_unit/test_institution_rag_trace.py \
             tests_unit/test_rag_grounding.py \
+            tests_unit/test_rag_paired_analysis.py \
             tests_unit/test_rag_collection.py \
             tests_unit/test_matched_version_regression.py \
             tests_unit/test_hospital_referral.py \
