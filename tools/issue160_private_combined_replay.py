@@ -126,20 +126,46 @@ def _pins(value, has_report, has_ci_export):
     return dict(value)
 
 
+def _file_identity(info):
+    """Observed filesystem identity, excluding access time changed by reads."""
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_nlink,
+            info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
 def _read_regular(path, maximum):
-    """Refuse special files, symlinks, oversized reads and changed byte lengths."""
+    """Read bounded ordinary bytes from an observed stable directory entry.
+
+    Compare the path before open, the opened descriptor before and after the
+    read, and the path at completion. Refuse observed replacements, metadata
+    changes and special files. This is not an atomic filesystem snapshot.
+    Exact independent digest verification remains necessary.
+    """
     path = Path(path)
-    gate.require(not path.is_symlink() and path.is_file(), "regular private replay file required")
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) |
-                 getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
-    with os.fdopen(fd, "rb") as handle:
-        info = os.fstat(handle.fileno())
-        gate.require(stat.S_ISREG(info.st_mode) and 0 < info.st_size <= maximum,
+    try:
+        initial = path.lstat()
+        gate.require(stat.S_ISREG(initial.st_mode),
+                     "regular private replay file required")
+        gate.require(type(maximum) is int and 0 < initial.st_size <= maximum,
                      "private replay member size or type refused")
-        raw = handle.read(maximum + 1)
-    gate.require(len(raw) == info.st_size and len(raw) <= maximum,
-                 "private replay member changed or exceeds limit")
-    return raw
+        expected = _file_identity(initial)
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) |
+                     getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
+        try:
+            handle = os.fdopen(fd, "rb")
+        except BaseException:
+            os.close(fd)
+            raise
+        with handle:
+            gate.require(_file_identity(os.fstat(handle.fileno())) == expected,
+                         "private replay member changed during open")
+            raw = handle.read(maximum + 1)
+            gate.require(len(raw) == initial.st_size and len(raw) <= maximum and
+                         _file_identity(os.fstat(handle.fileno())) == expected and
+                         _file_identity(path.lstat()) == expected,
+                         "private replay member changed or exceeds limit")
+        return raw
+    except OSError as exc:
+        raise gate.GateError("private replay member unavailable") from exc
 
 
 def _read_directory(directory, *, from_ci_export=False):

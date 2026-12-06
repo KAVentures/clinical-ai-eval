@@ -562,12 +562,6 @@ def _exact_members(root, names, *, label, regular=True):
     return found
 
 
-def _member_identity(info):
-    """Portable observed file identity; deliberately excludes read-induced atime."""
-    return (info.st_dev, info.st_ino, info.st_mode, info.st_nlink,
-            info.st_size, info.st_mtime_ns, info.st_ctime_ns)
-
-
 def _capture_members(root, names, *, label, regular=True):
     """Capture a bounded roster and identities without following member symlinks.
 
@@ -586,9 +580,9 @@ def _capture_members(root, names, *, label, regular=True):
             gate.require(stat.S_ISREG(info.st_mode) or
                          (not regular and stat.S_ISDIR(info.st_mode)),
                          "unexpected " + label + " member type")
-            members.append((name, _member_identity(info)))
-        root_identity = _member_identity(initial)
-        gate.require(_member_identity(root.lstat()) == root_identity,
+            members.append((name, bundle._file_identity(info)))
+        root_identity = bundle._file_identity(initial)
+        gate.require(bundle._file_identity(root.lstat()) == root_identity,
                      label + " directory changed during enumeration")
         return found, (root_identity, tuple(members))
     except OSError as exc:

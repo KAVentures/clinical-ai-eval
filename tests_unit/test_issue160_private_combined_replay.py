@@ -2,6 +2,7 @@
 import copy
 import hashlib
 import io
+import os
 import stat
 import zipfile
 
@@ -461,3 +462,113 @@ def test_cli_build_from_ci_export_does_not_materialize_unrequested_files(prepare
     assert target.read_bytes() == expected[1]
     assert set(p.name for p in directory.iterdir()) == set(data)
     assert capsys.readouterr().out.splitlines() == [expected[0]["sha256"], bundle._sha(expected[1])]
+
+
+def test_bounded_file_read_preserves_ordinary_bytes(tmp_path):
+    member = tmp_path / "member"
+    member.write_bytes(b"synthetic evidence")
+    expected = member.read_bytes()
+    assert bundle._read_regular(member, len(expected)) == expected
+    for limit in (0, len(expected) - 1, True):
+        with pytest.raises(gate.GateError, match="size or type"):
+            bundle._read_regular(member, limit)
+
+
+def test_file_reader_refuses_same_length_replacement_between_lstat_and_open(tmp_path, monkeypatch):
+    member = tmp_path / "member"
+    replacement = tmp_path / "replacement"
+    member.write_bytes(b"same")
+    replacement.write_bytes(b"same")
+    real_open = os.open
+    observed = []
+
+    def interrupted(path, flags, *args, **kwargs):
+        if os.fspath(path) == str(member):
+            observed.append(True)
+            replacement.replace(member)
+        return real_open(path, flags, *args, **kwargs)
+
+    with monkeypatch.context() as m:
+        m.setattr(bundle.os, "open", interrupted)
+        with pytest.raises(gate.GateError, match="changed during open"):
+            bundle._read_regular(member, 4)
+    assert observed == [True]
+
+
+@pytest.mark.parametrize("kind", ["rewrite", "replace", "unlink", "relink"])
+def test_file_reader_refuses_observed_mutation_at_final_descriptor_check(tmp_path, monkeypatch, kind):
+    member = tmp_path / "member"
+    member.write_bytes(b"abcd")
+    replacement = tmp_path / "replacement"
+    replacement.write_bytes(b"abcd")
+    real_fstat = os.fstat
+    initial = member.stat()
+    visits = []
+
+    def interrupted(fd):
+        info = real_fstat(fd)
+        if (info.st_dev, info.st_ino) == (initial.st_dev, initial.st_ino):
+            visits.append(True)
+            if len(visits) == 2:
+                try:
+                    if kind == "rewrite":
+                        member.write_bytes(b"wxyz")
+                        os.utime(member, ns=(initial.st_atime_ns, initial.st_mtime_ns + 2_000_000_000))
+                    elif kind == "replace":
+                        replacement.replace(member)
+                    elif kind == "unlink":
+                        member.unlink()
+                    else:
+                        os.link(member, tmp_path / "alias")
+                except OSError:
+                    pytest.skip("filesystem does not permit the selected concurrent mutation")
+                return real_fstat(fd)
+        return info
+
+    with monkeypatch.context() as m:
+        m.setattr(bundle.os, "fstat", interrupted)
+        with pytest.raises(gate.GateError, match="changed|unavailable"):
+            bundle._read_regular(member, 4)
+    assert len(visits) == 2
+
+
+def test_file_reader_refuses_symbolic_link(tmp_path):
+    member = tmp_path / "member"
+    target = tmp_path / "target"
+    target.write_bytes(b"abcd")
+    try:
+        member.symlink_to(target)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlink support required")
+    with pytest.raises(gate.GateError, match="regular private replay file"):
+        bundle._read_regular(member, 4)
+
+
+def test_file_reader_refuses_nonregular_file_before_open(tmp_path, monkeypatch):
+    real_open = os.open
+    def guarded(path, *args, **kwargs):
+        if os.fspath(path) == str(tmp_path):
+            pytest.fail("opened a directory as private replay evidence")
+        return real_open(path, *args, **kwargs)
+    with monkeypatch.context() as m:
+        m.setattr(bundle.os, "open", guarded)
+        with pytest.raises(gate.GateError, match="regular private replay file"):
+            bundle._read_regular(tmp_path, 4)
+
+
+def test_descriptor_is_closed_if_binary_stream_creation_fails(tmp_path, monkeypatch):
+    member = tmp_path / "member"
+    member.write_bytes(b"abcd")
+    leaked = []
+
+    def unavailable(fd, mode):
+        leaked.append(fd)
+        raise OSError("synthetic stream creation failure")
+
+    with monkeypatch.context() as m:
+        m.setattr(bundle.os, "fdopen", unavailable)
+        with pytest.raises(gate.GateError, match="unavailable"):
+            bundle._read_regular(member, 4)
+    assert len(leaked) == 1
+    with pytest.raises(OSError):
+        os.fstat(leaked[0])

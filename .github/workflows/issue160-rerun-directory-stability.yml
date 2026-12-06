@@ -4,11 +4,11 @@ on:
     branches: [integration/issue-160-independent-reference-and-paired-oracles]
     paths:
       - tools/issue160_local_rerun_batch.py
+      - tools/issue160_private_combined_replay.py
+      - tests_unit/test_issue160_private_combined_replay.py
       - tools/issue160_local_rerun_batch_directory.py
       - tests_unit/test_issue160_local_rerun_batch_directory.py
       - .github/workflows/issue160-rerun-directory-stability.yml
-  push:
-    branches: [fix/issue160-rerun-directory-stability]
 permissions:
   contents: read
 concurrency:
@@ -35,4 +35,7 @@ jobs:
           python -m pytest -q \
             tests_unit/test_issue160_local_rerun_batch.py \
             tests_unit/test_issue160_local_rerun_batch_directory.py \
-            tests_unit/test_issue160_local_rerun_return.py
+            tests_unit/test_issue160_local_rerun_return.py \
+            tests_unit/test_issue160_private_combined_replay.py \
+            tests_unit/test_issue160_private_provider_collection.py \
+            tests_unit/test_issue160_private_review_directory.py
