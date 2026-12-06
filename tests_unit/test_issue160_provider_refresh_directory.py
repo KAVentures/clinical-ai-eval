@@ -301,3 +301,31 @@ def test_cli_publish_inspect_and_native_verify(ready_refresh, tmp_path, capsys):
     assert workspace.main(["publish", *args]) == 2
     assert workspace.main(["verify", *args, "--manifest-sha256", pin,
                            "--output", str(target / "forbidden.json")]) == 2
+
+
+@pytest.mark.parametrize("kind", ["extra", "removed", "identical_replacement"])
+def test_refresh_custody_refuses_mutation_after_last_read(ready_refresh, tmp_path, monkeypatch, kind):
+    root, manifest = publish(tmp_path, ready_refresh)
+    original = bundle._read_regular
+    reads = []
+    expected = 1 + len(workspace.MEMBERS)
+
+    def mutate(path, maximum):
+        raw = original(path, maximum)
+        reads.append(path)
+        if len(reads) == expected:
+            victim = root / workspace.MANIFEST
+            if kind == "extra":
+                (root / "unexpected.json").write_bytes(b"{}")
+            elif kind == "removed":
+                victim.unlink()
+            else:
+                replacement = tmp_path / "replacement"
+                replacement.write_bytes(victim.read_bytes())
+                replacement.replace(victim)
+        return raw
+
+    monkeypatch.setattr(bundle, "_read_regular", mutate)
+    with pytest.raises(gate.GateError):
+        workspace.read(root, manifest["sha256"], authorized=True)
+    assert len(reads) == expected

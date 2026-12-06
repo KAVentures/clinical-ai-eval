@@ -232,13 +232,8 @@ def _header(value, pin):
 def read(root, pin, *, authorized=False):
     gate.require(authorized is True, "explicit private source refresh directory authorization required")
     root = Path(root)
-    gate.require(root.is_dir() and not root.is_symlink(), "private refresh directory required")
-    entries = {}
-    for entry in root.iterdir():
-        gate.require(entry.name in (MANIFEST, *MEMBERS) and entry.name not in entries
-                     and entry.is_file() and not entry.is_symlink(), "unexpected refresh directory member")
-        entries[entry.name] = entry
-    same(sorted(entries), sorted((MANIFEST, *MEMBERS)), "refresh directory incomplete")
+    names = (MANIFEST, *MEMBERS)
+    entries, before = bundle._capture_directory(root, names, label="refresh")
     raw_manifest = bundle._read_regular(entries[MANIFEST], MAX_MANIFEST_BYTES)
     manifest = bundle._json(raw_manifest)
     p, index = _header(manifest, pin)
@@ -261,6 +256,7 @@ def read(root, pin, *, authorized=False):
     expected = _files(components)
     gate.require(files == expected, "refresh directory member bytes do not reproduce")
     same(_manifest(components, expected), manifest, "refresh directory manifest does not reproduce")
+    bundle._confirm_directory(root, names, before, label="refresh")
     return manifest, files
 
 

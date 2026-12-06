@@ -381,9 +381,10 @@ def _publish(root, manifest, files, *, manifest_name=MANIFEST):
     root.mkdir(mode=0o700)
     for name, raw in sorted(files.items()):
         bundle._write_private(root / name, raw)
+    entries, before = bundle._capture_directory(root, set(files), label="collection publication")
     for name, raw in files.items():
-        gate.require(bundle._read_regular(root / name, len(raw)) == raw, "published collection bytes differ")
-    same(sorted(item.name for item in root.iterdir()), sorted(files), "unexpected collection member")
+        gate.require(bundle._read_regular(entries[name], len(raw)) == raw, "published collection bytes differ")
+    bundle._confirm_directory(root, set(files), before, label="collection publication")
     bundle._write_private(root / manifest_name, _canonical(manifest))
 
 
@@ -402,8 +403,10 @@ def prepare(directory, ci_plan, ci_pin, roster, roster_pin, *, reader=None, down
 
 def _read(directory, pin, *, schema=SCHEMA, flags=FLAGS, manifest_name=MANIFEST):
     root = Path(directory)
-    gate.require(root.is_dir() and not root.is_symlink(), "private collection directory required")
-    raw = bundle._read_regular(root / manifest_name, MAX_MANIFEST)
+    entries, before = bundle._capture_directory(
+        root, label="collection", maximum_members=MAX_REQUESTS + len(DERIVED) + 1)
+    gate.require(manifest_name in entries, "collection directory incomplete")
+    raw = bundle._read_regular(entries[manifest_name], MAX_MANIFEST)
     value = bundle._json(raw)
     p = gate.open_envelope(value, schema, pin)
     gate.require(raw == _canonical(value), "noncanonical collection manifest bytes")
@@ -421,17 +424,20 @@ def _read(directory, pin, *, schema=SCHEMA, flags=FLAGS, manifest_name=MANIFEST)
         name, size = row["name"], row["size_bytes"]
         gate.require(isinstance(name, str) and name.isascii() and len(name) <= 128 and
                      all(ch.isalnum() or ch in "-." for ch in name) and not name.startswith(".") and
-                     name.endswith((".json", ".zip")) and name != MANIFEST and name not in files,
+                     name.endswith((".json", ".zip")) and name not in (MANIFEST, manifest_name)
+                     and name in entries and name not in files,
                      "unsafe or duplicate collection member")
         gate.require(type(size) is int and 0 < size <= min(gate.MAX_DOC_BYTES, MAX_TOTAL-total),
                      "collection member size exceeds limit")
         digest = gate._digest(row["sha256"])
-        data = bundle._read_regular(root / name, size)
+        data = bundle._read_regular(entries[name], size)
         same(len(data), size, "retained collection member size differs")
         same(bundle._sha(data), digest, "retained collection member digest differs")
         files[name] = data
         total += size
-    same(sorted(item.name for item in root.iterdir()), sorted([*files, manifest_name]), "collection directory roster differs")
+    expected = [*files, manifest_name]
+    same(sorted(entries), sorted(expected), "collection directory roster differs")
+    bundle._confirm_directory(root, expected, before, label="collection")
     same(p["total_member_bytes"], total, "collection byte denominator differs")
     same([row["name"] for row in rows], sorted(files), "collection member order differs")
     return value, files

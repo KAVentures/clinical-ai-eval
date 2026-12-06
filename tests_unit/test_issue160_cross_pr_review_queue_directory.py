@@ -211,3 +211,30 @@ def test_cli_custody_only_requires_independent_pins_and_fresh_output(retained, t
     assert capsys.readouterr().out.strip() == receipt["sha256"]
     assert receipt["payload"]["native_replay_performed"] is False
     assert directory.main([*flags, "--confirm-private-custody"]) == 2
+
+
+@pytest.mark.parametrize("kind", ["extra", "removed", "identical_replacement"])
+def test_queue_custody_refuses_mutation_after_last_read(retained, tmp_path, monkeypatch, kind):
+    root, value, manifest, files = retained
+    original = bundle._read_regular
+    reads = []
+
+    def mutate(path, maximum):
+        raw = original(path, maximum)
+        reads.append(path)
+        if len(reads) == len(files):
+            victim = root / directory.MANIFEST_NAME
+            if kind == "extra":
+                (root / "unexpected.json").write_bytes(b"{}")
+            elif kind == "removed":
+                victim.unlink()
+            else:
+                replacement = tmp_path / "replacement"
+                replacement.write_bytes(victim.read_bytes())
+                replacement.replace(victim)
+        return raw
+
+    monkeypatch.setattr(bundle, "_read_regular", mutate)
+    with pytest.raises(gate.GateError):
+        directory.inspect_custody(root, manifest["sha256"], value["sha256"], authorized=True)
+    assert len(reads) == len(files)

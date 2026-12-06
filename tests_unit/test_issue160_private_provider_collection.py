@@ -315,3 +315,31 @@ def test_cli_collect_and_inspect_explicit_network_boundary(reader, tmp_path, mon
     assert capsys.readouterr().out.strip() == pin
     assert gate.read_json(output)["sha256"] == pin
     assert collection.main(flags) == 2
+
+
+@pytest.mark.parametrize("kind", ["extra", "removed", "identical_replacement"])
+def test_collection_refuses_mutation_after_last_member(retained, tmp_path, monkeypatch, kind):
+    root, manifest, args = retained
+    original = bundle._read_regular
+    reads = []
+    expected = 1 + len(manifest["payload"]["members"])
+
+    def mutate(path, maximum):
+        raw = original(path, maximum)
+        reads.append(path)
+        if len(reads) == expected:
+            victim = root / collection.MANIFEST
+            if kind == "extra":
+                (root / "unexpected.json").write_bytes(b"{}")
+            elif kind == "removed":
+                victim.unlink()
+            else:
+                replacement = tmp_path / "replacement"
+                replacement.write_bytes(victim.read_bytes())
+                replacement.replace(victim)
+        return raw
+
+    monkeypatch.setattr(bundle, "_read_regular", mutate)
+    with pytest.raises(gate.GateError):
+        collection.inspect(root, manifest["sha256"], *args, authorized=True)
+    assert len(reads) == expected

@@ -12,6 +12,14 @@ on:
       - tools/issue160_private_review_batch.py
       - tests_unit/test_issue160_private_review_directory.py
       - tests_unit/test_issue160_private_review_batch.py
+      - tools/issue160_private_review_notes.py
+      - tools/issue160_cross_pr_review_queue_directory.py
+      - tools/issue160_provider_refresh_directory.py
+      - tests_unit/test_issue160_private_review_notes.py
+      - tests_unit/test_issue160_cross_pr_review_queue_directory.py
+      - tests_unit/test_issue160_provider_refresh_directory.py
+      - tools/issue160_private_provider_collection.py
+      - tests_unit/test_issue160_private_provider_collection.py
       - .github/workflows/issue160-rerun-directory-stability.yml
 permissions:
   contents: read
@@ -43,4 +51,7 @@ jobs:
             tests_unit/test_issue160_private_combined_replay.py \
             tests_unit/test_issue160_private_provider_collection.py \
             tests_unit/test_issue160_private_review_directory.py \
-            tests_unit/test_issue160_private_review_batch.py
+            tests_unit/test_issue160_private_review_batch.py \
+            tests_unit/test_issue160_private_review_notes.py \
+            tests_unit/test_issue160_cross_pr_review_queue_directory.py \
+            tests_unit/test_issue160_provider_refresh_directory.py
