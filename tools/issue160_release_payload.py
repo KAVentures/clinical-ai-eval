@@ -153,6 +153,25 @@ def _file_hash(path, remaining):
         return _hashes(raw)
 
 
+def _wheel_member_hash(archive, entry, maximum, handle, length, member_end, *, retain=False, git_blob=False):
+    """Hash verified expanded member blocks without retaining ordinary wheel files."""
+    digest = hashlib.sha256()
+    blob = hashlib.sha1(("blob %d\0" % entry.file_size).encode("ascii")) if git_blob else None
+    pieces = [] if retain else None
+    count = 0
+    for block in gate.iter_zip_file_member(archive, entry, maximum, handle, length, member_end=member_end):
+        count += len(block)
+        digest.update(block)
+        if blob is not None:
+            blob.update(block)
+        if pieces is not None:
+            pieces.append(block)
+    result = {"bytes": count, "sha256": digest.hexdigest()}
+    if blob is not None:
+        result["git_blob_sha1"] = blob.hexdigest()
+    return result, None if pieces is None else b"".join(pieces)
+
+
 def _wheel_info(raw):
     fields = email.parser.BytesParser().parsebytes(raw)
     require(fields.get_all("Root-Is-Purelib") == ["true"] and
@@ -233,12 +252,13 @@ def inspect_wheel(path, expected_sha, dist_info):
                 require(all(dist_info + "/" + name in index for name in ("METADATA", "WHEEL", "RECORD")),
                         "required wheel metadata absent")
                 _check_namespace(index)
+                ends = gate.zip_member_ends(archive)
                 for name, entry in index.items():
-                    with archive.open(entry) as stream:
-                        raw = stream.read(entry.file_size + 1)
-                    require(len(raw) == entry.file_size, "wheel member length differs")
-                    members[name] = _hashes(raw)
-                    if name in (dist_info + "/RECORD", dist_info + "/WHEEL"):
+                    retain = name in (dist_info + "/RECORD", dist_info + "/WHEEL")
+                    members[name], raw = _wheel_member_hash(
+                        archive, entry, MAX_FILE_BYTES, handle, before.st_size,
+                        ends[entry.header_offset], retain=retain, git_blob=True)
+                    if retain:
                         metadata[name] = raw
                 _wheel_info(metadata[dist_info + "/WHEEL"])
                 _record(metadata[dist_info + "/RECORD"], members, dist_info + "/RECORD")

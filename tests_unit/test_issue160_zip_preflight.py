@@ -324,3 +324,58 @@ def test_deflate_output_budget_bounds_each_decoder_call(monkeypatch):
                                       archive_bytes=raw)
     assert result == b"z" * 300000
     assert len(calls) >= 5
+
+
+@pytest.mark.parametrize("zip64", [False, True])
+@pytest.mark.parametrize("field", ["crc", "compressed", "expanded"])
+def test_streaming_descriptor_commitment_refused(zip64, field):
+    raw = one_member(b"synthetic", zipfile.ZIP_DEFLATED, descriptor=True, zip64=zip64)
+    offset = raw.index(b"PK\x07\x08")
+    relative = {"crc": 4, "compressed": 8, "expanded": 16 if zip64 else 12}[field]
+    changed = patch(raw, offset + relative, "<L", 0xffffffff)
+    with pytest.raises(gate.GateError, match="descriptor differs"):
+        read_one(changed)
+
+
+@pytest.mark.parametrize("zip64", [False, True])
+def test_signatureless_data_descriptor_is_supported(zip64):
+    raw = one_member(b"synthetic", zipfile.ZIP_DEFLATED, descriptor=True, zip64=zip64)
+    offset = raw.index(b"PK\x07\x08")
+    central = central_offset(raw)
+    raw = raw[:offset] + raw[offset + 4:]
+    raw = patch(raw, end_offset(raw) + 16, "<L", central - 4)
+    assert read_one(raw) == b"synthetic"
+
+
+def test_invalid_local_zip64_sizes_refused():
+    raw = one_member(b"synthetic", zipfile.ZIP_STORED, zip64=True)
+    name_size = struct.unpack_from("<H", raw, 26)[0]
+    extra_start = 30 + name_size
+    assert raw[extra_start:extra_start + 2] == b"\x01\x00"
+    forged = patch(raw, extra_start + 4, "<Q", 2)
+    with pytest.raises(gate.GateError, match="local member size"):
+        read_one(forged)
+
+
+def test_duplicate_member_local_offsets_rejected_before_stream():
+    raw = pack(2)
+    central = central_offset(raw)
+    second = raw.index(b"PK\x01\x02", central + 4)
+    forged = patch(raw, second + 42, "<L", 0)
+    with zipfile.ZipFile(io.BytesIO(forged)) as archive:
+        with pytest.raises(gate.GateError, match="duplicate or invalid"):
+            gate.zip_member_ends(archive)
+
+
+@pytest.mark.parametrize("compression", [zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED])
+@pytest.mark.parametrize("payload", [b"", b"x" * 300000])
+def test_streamed_wheel_blocks_are_bounded_and_exact(compression, payload):
+    raw = one_member(payload, compression, descriptor=True, zip64=True)
+    handle = io.BytesIO(raw)
+    with zipfile.ZipFile(handle) as archive:
+        entry = archive.infolist()[0]
+        ends = gate.zip_member_ends(archive)
+        blocks = list(gate.iter_zip_file_member(archive, entry, len(payload), handle, len(raw),
+                                               member_end=ends[entry.header_offset]))
+    assert all(0 < len(block) <= gate._ZIP_BLOCK for block in blocks)
+    assert b"".join(blocks) == payload

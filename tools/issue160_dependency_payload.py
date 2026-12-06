@@ -160,15 +160,22 @@ def inspect_distribution(path, record):
                         require(entry.file_size <= MAX_METADATA_BYTES, "dependency metadata exceeds limit")
                     index[name] = entry
                 require(required <= set(index), "required dependency wheel metadata missing")
+                ends = gate.zip_member_ends(archive)
+                # Explicit directory records must also encode empty bytes;
+                # a declared empty directory must not hide a compressed file.
+                for entry in entries:
+                    if entry.is_dir():
+                        for _ in gate.iter_zip_file_member(
+                                archive, entry, 0, handle, before.st_size,
+                                member_end=ends[entry.header_offset]):
+                            raise DependencyError("directory yielded payload")
                 for name, entry in index.items():
-                    with archive.open(entry) as stream:
-                        if name in required:
-                            raw = stream.read(entry.file_size + 1)
-                            require(len(raw) == entry.file_size, "dependency metadata length differs")
-                            raw_metadata[name] = raw
-                            files[name] = {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
-                        else:
-                            files[name] = _stream_hash(stream, entry.file_size, MAX_FILE_BYTES)
+                    retain = name in required
+                    files[name], raw = app._wheel_member_hash(
+                        archive, entry, MAX_METADATA_BYTES if retain else MAX_FILE_BYTES,
+                        handle, before.st_size, ends[entry.header_offset], retain=retain)
+                    if retain:
+                        raw_metadata[name] = raw
                 pure = _wheel_info(raw_metadata[dist_info + "/WHEEL"])
                 metadata = email.parser.BytesParser().parsebytes(raw_metadata[dist_info + "/METADATA"])
                 normalized = lambda name: re.sub(r"[-_.]+", "-", name).lower()

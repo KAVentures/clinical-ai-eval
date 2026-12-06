@@ -377,3 +377,39 @@ def test_complete_application_roster_checked_before_any_decompression(tmp_path, 
     monkeypatch.setattr(zipfile.ZipFile, "open", lambda *a, **k: pytest.fail("invalid roster decompressed"))
     with pytest.raises(payload.PayloadError):
         payload.inspect_wheel(path, digest, DIST)
+
+
+@pytest.mark.parametrize("compression", [zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED])
+def test_wheel_hash_stream_preserves_empty_and_large_git_blob_identity(tmp_path, compression):
+    files = {**APP, **META, "caeval/empty.py": b"", "caeval/large.py": b"x" * 300000}
+    path = tmp_path / "approved.whl"
+    digest = wheel(path, files, compression=compression)
+    result = payload.inspect_wheel(path, digest, DIST)
+    for name in ("caeval/empty.py", "caeval/large.py"):
+        assert result[name] == payload._hashes(files[name])
+
+
+def test_wheel_stream_rejects_declared_prefix_even_under_new_approved_hash(tmp_path):
+    import struct
+    import zlib
+    path = tmp_path / "approved.whl"
+    files = {**APP, **META, "caeval/last.py": b"abcde"}
+    wheel(path, files, compression=zipfile.ZIP_STORED)
+    data = bytearray(path.read_bytes())
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        entry = archive.getinfo("caeval/last.py")
+        offset = entry.header_offset
+        central = archive.start_dir
+        while central < len(data) and data[central:central + 4] == b"PK\x01\x02":
+            name, extra, comment = struct.unpack_from("<HHH", data, central + 28)
+            if data[central + 46:central + 46 + name] == b"caeval/last.py":
+                break
+            central += 46 + name + extra + comment
+    crc = zlib.crc32(b"abc")
+    for pos, value in ((offset + 14, crc), (offset + 22, 3), (central + 16, crc), (central + 24, 3)):
+        struct.pack_into("<L", data, pos, value)
+    path.write_bytes(data)
+    with zipfile.ZipFile(path) as archive:
+        assert archive.read("caeval/last.py") == b"abc"
+    with pytest.raises(payload.PayloadError):
+        payload.inspect_wheel(path, hashlib.sha256(data).hexdigest(), DIST)

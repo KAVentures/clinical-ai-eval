@@ -296,3 +296,34 @@ def test_complete_dependency_roster_checked_before_decompression(tmp_path, monke
     monkeypatch.setattr(zipfile.ZipFile, "open", lambda *a, **k: pytest.fail("invalid roster decompressed"))
     with pytest.raises(ERRORS):
         dep.inspect_distribution(path, record)
+
+
+def test_dependency_stream_preserves_empty_and_large_member_hashes(tmp_path):
+    files = {"fixture/empty.py": b"", "fixture/large.py": b"x" * 300000}
+    path, record, _ = make_wheel(tmp_path, "fixture", files, extras=[("fixture/", b"")])
+    result = dep.inspect_distribution(path, record)
+    rows = {row["wheel_path"]: row for row in result["files"]}
+    for name, raw in files.items():
+        assert rows[name]["bytes"] == len(raw)
+        assert rows[name]["sha256"] == hashlib.sha256(raw).hexdigest()
+
+
+def test_explicit_directory_cannot_hide_nonempty_compressed_stream(tmp_path):
+    import struct
+    path, record, _ = make_wheel(tmp_path, "fixture", {"x.py": b"ok"},
+                                 extras=[("hidden/", b"secret")])
+    data = bytearray(path.read_bytes())
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        entry = archive.getinfo("hidden/")
+        offset, central = entry.header_offset, archive.start_dir
+        while data[central:central + 4] == b"PK\x01\x02":
+            name, extra, comment = struct.unpack_from("<HHH", data, central + 28)
+            if data[central + 46:central + 46 + name] == b"hidden/":
+                break
+            central += 46 + name + extra + comment
+    for pos in (offset + 14, offset + 22, central + 16, central + 24):
+        struct.pack_into("<L", data, pos, 0)
+    path.write_bytes(data)
+    record["sha256"] = hashlib.sha256(data).hexdigest()
+    with pytest.raises(ERRORS):
+        dep.inspect_distribution(path, record)
