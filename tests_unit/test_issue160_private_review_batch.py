@@ -306,3 +306,45 @@ def test_batch_cli_freeze_capture_verify_without_mutation(combined, journal, tmp
     for refused in (out, note_dir / "forbidden.json", directory / "forbidden.json"):
         assert batch.main(["capture", *flags, "--output", str(refused)]) == 2
     assert "Additional review remains necessary." not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("mode", ["extra", "removed", "identical_replacement", "changed"])
+def test_response_batch_rejects_mutation_after_last_member(combined, tmp_path, monkeypatch, mode):
+    root = tmp_path / "responses"
+    write_pairs(root, combined[4])
+    original = batch.bundle._read_regular
+    reads = []
+
+    def mutate(path, maximum):
+        raw = original(path, maximum)
+        reads.append(path)
+        if len(reads) == 2 * len(combined[4]):
+            victim = root / "handoff-001.json"
+            if mode == "extra":
+                (root / "unexpected.json").write_bytes(b"{}")
+            elif mode == "removed":
+                victim.unlink()
+            elif mode == "identical_replacement":
+                replacement = tmp_path / "replacement"
+                replacement.write_bytes(victim.read_bytes())
+                replacement.replace(victim)
+            else:
+                victim.write_bytes(victim.read_bytes() + b" ")
+        return raw
+
+    monkeypatch.setattr(batch.bundle, "_read_regular", mutate)
+    with pytest.raises(ValueError):
+        batch._pairs(root, *combined[:4])
+    assert len(reads) == 2 * len(combined[4])
+
+
+def test_response_batch_enforces_budget_on_actual_reads(combined, tmp_path, monkeypatch):
+    root = tmp_path / "responses"
+    write_pairs(root, combined[4])
+    total = sum(path.stat().st_size for path in root.iterdir())
+    assert batch._pairs(root, *combined[:4]) == combined[4]
+    monkeypatch.setattr(batch, "MAX_INPUT_BYTES", total)
+    assert batch._pairs(root, *combined[:4]) == combined[4]
+    monkeypatch.setattr(batch, "MAX_INPUT_BYTES", total - 1)
+    with pytest.raises(ValueError):
+        batch._pairs(root, *combined[:4])

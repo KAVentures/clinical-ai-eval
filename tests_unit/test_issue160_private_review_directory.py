@@ -893,3 +893,72 @@ def test_custody_inspection_rejects_noncanonical_inner_report(ready, tmp_path):
     write_files(directory, files)
     with pytest.raises(ValueError, match="noncanonical matrix bytes"):
         review.inspect_custody(directory, changed["sha256"], authorized=True)
+
+
+@pytest.mark.parametrize("mode", ["extra", "removed", "identical_replacement", "changed"])
+def test_review_read_rejects_directory_mutation_after_last_member(ready, tmp_path, monkeypatch, mode):
+    value, files = capture(ready)
+    root = tmp_path / "review"
+    write_files(root, files)
+    original = bundle._read_regular
+    reads = []
+
+    def mutate(path, maximum):
+        raw = original(path, maximum)
+        reads.append(Path(path).name)
+        if len(reads) == len(files):
+            victim = root / review.MANIFEST
+            if mode == "extra":
+                (root / "unexpected.json").write_bytes(b"{}")
+            elif mode == "removed":
+                victim.unlink()
+            elif mode == "identical_replacement":
+                replacement = tmp_path / "replacement"
+                replacement.write_bytes(victim.read_bytes())
+                replacement.replace(victim)
+            else:
+                victim.write_bytes(victim.read_bytes() + b" ")
+        return raw
+
+    monkeypatch.setattr(bundle, "_read_regular", mutate)
+    with pytest.raises(ValueError):
+        review.inspect_custody(root, value["sha256"], authorized=True)
+    assert len(reads) == len(files)
+
+
+def test_review_read_observes_roster_before_manifest(ready, tmp_path, monkeypatch):
+    value, files = capture(ready)
+    root = tmp_path / "review"
+    write_files(root, files)
+    original = bundle._read_regular
+
+    def mutate(path, maximum):
+        raw = original(path, maximum)
+        if Path(path).name == review.MANIFEST:
+            victim = root / review.MANIFEST
+            replacement = tmp_path / "replacement"
+            replacement.write_bytes(raw)
+            replacement.replace(victim)
+        return raw
+
+    monkeypatch.setattr(bundle, "_read_regular", mutate)
+    with pytest.raises(ValueError, match="changed"):
+        review._read(root, value["sha256"])
+
+
+def test_review_publication_detects_readback_roster_mutation(ready, tmp_path, monkeypatch):
+    root = tmp_path / "review"
+    original = bundle._read_regular
+    count = []
+
+    def mutate(path, maximum):
+        raw = original(path, maximum)
+        count.append(path)
+        if len(count) == len(review.REQUIRED):
+            (root / "unexpected.json").write_bytes(b"{}")
+        return raw
+
+    monkeypatch.setattr(bundle, "_read_regular", mutate)
+    with pytest.raises(ValueError):
+        review.prepare(root, *ready, authorized=True)
+    assert not (root / review.MANIFEST).exists()

@@ -8,6 +8,10 @@ on:
       - tests_unit/test_issue160_private_combined_replay.py
       - tools/issue160_local_rerun_batch_directory.py
       - tests_unit/test_issue160_local_rerun_batch_directory.py
+      - tools/issue160_private_review_directory.py
+      - tools/issue160_private_review_batch.py
+      - tests_unit/test_issue160_private_review_directory.py
+      - tests_unit/test_issue160_private_review_batch.py
       - .github/workflows/issue160-rerun-directory-stability.yml
 permissions:
   contents: read
@@ -38,4 +42,5 @@ jobs:
             tests_unit/test_issue160_local_rerun_return.py \
             tests_unit/test_issue160_private_combined_replay.py \
             tests_unit/test_issue160_private_provider_collection.py \
-            tests_unit/test_issue160_private_review_directory.py
+            tests_unit/test_issue160_private_review_directory.py \
+            tests_unit/test_issue160_private_review_batch.py

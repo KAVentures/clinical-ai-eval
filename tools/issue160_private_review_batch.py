@@ -210,23 +210,24 @@ def verify(report, pin, *inputs, authorized=False):
 def _pairs(directory, plan, plan_pin, journal, journal_pin):
     p = _plan(plan, plan_pin, journal, journal_pin)
     root = Path(directory)
-    gate.require(root.is_dir() and not root.is_symlink(), "private response directory required")
     names = [(("handoff-%03d.json" % index), ("response-%03d.json" % index))
              for index in range(1, len(p["ordered_response_roster"]) + 1)]
     expected = {name for pair in names for name in pair}
-    actual, total = set(), 0
-    for entry in root.iterdir():
-        gate.require(entry.name in expected and entry.name not in actual and
-                     not entry.is_symlink() and entry.is_file(), "unexpected private response member")
-        limit = handoff.MAX_HANDOFF_BYTES if entry.name.startswith("handoff-") else handoff.MAX_RESPONSE_BYTES
-        size = entry.stat().st_size
-        gate.require(0 < size <= limit, "private response member exceeds limit")
-        total += size
-        gate.require(total <= MAX_INPUT_BYTES, "batch input budget exceeded")
-        actual.add(entry.name)
-    same(sorted(actual), sorted(expected), "private response directory incomplete")
-    return [(bundle._json(bundle._read_regular(root / h, handoff.MAX_HANDOFF_BYTES)),
-             bundle._json(bundle._read_regular(root / r, handoff.MAX_RESPONSE_BYTES))) for h, r in names]
+    entries, before = bundle._capture_directory(root, expected, label="response")
+    # The cumulative budget must constrain actual bytes read, not only
+    # earlier size observations. Reject growth and roster changes on replay.
+    total = 0
+    pairs = []
+    for h, r in names:
+        pair = []
+        for name, limit in ((h, handoff.MAX_HANDOFF_BYTES), (r, handoff.MAX_RESPONSE_BYTES)):
+            raw = bundle._read_regular(entries[name], min(limit, MAX_INPUT_BYTES - total))
+            total += len(raw)
+            gate.require(total <= MAX_INPUT_BYTES, "batch input budget exceeded")
+            pair.append(bundle._json(raw))
+        pairs.append(tuple(pair))
+    bundle._confirm_directory(root, expected, before, label="response")
+    return pairs
 
 
 def parser():
