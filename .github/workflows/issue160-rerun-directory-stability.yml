@@ -24,6 +24,11 @@ on:
       - tools/issue160_private_content_accounting_directory.py
       - tests_unit/test_issue160_cross_pr_review_directory.py
       - tests_unit/test_issue160_private_content_accounting_directory.py
+      - tools/issue160_integration_gate.py
+      - tools/issue160_installed_acceptance.py
+      - tools/issue160_ci_evidence.py
+      - tests_unit/test_issue160_ci_evidence.py
+      - tests_unit/test_issue160_integration_gate.py
       - .github/workflows/issue160-rerun-directory-stability.yml
 permissions:
   contents: read
@@ -60,4 +65,7 @@ jobs:
             tests_unit/test_issue160_cross_pr_review_queue_directory.py \
             tests_unit/test_issue160_provider_refresh_directory.py \
             tests_unit/test_issue160_cross_pr_review_directory.py \
-            tests_unit/test_issue160_private_content_accounting_directory.py
+            tests_unit/test_issue160_private_content_accounting_directory.py \
+            tests_unit/test_issue160_integration_gate.py \
+            tests_unit/test_issue160_installed_acceptance.py \
+            tests_unit/test_issue160_ci_evidence.py

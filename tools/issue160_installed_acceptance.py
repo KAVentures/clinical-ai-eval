@@ -14,7 +14,6 @@ import json
 import os
 from pathlib import Path
 import signal
-import stat
 import subprocess
 import sys
 import tempfile
@@ -91,14 +90,7 @@ def _same(value, expected):
 
 
 def _read(path):
-    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
-    with os.fdopen(fd, "rb") as handle:
-        info = os.fstat(handle.fileno())
-        gate.require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and
-                     info.st_size <= MAX_OUTPUT, "invalid stage output")
-        raw = handle.read(MAX_OUTPUT + 1)
-    gate.require(len(raw) <= MAX_OUTPUT, "stage output exceeds limit")
-    return raw
+    return gate._read_regular(path, MAX_OUTPUT, single_link=True, allow_empty=True)
 
 
 def _json(raw):

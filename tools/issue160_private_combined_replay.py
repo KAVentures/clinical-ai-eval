@@ -126,102 +126,13 @@ def _pins(value, has_report, has_ci_export):
     return dict(value)
 
 
-def _file_identity(info):
-    """Observed filesystem identity, excluding access time changed by reads."""
-    return (info.st_dev, info.st_ino, info.st_mode, info.st_nlink,
-            info.st_size, info.st_mtime_ns, info.st_ctime_ns)
-
-
-def _read_regular(path, maximum):
-    """Read bounded ordinary bytes from an observed stable directory entry.
-
-    Compare the path before open, the opened descriptor before and after the
-    read, and the path at completion. Refuse observed replacements, metadata
-    changes and special files. This is not an atomic filesystem snapshot.
-    Exact independent digest verification remains necessary.
-    """
-    path = Path(path)
-    try:
-        initial = path.lstat()
-        gate.require(stat.S_ISREG(initial.st_mode),
-                     "regular private replay file required")
-        gate.require(type(maximum) is int and 0 < initial.st_size <= maximum,
-                     "private replay member size or type refused")
-        expected = _file_identity(initial)
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) |
-                     getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
-        try:
-            handle = os.fdopen(fd, "rb")
-        except BaseException:
-            os.close(fd)
-            raise
-        with handle:
-            gate.require(_file_identity(os.fstat(handle.fileno())) == expected,
-                         "private replay member changed during open")
-            # The observed size is already within the caller's budget. Read
-            # only that size plus a growth sentinel, not the entire budget.
-            raw = handle.read(initial.st_size + 1)
-            gate.require(len(raw) == initial.st_size and len(raw) <= maximum and
-                         _file_identity(os.fstat(handle.fileno())) == expected and
-                         _file_identity(path.lstat()) == expected,
-                         "private replay member changed or exceeds limit")
-        return raw
-    except OSError as exc:
-        raise gate.GateError("private replay member unavailable") from exc
-
-
-def _capture_directory(root, names=None, *, label, regular=True, maximum_members=None):
-    """Observe bounded directory and member identities without following symlinks.
-
-    With declared names, the exact roster is required. Discovery mode requires
-    an explicit finite limit and leaves schema-specific name validation to the
-    caller. The observation is not an atomic filesystem snapshot.
-    """
-    if names is not None:
-        expected = set(names)
-        gate.require(len(expected) == len(names), "duplicate declared " + label + " member")
-        limit = len(expected)
-    else:
-        expected = None
-        gate.require(type(maximum_members) is int and maximum_members > 0,
-                     "bounded " + label + " directory roster required")
-        limit = maximum_members
-    root = Path(root)
-    try:
-        initial = root.lstat()
-        gate.require(stat.S_ISDIR(initial.st_mode),
-                     "private " + label + " directory required")
-        found = {}
-        members = []
-        # Path.iterdir() may materialize the full listing on supported
-        # Python versions. A streaming scan enforces the limit while walking.
-        with os.scandir(root) as entries:
-            for item in entries:
-                name = item.name
-                gate.require(len(found) < limit and name not in found
-                             and (expected is None or name in expected),
-                             "unexpected " + label + " member")
-                entry = root / name
-                info = entry.lstat()
-                gate.require(stat.S_ISREG(info.st_mode) or
-                             (not regular and stat.S_ISDIR(info.st_mode)),
-                             "unexpected " + label + " member type")
-                found[name] = entry
-                members.append((name, _file_identity(info)))
-        gate.require(expected is None or set(found) == expected,
-                     label + " directory incomplete")
-        root_identity = _file_identity(initial)
-        gate.require(_file_identity(root.lstat()) == root_identity,
-                     label + " directory changed during enumeration")
-        return found, (root_identity, tuple(sorted(members)))
-    except OSError as exc:
-        raise gate.GateError(label + " directory unavailable during enumeration") from exc
-
-
-def _confirm_directory(root, names, expected, *, label, regular=True):
-    """Compare another exact bounded roster before returning evidence."""
-    _, observed = _capture_directory(root, names, label=label, regular=regular)
-    gate.require(observed == expected, label + " directory changed during read")
+# These helpers are shared by all private readers, including the original
+# standalone integration gate and wheel CI tools. Keep these compatibility
+# aliases for existing package consumers and tests.
+_file_identity = gate._file_identity
+_read_regular = gate._read_regular
+_capture_directory = gate._capture_directory
+_confirm_directory = gate._confirm_directory
 
 
 def _read_directory(directory, *, from_ci_export=False):

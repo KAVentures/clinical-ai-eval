@@ -152,16 +152,14 @@ def read_receipt_directory(directory, report, identity):
     """Read only the exact passing-stage files, using the native bounded reader."""
     payload = _report_payload(report, identity)
     root = Path(directory)
-    gate.require(root.is_dir() and not root.is_symlink(), "private receipt directory required")
     passed = {row["stage"] + ".json": row["stage"] for row in payload["stages"]
               if row["state"] == "passed"}
-    actual = set()
-    for path in root.iterdir():
-        gate.require(path.name in passed and path.name not in actual,
-                     "unexpected retained receipt directory member")
-        actual.add(path.name)
-    gate.require(actual == set(passed), "exact retained receipt directory roster required")
-    return {stage: acceptance._read(root / name) for name, stage in passed.items()}
+    entries, before = gate._capture_directory(root, set(passed), label="installed receipt")
+    gate._preflight_directory_bytes(before, dict.fromkeys(passed, acceptance.MAX_OUTPUT),
+                                    len(passed) * acceptance.MAX_OUTPUT)
+    receipts = {stage: acceptance._read(entries[name]) for name, stage in passed.items()}
+    gate._confirm_directory(root, set(passed), before, label="installed receipt")
+    return receipts
 
 
 def make_manifest(identity, report, receipts):

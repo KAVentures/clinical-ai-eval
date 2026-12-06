@@ -307,3 +307,72 @@ def test_json_rejects_duplicate_and_nonfinite_and_nonexclusive_write(tmp_path):
     with pytest.raises(gate.GateError):
         gate.write_json(p, {})
     assert p.read_text() == '{"x":Infinity}'
+
+
+@pytest.mark.parametrize("kind", ["replace", "rewrite", "unlink"])
+def test_read_json_refuses_observed_change_during_read(tmp_path, monkeypatch, kind):
+    import os
+    target = tmp_path / "record.json"
+    target.write_bytes(b'{"a":1}')
+    replacement = tmp_path / "replacement.json"
+    replacement.write_bytes(b'{"a":1}')
+    original = os.fstat
+    initial = target.stat()
+    visits = []
+
+    def interrupted(fd):
+        observed = original(fd)
+        if (observed.st_dev, observed.st_ino) == (initial.st_dev, initial.st_ino):
+            visits.append(True)
+            if len(visits) == 2:
+                if kind == "replace":
+                    replacement.replace(target)
+                elif kind == "rewrite":
+                    target.write_bytes(b'{"a":2}')
+                    os.utime(target, ns=(initial.st_atime_ns, initial.st_mtime_ns + 2_000_000_000))
+                else:
+                    target.unlink()
+                return original(fd)
+        return observed
+
+    with monkeypatch.context() as m:
+        m.setattr(os, "fstat", interrupted)
+        with pytest.raises(gate.GateError):
+            gate.read_json(target)
+    assert len(visits) == 2
+
+
+def test_directory_preflight_observes_exact_and_aggregate_limits(tmp_path):
+    (tmp_path / "a").write_bytes(b"abc")
+    (tmp_path / "b").write_bytes(b"de")
+    _, snapshot = gate._capture_directory(tmp_path, ["a", "b"], label="synthetic")
+    assert gate._preflight_directory_bytes(snapshot, {"a": 3, "b": 2}, 5) == 5
+    assert gate._preflight_directory_bytes(snapshot, {"a": 5, "b": 5}, 5,
+                                           exact_sizes={"a": 3, "b": 2}) == 5
+    for limits, total, exact in [
+        ({"a": 2, "b": 2}, 5, None),
+        ({"a": 3, "b": 2}, 4, None),
+        ({"a": 3}, 5, None),
+        ({"a": 3, "b": 2}, 5, {"a": 2, "b": 2}),
+        ({"a": 3, "b": 2}, 5, {"a": 3}),
+        ({"a": True, "b": 2}, 5, None),
+        ({"a": 3, "b": 2}, True, None),
+    ]:
+        with pytest.raises(gate.GateError):
+            gate._preflight_directory_bytes(snapshot, limits, total, exact_sizes=exact)
+
+
+def test_empty_directory_preflight_and_regular_read_policies(tmp_path):
+    import os
+    _, snapshot = gate._capture_directory(tmp_path, [], label="synthetic")
+    assert gate._preflight_directory_bytes(snapshot, {}, 0) == 0
+    path = tmp_path / "empty"
+    path.touch()
+    assert gate._read_regular(path, 0, allow_empty=True) == b""
+    with pytest.raises(gate.GateError):
+        gate._read_regular(path, 1)
+    path.write_bytes(b"a")
+    os.link(path, tmp_path / "alias")
+    assert gate._read_regular(path, 1) == b"a"
+    with pytest.raises(gate.GateError):
+        gate._read_regular(path, 1, single_link=True)

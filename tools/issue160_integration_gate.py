@@ -87,15 +87,132 @@ def _constant(value):
     raise GateError("nonfinite JSON value refused")
 
 
+def _file_identity(info):
+    """Observed filesystem identity, excluding access time changed by reads."""
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_nlink,
+            info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def _read_regular(path, maximum, *, single_link=False, allow_empty=False):
+    """Read bounded ordinary bytes from an observed stable directory entry.
+
+    Compare the path before open, the opened descriptor before and after the
+    read, and the path at completion. Refuse observed replacements, metadata
+    changes and special files. This is not an atomic filesystem snapshot.
+    Exact independent digest verification remains necessary.
+    """
+    path = Path(path)
+    try:
+        initial = path.lstat()
+        require(stat.S_ISREG(initial.st_mode),
+                     "regular private replay file required")
+        require(type(maximum) is int and maximum >= 0 and
+                     (0 if allow_empty else 1) <= initial.st_size <= maximum and
+                     (not single_link or initial.st_nlink == 1),
+                     "private replay member size or type refused")
+        expected = _file_identity(initial)
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) |
+                     getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
+        try:
+            handle = os.fdopen(fd, "rb")
+        except BaseException:
+            os.close(fd)
+            raise
+        with handle:
+            require(_file_identity(os.fstat(handle.fileno())) == expected,
+                         "private replay member changed during open")
+            # The observed size is already within the caller's budget. Read
+            # only that size plus a growth sentinel, not the entire budget.
+            raw = handle.read(initial.st_size + 1)
+            require(len(raw) == initial.st_size and len(raw) <= maximum and
+                         _file_identity(os.fstat(handle.fileno())) == expected and
+                         _file_identity(path.lstat()) == expected,
+                         "private replay member changed or exceeds limit")
+        return raw
+    except OSError as exc:
+        raise GateError("private replay member unavailable") from exc
+
+
+def _capture_directory(root, names=None, *, label, regular=True, maximum_members=None):
+    """Observe bounded directory and member identities without following symlinks.
+
+    With declared names, the exact roster is required. Discovery mode requires
+    an explicit finite limit and leaves schema-specific name validation to the
+    caller. The observation is not an atomic filesystem snapshot.
+    """
+    if names is not None:
+        expected = set(names)
+        require(len(expected) == len(names), "duplicate declared " + label + " member")
+        limit = len(expected)
+    else:
+        expected = None
+        require(type(maximum_members) is int and maximum_members > 0,
+                     "bounded " + label + " directory roster required")
+        limit = maximum_members
+    root = Path(root)
+    try:
+        initial = root.lstat()
+        require(stat.S_ISDIR(initial.st_mode),
+                     "private " + label + " directory required")
+        found = {}
+        members = []
+        # Path.iterdir() may materialize the full listing on supported
+        # Python versions. A streaming scan enforces the limit while walking.
+        with os.scandir(root) as entries:
+            for item in entries:
+                name = item.name
+                require(len(found) < limit and name not in found
+                             and (expected is None or name in expected),
+                             "unexpected " + label + " member")
+                entry = root / name
+                info = entry.lstat()
+                require(stat.S_ISREG(info.st_mode) or
+                             (not regular and stat.S_ISDIR(info.st_mode)),
+                             "unexpected " + label + " member type")
+                found[name] = entry
+                members.append((name, _file_identity(info)))
+        require(expected is None or set(found) == expected,
+                     label + " directory incomplete")
+        root_identity = _file_identity(initial)
+        require(_file_identity(root.lstat()) == root_identity,
+                     label + " directory changed during enumeration")
+        return found, (root_identity, tuple(sorted(members)))
+    except OSError as exc:
+        raise GateError(label + " directory unavailable during enumeration") from exc
+
+
+def _confirm_directory(root, names, expected, *, label, regular=True):
+    """Compare another exact bounded roster before returning evidence."""
+    _, observed = _capture_directory(root, names, label=label, regular=regular)
+    require(observed == expected, label + " directory changed during read")
+
+
+def _preflight_directory_bytes(snapshot, limits, aggregate, *, exact_sizes=None):
+    """Reject oversized observed inputs before reading or parsing members.
+
+    The caller must still constrain actual reads and confirm the roster.
+    Snapshot sizes are observations, not promises about later file contents.
+    """
+    observed = dict(snapshot[1])
+    require(type(aggregate) is int and aggregate >= 0 and set(observed) == set(limits),
+            "invalid private directory byte budget")
+    require(exact_sizes is None or set(exact_sizes) == set(limits),
+            "invalid exact private directory size roster")
+    total = 0
+    for name, identity in observed.items():
+        limit, size = limits[name], identity[4]
+        require(type(limit) is int and 0 < size <= limit,
+                "private directory member exceeds size limit")
+        if exact_sizes is not None:
+            require(type(exact_sizes[name]) is int and size == exact_sizes[name],
+                    "private directory member byte count differs")
+        total += size
+        require(total <= aggregate, "private directory aggregate byte budget exceeded")
+    return total
+
+
 def read_json(path):
-    p = Path(path)
-    require(not p.is_symlink() and p.is_file(), "regular JSON file required")
-    fd = os.open(str(p), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) |
-                 getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
-    with os.fdopen(fd, "rb") as handle:
-        require(stat.S_ISREG(os.fstat(handle.fileno()).st_mode), "regular JSON file required")
-        raw = handle.read(MAX_DOC_BYTES + 1)
-    require(len(raw) <= MAX_DOC_BYTES, "JSON file exceeds limit")
+    raw = _read_regular(path, MAX_DOC_BYTES, allow_empty=True)
     try:
         return json.loads(raw.decode("utf-8"), object_pairs_hook=_unique, parse_constant=_constant)
     except (ValueError, UnicodeError, RecursionError) as exc:

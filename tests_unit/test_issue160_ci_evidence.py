@@ -351,7 +351,7 @@ def test_valid_receipt_directory_and_symlink_refusal(tmp_path):
     foreign.write_bytes(target.read_bytes())
     target.unlink()
     target.symlink_to(foreign)
-    with pytest.raises(OSError):
+    with pytest.raises(gate.GateError):
         ci.read_receipt_directory(directory, report, i)
 
 
@@ -417,3 +417,39 @@ def test_zip_nul_truncation_not_accepted():
     args[4]["artifacts"][0]["digest"] = "sha256:" + hashlib.sha256(raw).hexdigest()
     with pytest.raises(gate.GateError):
         assess(args)
+
+
+@pytest.mark.parametrize("kind", ["extra", "removed", "identical_replacement", "hardlink"])
+def test_installed_receipt_directory_refuses_mutation_after_last_read(tmp_path, monkeypatch, kind):
+    i = identity()
+    report = receipt(i)
+    receipts = native_receipts(report)
+    root = tmp_path / "receipts"
+    root.mkdir()
+    for stage, raw in receipts.items():
+        acceptance._retain_receipt(root, stage, raw)
+    original = acceptance._read
+    seen = []
+
+    def interrupted(path):
+        raw = original(path)
+        seen.append(path)
+        if len(seen) == len(receipts):
+            victim = root / (acceptance.STAGES[0] + ".json")
+            if kind == "extra":
+                (root / "unexpected.json").write_bytes(b"{}")
+            elif kind == "removed":
+                victim.unlink()
+            elif kind == "hardlink":
+                import os
+                os.link(victim, tmp_path / "alias")
+            else:
+                replacement = tmp_path / "replacement"
+                replacement.write_bytes(victim.read_bytes())
+                replacement.replace(victim)
+        return raw
+
+    monkeypatch.setattr(acceptance, "_read", interrupted)
+    with pytest.raises(gate.GateError):
+        ci.read_receipt_directory(root, report, i)
+    assert len(seen) == len(receipts)
