@@ -512,7 +512,7 @@ def test_second_outcome_refused_before_case_end(roster, monkeypatch):
 
     monkeypatch.setattr(ET, "iterparse", spy)
     with pytest.raises(gate.GateError, match="multiple JUnit testcase outcomes"):
-        report.parse(xml([row]), roster)
+        report.parse(xml([row], overrides={"errors": "0"}), roster)
 
 
 def test_duplicate_identity_refused_before_second_case_children(roster, monkeypatch):
@@ -545,5 +545,7 @@ def test_retained_path_budget_checked_before_second_path_is_added(roster, monkey
             case("two", file="tests_unit/test_second.py")]
     selected = {"tests_unit/test_first.py": "present", "tests_unit/test_second.py": "present"}
     monkeypatch.setattr(report, "MAX_RETAINED_PATHS", 1)
+    # Isolate the observed-path budget from the earlier selected-roster cap.
+    monkeypatch.setattr(report, "cap_test_limit", lambda: 4096)
     with pytest.raises(gate.GateError, match="retained test path roster"):
         report.parse(xml(rows), selected)
