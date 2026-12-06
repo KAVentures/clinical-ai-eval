@@ -78,13 +78,22 @@ def _file(root, digest):
     d._require(stat.S_ISREG(before.st_mode) and 0 < before.st_size <= MAX_ASSET,
                "bounded regular staged file required")
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-    fd = os.open(str(path), flags)
-    with os.fdopen(fd, "rb") as f:
-        opened = os.fstat(f.fileno())
-        d._require(stat.S_ISREG(opened.st_mode) and (opened.st_dev, opened.st_ino) == (before.st_dev, before.st_ino),
-                   "staged file changed before open")
-        raw = f.read(MAX_ASSET + 1)
-    d._require(0 < len(raw) <= MAX_ASSET and _sha(raw) == digest, "staged image digest mismatch")
+    from . import buyer_research
+    identity=buyer_research._file_identity
+    fd=os.open(str(path),flags)
+    try:
+        stream=os.fdopen(fd,"rb")
+    except BaseException:
+        os.close(fd)
+        raise
+    with stream:
+        opened=os.fstat(stream.fileno())
+        d._require(identity(opened)==identity(before),"staged file changed before open")
+        raw=stream.read(MAX_ASSET+1)
+        after=os.fstat(stream.fileno())
+        d._require(len(raw)==before.st_size and identity(after)==identity(before)
+                   and identity(path.lstat())==identity(before),"staged file changed during capture")
+    d._require(0<len(raw)<=MAX_ASSET and _sha(raw)==digest,"staged image digest mismatch")
     return raw, _format(raw)
 
 
@@ -177,9 +186,19 @@ def _post(cfg, req):
     return validate_response(req, buyer_manual._parse(body))
 
 
+def _inputs(ex,cfg):
+    # JSON round trip creates private immutable-by-convention input snapshots.
+    # Preserve the exact existing digest and reject non-JSON material.
+    ex=d._decode(json.dumps(ex,ensure_ascii=True,allow_nan=False).encode("ascii"))
+    cfg=d._decode(json.dumps(cfg,ensure_ascii=True,allow_nan=False).encode("ascii"))
+    _exchange(ex)
+    _config(cfg)
+    return ex,cfg
+
+
 def preview(ex, root, cfg):
     """Verify the entire declared inventory without any network access."""
-    _config(cfg)
+    ex,cfg=_inputs(ex,cfg)
     entries = []
     total = 0
     for case in _exchange(ex):
@@ -194,8 +213,11 @@ def preview(ex, root, cfg):
 
 def collect(ex, root, cfg, approved_digest, *, confirmed=False):
     d._require(confirmed is True, "explicit authorized local asset transmission required")
-    binding = preview(ex, root, cfg)
-    d._require(binding["digest"] == approved_digest, "exact collection approval required")
+    ex,cfg=_inputs(ex,cfg)
+    binding=preview(ex,root,cfg)
+    d._require(binding["digest"]==approved_digest,"exact collection approval required")
+    d._require(binding["exchange_digest"]==d._digest(ex)
+               and binding["endpoint_config"]==cfg,"approved collection inputs changed")
     deadline = time.monotonic() + MAX_SECONDS
     failures = 0
     rows, events = [], []
@@ -211,8 +233,11 @@ def collect(ex, root, cfg, approved_digest, *, confirmed=False):
             req = request(ex, {"slot": case["slot"], "asset_sha256": case["asset_sha256"]}, raw, media)
             event.update(request_id=req["request_id"], transport_status="failed")
             try:
-                reply = _post(cfg, req)
-                row.update(status=reply["status"], score_bp=reply["score_bp"])
+                # The adapter gets its own request/config copy; mutable
+                # caller inputs cannot redirect a later approved transmission.
+                reply=validate_response(req,_post(dict(cfg),{**req,"target":dict(req["target"]),
+                                                               "asset":dict(req["asset"])}))
+                row.update(status=reply["status"],score_bp=reply["score_bp"])
                 event["transport_status"] = "correlated"
             except (OSError, ValueError, RuntimeError, TypeError, KeyError, AttributeError, RecursionError):
                 failures += 1
@@ -220,9 +245,11 @@ def collect(ex, root, cfg, approved_digest, *, confirmed=False):
         events.append(event)
     predictions = {"schema": "diagnostic-imaging-predictions/1", "plan_digest": ex["plan_digest"],
                    "candidate": ex["candidate"], "predictions": rows}
-    return d._sealed({"schema": "diagnostic-image-collection/1", "binding": binding,
-                      "predictions": predictions, "events": events, "decision_grade": False,
-                      "limitations": LIMITATIONS[:]})
+    receipt=d._sealed({"schema":"diagnostic-image-collection/1","binding":binding,
+                      "predictions":predictions,"events":events,"decision_grade":False,
+                      "limitations":LIMITATIONS[:]})
+    verify(ex,receipt)
+    return receipt
 
 
 def verify(ex, receipt, expected_digest=None):
@@ -248,6 +275,7 @@ def verify(ex, receipt, expected_digest=None):
     d._require(type(b["total_bytes"]) is int and total==b["total_bytes"] and total<=MAX_TOTAL,"invalid byte inventory")
     pred = receipt["predictions"]
     d._keys(pred,"schema plan_digest candidate predictions")
+    d._candidate(pred["candidate"])
     d._require(pred["schema"]=="diagnostic-imaging-predictions/1" and pred["plan_digest"]==ex["plan_digest"]
                and pred["candidate"]==ex["candidate"],"prediction binding mismatch")
     rows,events=pred["predictions"],receipt["events"]

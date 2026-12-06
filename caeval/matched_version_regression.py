@@ -53,6 +53,12 @@ def protocol(kind,baseline,successor_plan,spec):
     d._require(d._token(spec["vendor_id"]) and spec["endpoint"] in ENDPOINTS[kind],"invalid longitudinal target")
     for k,low,high in (("margin_bp",-10000,10000),("max_unknown_bp",0,10000)):
         d._require(type(spec[k]) is int and low<=spec[k]<=high,"invalid research threshold")
+    # The successor plan is an input to prospective registration, not yet
+    # sealed evidence. Replay its full native freeze contract before using it.
+    if kind=="imaging":
+        d._verify_plan(successor_plan)
+    else:
+        g.verify_plan(successor_plan)
     old=baseline["plan"]
     cohort=_cohort(kind,old)
     d._require(cohort==_cohort(kind,successor_plan),"exact matched cohort and reference protocol required")
@@ -142,7 +148,7 @@ def analyse(baseline,successor,analysis_plan):
     kind=analysis_plan["kind"]
     _verify(kind,successor)
     params=analysis_plan["parameters"]
-    d._require(protocol(kind,baseline,successor["plan"],params)==analysis_plan,"regression plan replay mismatch")
+    d._require(d._digest(protocol(kind,baseline,successor["plan"],params))==d._digest(analysis_plan),"regression plan replay mismatch")
     vid=params["vendor_id"]
     if kind=="imaging":
         cases=[(c["case_id"],c["cluster_id"]) for c in baseline["plan"]["spec"]["cases"]]
@@ -172,7 +178,7 @@ def analyse(baseline,successor,analysis_plan):
 
 def verify(baseline,successor,result,expected_digest=None):
     rebuilt=analyse(baseline,successor,result["analysis_plan"])
-    d._require(rebuilt==result and (expected_digest is None or expected_digest==result["digest"]),
+    d._require(d._digest(rebuilt)==d._digest(result) and (expected_digest is None or expected_digest==result["digest"]),
                "longitudinal evidence replay mismatch")
     return {"status":"REPLAY_VERIFIED","digest":result["digest"],"expected_digest_matched":expected_digest is not None,
             "prospective_timing_independently_verified":False,"decision_grade":False}

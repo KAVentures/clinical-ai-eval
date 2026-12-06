@@ -202,6 +202,79 @@ class ServiceTests(unittest.TestCase):
         with self.assertRaises(access.AccessDenied):
             api.discover(self.root,self.token)
 
+    def test_failed_grant_issuance_or_revocation_is_not_acknowledged(self):
+        for event,operation,table in (
+            ("evaluator-service-grant-issued","issue","evaluator_service_grants"),
+            ("evaluator-service-grant-revoked","revoke","evaluator_service_grants"),
+        ):
+            with self.subTest(operation=operation):
+                with access.db(self.root) as conn:
+                    before=[tuple(r) for r in conn.execute("SELECT * FROM "+table+" ORDER BY id")]
+                    conn.execute("CREATE TRIGGER fixture_fault BEFORE INSERT ON audit WHEN NEW.action='"+event+"' BEGIN SELECT RAISE(IGNORE); END")
+                with self.assertRaisesRegex(access.AccessDenied,"audit append differs"):
+                    if operation=="issue":
+                        with patch.object(api.assessment,"check",return_value={"assessment_id":self.aid}):
+                            api.issue(self.root,"operator",self.aid,3600,confirmed=True)
+                    else:
+                        api.revoke(self.root,self.grant["grant_id"])
+                with access.db(self.root) as conn:
+                    self.assertEqual([tuple(r) for r in conn.execute("SELECT * FROM "+table+" ORDER BY id")],before)
+                    conn.execute("DROP TRIGGER fixture_fault")
+        self.assertEqual(api.discover(self.root,self.token)["assessment_id"],self.aid)
+
+    def test_request_insert_and_audit_must_commit_together(self):
+        for trigger in (
+            "BEFORE INSERT ON evaluator_service_requests",
+            "BEFORE INSERT ON audit WHEN NEW.action='evaluator-service-requested'",
+        ):
+            with self.subTest(trigger=trigger):
+                with access.db(self.root) as conn:
+                    before=conn.execute("SELECT count(*) FROM audit").fetchone()[0]
+                    conn.execute("CREATE TRIGGER fixture_fault "+trigger+" BEGIN SELECT RAISE(IGNORE); END")
+                with self.assertRaises(access.AccessDenied):
+                    api.submit(self.root,self.token,self.key)
+                with access.db(self.root) as conn:
+                    self.assertEqual(conn.execute("SELECT count(*) FROM evaluator_service_requests").fetchone()[0],0)
+                    self.assertEqual(conn.execute("SELECT count(*) FROM audit").fetchone()[0],before)
+                    conn.execute("DROP TRIGGER fixture_fault")
+        result=api.submit(self.root,self.token,self.key)
+        self.assertEqual(api.submit(self.root,self.token,self.key),result)
+
+    def test_queue_approval_failure_preserves_single_unexecutable_reservation(self):
+        rid=api.submit(self.root,self.token,self.key)["request_id"]
+        jid="job-service-"+rid
+        record={"assessment_id":self.aid,"mode":"demonstration","panel_id":"mock"}
+        with patch.object(api.assessment,"check",return_value=record), \
+             patch.object(api.assessment,"_panel",return_value=(b"",{"judges":[{"mock":True}]})):
+            for trigger in (
+                "BEFORE UPDATE OF job_id ON evaluator_service_requests",
+                "BEFORE INSERT ON audit WHEN NEW.action='evaluator-service-queue-approved'",
+            ):
+                with self.subTest(trigger=trigger):
+                    with access.db(self.root) as conn:
+                        conn.execute("CREATE TRIGGER fixture_fault "+trigger+" BEGIN SELECT RAISE(IGNORE); END")
+                    with self.assertRaises(access.AccessDenied):
+                        api.approve_queue(self.root,rid,confirmed=True)
+                    with patch.object(api.jobs.subprocess,"run") as runner:
+                        with self.assertRaises(access.AccessDenied):
+                            api.jobs.execute(self.root,jid)
+                        runner.assert_not_called()
+                    self.assertEqual(len(api.jobs.list_jobs(self.root)),1)
+                    self.assertEqual(api.status(self.root,self.token,rid)["status"],"awaiting_local_approval")
+                    with access.db(self.root) as conn:
+                        conn.execute("DROP TRIGGER fixture_fault")
+            self.assertEqual(api.approve_queue(self.root,rid,confirmed=True)["job_id"],jid)
+            self.assertEqual(len(api.jobs.list_jobs(self.root)),1)
+            self.assertEqual(api.require_queue_approval(self.root,jid),self.aid)
+
+    def test_status_does_not_return_metadata_without_read_audit(self):
+        rid=api.submit(self.root,self.token,self.key)["request_id"]
+        with access.db(self.root) as conn:
+            conn.execute("""CREATE TRIGGER fixture_fault BEFORE INSERT ON audit
+              WHEN NEW.action='evaluator-service-status-read' BEGIN SELECT RAISE(IGNORE); END""")
+        with self.assertRaisesRegex(access.AccessDenied,"audit append differs"):
+            api.status(self.root,self.token,rid)
+
     def test_expiry_disabled_owner_and_strict_fields(self):
         path="/v1/evaluation-requests"
         self.assertEqual(self.call("POST",path,{"idempotency_key":self.key,"assessment_id":"b"*64})["code"],"403 Forbidden")

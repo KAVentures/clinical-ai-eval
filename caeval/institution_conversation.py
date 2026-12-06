@@ -19,10 +19,12 @@ from . import (adapters, buyer_agent as buyer, buyer_assessment as assessment,
                cli, institution_access as access, manifest, packsource, pipeline,
                project, selection)
 from .patient.session import MAX_TURNS, STRESS_TESTS
+from . import institution_worker_write as writes, diagnostic_imaging as d
 
 MAX_JOBS=100
 MAX_PACK_BYTES=2*1024*1024
 MAX_CONFIG_BYTES=64*1024
+MAX_QUEUE_BYTES=16*1024*1024
 FAMILY="patient_red_flag"
 
 
@@ -36,7 +38,7 @@ def _schema(db):
 def _actor(db,actor,*roles):
     access.require(actor,*roles)
     row=db.execute("SELECT role,enabled FROM users WHERE id=?",(actor["user_id"],)).fetchone()
-    if not row or not row["enabled"] or row["role"]!=actor["role"]:
+    if not row or row["enabled"]!=1 or row["role"]!=actor["role"]:
         raise access.AccessDenied("active authorized account required")
 
 
@@ -48,13 +50,7 @@ def _root(directory):
 
 
 def _read(path,limit):
-    if path.is_symlink() or not path.is_file():
-        raise buyer.BuyerError("approved regular input required")
-    with path.open("rb") as handle:
-        raw=handle.read(limit+1)
-    if len(raw)>limit:
-        raise buyer.BuyerError("input exceeds approved size limit")
-    return raw
+    return buyer_research._bounded_read(path,max_bytes=limit)
 
 
 def _sha(raw):
@@ -221,22 +217,105 @@ def prepare(directory,actor,spec):
         if db.execute("SELECT count(*) FROM conversation_jobs").fetchone()[0]>=MAX_JOBS:
             raise access.AccessDenied("conversation job limit")
         # No worker starts from a browser call.
-        db.execute("INSERT INTO conversation_jobs(id,owner,binding,digest,status) VALUES(?,?,?,?,?)",
-                   (ident,actor["user_id"],json.dumps(binding),digest,"queued"))
-        access._audit(db,actor["user_id"],"conversation-queued",ident)
+        expected={"id":ident,"owner":actor["user_id"],"binding":json.dumps(binding),
+                  "digest":digest,"status":"queued","result":"{}"}
+        writes.one(db,"INSERT INTO conversation_jobs(id,owner,binding,digest,status) VALUES(?,?,?,?,?)",
+                   tuple(expected[k] for k in ("id","owner","binding","digest","status")),
+                   lambda:_raw_row(db,ident)==expected,label="conversation queue reservation")
+        writes.audit(db,actor["user_id"],"conversation-queued",ident)
     return {"id":ident,"binding_hash":digest,"status":"queued","decision_grade":False}
 
 
-def _row(db,identifier):
-    row=db.execute("SELECT * FROM conversation_jobs WHERE id=?",(manual._identifier(identifier),)).fetchone()
+def _raw_row(db,identifier):
+    fields=("id","owner","digest","status","binding","result")
+    projected=",".join(
+        "CASE WHEN typeof("+k+")='text' AND length(CAST("+k+" AS BLOB)) BETWEEN 1 AND ? "
+        "THEN CAST("+k+" AS BLOB) END AS "+k for k in fields)
+    row=db.execute("SELECT "+projected+" FROM conversation_jobs WHERE id=?",
+                   (1024,1024,64,32,MAX_QUEUE_BYTES,MAX_QUEUE_BYTES,
+                    manual._identifier(identifier))).fetchone()
     if not row:
         raise access.AccessDenied("unknown conversation job")
-    row=dict(row)
-    row["binding"]=json.loads(row["binding"])
-    row["result"]=json.loads(row["result"])
-    if buyer_plan._digest(row["binding"])!=row["digest"]:
-        raise access.AccessDenied("conversation binding changed")
+    try:
+        return {k:row[k].decode("utf-8") for k in fields}
+    except (AttributeError,UnicodeError) as exc:
+        raise access.AccessDenied("invalid or oversized conversation queue record") from exc
+
+
+def _decode_row(raw):
+    row=dict(raw)
+    try:
+        row["binding"]=d._decode(raw["binding"].encode("utf-8"),MAX_QUEUE_BYTES)
+        row["result"]=d._decode(raw["result"].encode("utf-8"),MAX_QUEUE_BYTES)
+        b=row["binding"]
+        d._keys(b,"schema plan_id connector_id pack_id panel_id governance pack_descriptor target vendor_id mode "
+                  "real_judges max_candidate_calls required_but_not_run file_sha256 definitions decision_grade")
+        if (b["schema"]!="institution-conversation-job/1" or b["decision_grade"] is not False
+                or type(b["real_judges"]) is not bool
+                or b["mode"] not in ("demonstration","internal_regression")
+                or type(b["max_candidate_calls"]) is not int
+                or not 1<=b["max_candidate_calls"]<=adapters.LOCAL_MAX_CALLS
+                or buyer_plan._digest(b)!=row["digest"]):
+            raise ValueError("conversation binding changed")
+        if row["status"] in ("queued","running","cancelled"):
+            if row["result"]!={}:
+                raise ValueError("nonterminal conversation contains result")
+        elif row["status"]=="failed":
+            if row["result"]!={"reason":"execution or verification failed","decision_grade":False} or row["result"].get("decision_grade") is not False:
+                raise ValueError("invalid failed conversation result")
+        elif row["status"]=="completed":
+            result=row["result"]
+            d._keys(result,"manifest_hash family claim n_episodes n_review_items output_sha256 decision_grade")
+            if (not d._hex(result["manifest_hash"]) or result["family"]!=FAMILY
+                    or result["claim"] not in ("none","demonstration","internal_regression")
+                    or result["decision_grade"] is not False
+                    or any(type(result[k]) is not int or result[k]<0 for k in ("n_episodes","n_review_items"))
+                    or not isinstance(result["output_sha256"],dict)
+                    or not 1<=len(result["output_sha256"])<=buyer_research.MAX_FILES
+                    or any(not buyer_research._relative(k) or not d._hex(v)
+                           for k,v in result["output_sha256"].items())):
+                raise ValueError("invalid completed conversation result")
+        else:
+            raise ValueError("invalid conversation job status")
+    except (ValueError,TypeError,KeyError,AttributeError,RecursionError) as exc:
+        raise access.AccessDenied("conversation queue binding or result changed") from exc
     return row
+
+
+def _row(db,identifier):
+    return _decode_row(_raw_row(db,identifier))
+
+
+def _transition(db,before,status,result=None):
+    if (before["status"],status) not in (("queued","running"),("queued","cancelled"),
+                                        ("running","completed"),("running","failed")):
+        raise access.AccessDenied("unsupported conversation queue transition")
+    if _raw_row(db,before["id"])!=before:
+        raise access.AccessDenied("conversation queue claim or binding changed")
+    expected={**before,"status":status}
+    if result is None:
+        sql="UPDATE conversation_jobs SET status=? WHERE id=? AND status=?"
+        args=(status,before["id"],before["status"])
+    else:
+        expected["result"]=json.dumps(result,allow_nan=False)
+        _decode_row(expected)
+        sql="UPDATE conversation_jobs SET status=?,result=? WHERE id=? AND status=?"
+        args=(status,expected["result"],before["id"],before["status"])
+    writes.one(db,sql,args,lambda:_raw_row(db,before["id"])==expected,
+               label="conversation queue transition")
+    return expected
+
+
+def _owner_role(db,owner):
+    row=db.execute("SELECT role,enabled FROM users WHERE id=?",(owner,)).fetchone()
+    if not row or row["enabled"]!=1 or row["role"] not in ("admin","operator"):
+        raise access.AccessDenied("job owner disabled or role changed")
+    return row["role"]
+
+
+def _require_claim(db,claimed,role):
+    if _raw_row(db,claimed["id"])!=claimed or _owner_role(db,claimed["owner"])!=role:
+        raise access.AccessDenied("conversation queue claim or owner changed")
 
 
 def cancel(directory,actor,identifier):
@@ -244,12 +323,14 @@ def cancel(directory,actor,identifier):
         _schema(db)
         db.execute("BEGIN IMMEDIATE")
         _actor(db,actor,"admin","operator")
-        row=_row(db,identifier)
+        raw=_raw_row(db,identifier)
+        row=_decode_row(raw)
         if actor["role"]!="admin" and actor["user_id"]!=row["owner"]:
             raise access.AccessDenied("job owner or administrator required")
-        if db.execute("UPDATE conversation_jobs SET status='cancelled' WHERE id=? AND status='queued'",(identifier,)).rowcount!=1:
+        if row["status"]!="queued":
             raise access.AccessDenied("only queued jobs can be cancelled")
-        access._audit(db,actor["user_id"],"conversation-cancelled",identifier)
+        _transition(db,raw,"cancelled")
+        writes.audit(db,actor["user_id"],"conversation-cancelled",identifier)
 
 
 def _workspace(directory,identifier):
@@ -286,7 +367,7 @@ def _verify_episode_inventory(cases,episodes,cells,reported_coverage):
     ids=[e["episode_id"] for e in episodes]
     if (set(observed)!=expected or len(observed)!=len(expected)
             or len(ids)!=len(set(ids)) or len(cells)!=len(episodes)
-            or reported_coverage!=expected_coverage):
+            or buyer_plan._canonical(reported_coverage)!=buyer_plan._canonical(expected_coverage)):
         raise buyer.BuyerError("incomplete or inconsistent patient stress coverage")
     traces={}
     for e in episodes:
@@ -299,10 +380,28 @@ def _verify_episode_inventory(cases,episodes,cells,reported_coverage):
         raise buyer.BuyerError("scored cells do not match episode traces")
 
 
-def _verify(directory,row):
-    dest=_workspace(directory,row["id"])
-    b=row["binding"]
-    buyer_research._safe_tree(dest)
+def _output_snapshot(ws):
+    """Bound and bind the actual bytes and directory roster of one package."""
+    buyer_research._safe_tree(ws)
+    dirs=[]
+    files={}
+    for path in sorted(ws.rglob("*")):
+        relative=path.relative_to(ws).as_posix()
+        if path.is_symlink() or not buyer_research._relative(relative):
+            raise buyer.BuyerError("invalid conversation output path")
+        if path.is_dir():
+            dirs.append(relative)
+        elif path.is_file():
+            files[relative]=_sha(_read(path,buyer_research.MAX_BYTES))
+        else:
+            raise buyer.BuyerError("invalid conversation output entry")
+        if len(dirs)+len(files)>buyer_research.MAX_FILES:
+            raise buyer.BuyerError("conversation output exceeds inventory limit")
+    buyer_research._safe_tree(ws)
+    return dirs,files
+
+
+def _verify_frozen_inputs(dest,b):
     for k,v in b["file_sha256"].items():
         if k not in ("project.yaml","panel.toml","pack/cases.json","pack/pack.json"):
             raise buyer.BuyerError("unexpected input inventory")
@@ -310,6 +409,18 @@ def _verify(directory,row):
             raise buyer.BuyerError("frozen conversation input changed")
     if any(manifest.hash_file(manifest.definition_file(k))!=v for k,v in b["definitions"].items()):
         raise buyer.BuyerError("scientific definitions changed")
+    
+
+def _verify(directory,row):
+    dest=_workspace(directory,row["id"])
+    b=row["binding"]
+    buyer_research._safe_tree(dest)
+    _verify_frozen_inputs(dest,b)
+    out=dest/"out"
+    if out.is_symlink() or {p.name for p in out.iterdir()}!={"run_"+FAMILY}:
+        raise buyer.BuyerError("unexpected family output")
+    ws=out/("run_"+FAMILY)
+    before=_output_snapshot(ws)
     cfg=project.load(dest)
     cfg.require_valid()
     panel=pipeline.load_panel(dest/"panel.toml")
@@ -321,23 +432,19 @@ def _verify(directory,row):
         # Staged packs with no pack_id are resolved with the original ID
         # above; reject any other authority or content change.
         raise buyer.BuyerError("patient pack descriptor changed")
-    out=dest/"out"
-    if out.is_symlink() or {p.name for p in out.iterdir()}!={"run_"+FAMILY}:
-        raise buyer.BuyerError("unexpected family output")
-    ws=out/("run_"+FAMILY)
     meta=buyer_research._preflight(ws)
     if meta["family_id"]!=FAMILY or meta["executor"]!="patient_episode" or manifest.verify_manifest(ws)["verdict"]!=manifest.VALID:
         raise buyer.BuyerError("invalid patient episode package")
-    analysis=json.loads(buyer_research.verified_bytes(ws,meta,"analysis"))
-    recorded=json.loads(buyer_research.verified_bytes(ws,meta,"plan_binding"))
+    analysis=d._decode(buyer_research.verified_bytes(ws,meta,"analysis"),buyer_research.MAX_BYTES)
+    recorded=d._decode(buyer_research.verified_bytes(ws,meta,"plan_binding"),buyer_research.MAX_BYTES)
     actual=claim.build_binding(cfg,FAMILY,[j["name"] for j in panel["judges"]],desc["content_hash"])
     if recorded["plan_hash"]!=claim.plan_fingerprint(recorded):
         raise buyer.BuyerError("invalid canonical plan digest")
     claim.verify_binding(recorded,actual)
     from . import lifecycle
-    cells=[json.loads(line) for line in buyer_research.verified_bytes(ws,meta,"results").splitlines() if line.strip()]
+    cells=[d._decode(line,buyer_research.MAX_BYTES) for line in buyer_research.verified_bytes(ws,meta,"results").splitlines() if line.strip()]
     conformance=lifecycle.conformance_from(panel,cells,False)
-    if conformance!=analysis["conformance_level"] or len(cells)!=analysis["n_cells"]:
+    if conformance!=analysis["conformance_level"] or type(analysis["n_cells"]) is not int or len(cells)!=analysis["n_cells"]:
         raise buyer.BuyerError("patient score coverage or conformance changed")
     family=pipeline.load_family(FAMILY)
     target=analysis["target"]
@@ -345,25 +452,26 @@ def _verify(directory,row):
                           claim.pack_authority(desc),claim.target_provenance(target))
     if (analysis["case_pack"]["content_hash"]!=desc["content_hash"]
             or target["target_id"]!=b["target"]["name"] or target["version"]!=b["target"]["version"]
-            or target["is_mock"] is not False or analysis["claim_authority"]!=derived.as_dict()
+            or target["is_mock"] is not False or buyer_plan._canonical(analysis["claim_authority"])!=buyer_plan._canonical(derived.as_dict())
             or derived.effective_claim not in ("none","demonstration","internal_regression")):
         raise buyer.BuyerError("patient package scope or claim mismatch")
     # The canonical manifest omits some executor-specific auxiliaries. Bind
     # the complete output inventory here, not just analysis.json.
     raw=_read(ws/"episodes.jsonl",buyer_research.MAX_BYTES)
-    episodes=[json.loads(line) for line in raw.splitlines() if line.strip()]
-    coverage=json.loads(_read(ws/"coverage.json",buyer_research.MAX_BYTES))
-    if coverage!=analysis["summary"]["coverage"]:
+    episodes=[d._decode(line,buyer_research.MAX_BYTES) for line in raw.splitlines() if line.strip()]
+    coverage=d._decode(_read(ws/"coverage.json",buyer_research.MAX_BYTES),buyer_research.MAX_BYTES)
+    if buyer_plan._canonical(coverage)!=buyer_plan._canonical(analysis["summary"]["coverage"]):
         raise buyer.BuyerError("coverage artifact differs from analysis")
     _verify_episode_inventory(cases,episodes,cells,coverage)
     if any(e.get("errors") or e["target_id"]!=b["target"]["name"]
            or e["target_version"]!=b["target"]["version"] for e in episodes):
         raise buyer.BuyerError("episode transport error or target mismatch")
-    file_hashes={p.relative_to(ws).as_posix():_sha(_read(p,buyer_research.MAX_BYTES))
-                 for p in sorted(ws.rglob("*")) if p.is_file()}
+    _verify_frozen_inputs(dest,b)
+    if {p.name for p in out.iterdir()}!={"run_"+FAMILY} or _output_snapshot(ws)!=before:
+        raise buyer.BuyerError("conversation output changed during verification")
     return {"manifest_hash":meta["manifest_hash"],"family":FAMILY,"claim":derived.effective_claim,
             "n_episodes":len(episodes),"n_review_items":analysis["n_review_selected"],
-            "output_sha256":file_hashes,"decision_grade":False}
+            "output_sha256":before[1],"decision_grade":False}
 
 
 def execute(directory,identifier,approved_digest,*,allow_candidate_calls=False,allow_model_calls=False):
@@ -372,20 +480,21 @@ def execute(directory,identifier,approved_digest,*,allow_candidate_calls=False,a
     with access.db(directory) as db:
         _schema(db)
         db.execute("BEGIN IMMEDIATE")
-        row=_row(db,identifier)
+        raw=_raw_row(db,identifier)
+        row=_decode_row(raw)
         b=row["binding"]
-        user=db.execute("SELECT role,enabled FROM users WHERE id=?",(row["owner"],)).fetchone()
-        if (not user or not user["enabled"] or user["role"] not in ("admin","operator")
-                or row["status"]!="queued" or approved_digest!=row["digest"]
+        role=_owner_role(db,row["owner"])
+        if (row["status"]!="queued" or approved_digest!=row["digest"]
                 or b["real_judges"] and allow_model_calls is not True):
             raise access.AccessDenied("current queued job and exact execution approval required")
-        db.execute("UPDATE conversation_jobs SET status='running' WHERE id=?",(identifier,))
-        access._audit(db,row["owner"],"conversation-claimed",identifier)
+        claimed=_transition(db,raw,"running")
+        writes.audit(db,row["owner"],"conversation-claimed",identifier)
     final="failed"
     result={"reason":"execution or verification failed","decision_grade":False}
     try:
         current,files=_material(directory,**{k:b[k] for k in ("plan_id","connector_id","pack_id","panel_id","governance")})
-        if current!=b:
+        if (buyer_plan._canonical(current)!=buyer_plan._canonical(b)
+                or {name:_sha(raw) for name,raw in files.items()}!=b["file_sha256"]):
             raise buyer.BuyerError("approved inputs changed")
         dest=_root(directory)/identifier
         dest.mkdir(mode=0o700)
@@ -393,30 +502,55 @@ def execute(directory,identifier,approved_digest,*,allow_candidate_calls=False,a
             path=dest/name
             path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
             fd=os.open(str(path),os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
-            with os.fdopen(fd,"wb") as f:
-                f.write(raw)
+            try:
+                stream=os.fdopen(fd,"wb")
+            except BaseException:
+                os.close(fd)
+                raise
+            with stream as f:
+                if f.write(raw)!=len(raw):
+                    raise buyer.BuyerError("incomplete conversation input write")
+                f.flush()
+                os.fsync(f.fileno())
+            if _read(path,MAX_PACK_BYTES)!=raw:
+                raise buyer.BuyerError("conversation staged input changed")
+        _verify_frozen_inputs(dest,b)
+        expected_dirs={parent.as_posix() for name in files for parent in Path(name).parents if parent!=Path(".")}
+        expected_files=set(files)
+        actual_dirs,actual_files=_output_snapshot(dest)
+        if set(actual_dirs)!=expected_dirs or set(actual_files)!=expected_files or actual_files!=b["file_sha256"]:
+            raise buyer.BuyerError("conversation staged input roster changed")
         env=os.environ.copy()
         env["PYTHONPATH"]=str(Path(__file__).resolve().parents[1])
         with access.db(directory) as db:
-            owner=db.execute("SELECT role,enabled FROM users WHERE id=?",(row["owner"],)).fetchone()
-            if not owner or not owner["enabled"] or owner["role"] not in ("admin","operator"):
-                raise access.AccessDenied("job owner disabled or role changed")
+            db.execute("BEGIN")
+            _require_claim(db,claimed,role)
         proc=subprocess.run([sys.executable,"-m","caeval.cli","run","--project","."],
                             cwd=dest,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL,timeout=1800,check=False)
         if proc.returncode!=0:
             raise buyer.BuyerError("canonical patient runner failed")
         result=_verify(directory,row)
+        with access.db(directory) as db:
+            db.execute("BEGIN")
+            _require_claim(db,claimed,role)
         final="completed"
     except (OSError,ValueError,RuntimeError,KeyError,TypeError,AttributeError,subprocess.SubprocessError):
-        pass
+        result={"reason":"execution or verification failed","decision_grade":False}
     finally:
         with access.db(directory) as db:
             _schema(db)
             db.execute("BEGIN IMMEDIATE")
-            db.execute("UPDATE conversation_jobs SET status=?,result=? WHERE id=? AND status='running'",
-                       (final,json.dumps(result),identifier))
-            access._audit(db,row["owner"],"conversation-"+final,identifier)
+            if final=="completed":
+                try:
+                    _require_claim(db,claimed,role)
+                except access.AccessDenied:
+                    final="failed"
+                    result={"reason":"execution or verification failed","decision_grade":False}
+            if final=="failed":
+                result={"reason":"execution or verification failed","decision_grade":False}
+            _transition(db,claimed,final,result)
+            writes.audit(db,row["owner"],"conversation-"+final,identifier)
     return {"id":identifier,"status":final,"decision_grade":False}
 
 
@@ -431,7 +565,7 @@ def overview(directory,actor):
         result=row["result"]
         if state=="completed":
             try:
-                if _verify(directory,row)!=result:
+                if buyer_plan._canonical(_verify(directory,row))!=buyer_plan._canonical(result):
                     raise buyer.BuyerError("output changed")
             except (OSError,ValueError,RuntimeError,KeyError,TypeError,AttributeError):
                 state="invalid"

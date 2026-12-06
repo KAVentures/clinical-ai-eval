@@ -31,10 +31,14 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import os
 import secrets
+import stat
+import tempfile
 from pathlib import Path
 
 from .util import stable_hash_text, utc_now_iso
+from .oversight_atomic_publish import publish_bytes
 
 SECRET_FILE = "run_secret.key"          # git-ignored; never leaves the workspace
 PACKET_FIELDS = ("run_id", "manifest_hash", "reviewer_id", "reviewer_role",
@@ -49,16 +53,61 @@ def _secret_path(workspace: Path) -> Path:
     return Path(workspace) / SECRET_FILE
 
 
-def ensure_run_secret(workspace: Path) -> bytes:
-    """Create the per-run signing secret once; reuse it thereafter."""
-    p = _secret_path(workspace)
-    if not p.exists():
-        p.write_text(secrets.token_hex(32))
+MAX_SECRET_BYTES=1024
+MAX_PACKET_BYTES=64*1024
+
+
+def _identity(info):
+    return (info.st_dev,info.st_ino,info.st_mode,info.st_nlink,
+            info.st_size,info.st_mtime_ns,info.st_ctime_ns)
+
+
+def _read_regular(path,maximum):
+    """Bound and pin the opened regular file to its directory entry."""
+    try:
+        initial=path.lstat()
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise PacketError("review evidence file unavailable") from exc
+    if (not stat.S_ISREG(initial.st_mode) or initial.st_nlink!=1
+            or not 1<=initial.st_size<=maximum):
+        raise PacketError("invalid bounded review evidence file")
+    try:
+        fd=os.open(str(path),os.O_RDONLY|getattr(os,"O_NOFOLLOW",0)
+                   |getattr(os,"O_NONBLOCK",0)|getattr(os,"O_BINARY",0))
         try:
-            p.chmod(0o600)
-        except OSError:
+            stream=os.fdopen(fd,"rb")
+        except BaseException:
+            os.close(fd)
+            raise
+        with stream:
+            if _identity(os.fstat(stream.fileno()))!=_identity(initial):
+                raise PacketError("review evidence file changed during open")
+            raw=stream.read(maximum+1)
+            if (len(raw)!=initial.st_size or len(raw)>maximum
+                    or _identity(os.fstat(stream.fileno()))!=_identity(initial)
+                    or _identity(path.lstat())!=_identity(initial)):
+                raise PacketError("review evidence file changed during read")
+        return raw
+    except OSError as exc:
+        raise PacketError("review evidence file unavailable") from exc
+
+
+def ensure_run_secret(workspace: Path) -> bytes:
+    """Create one private signing key, never overwrite another issuer's key."""
+    p=_secret_path(workspace)
+    # The exclusive publisher prevents replacement. A concurrent reader
+    # encountering an in-progress hard-link publication fails closed.
+    if not p.exists() and not p.is_symlink():
+        try:
+            publish_bytes(p,secrets.token_hex(32).encode("ascii"),prefix=".run-key-")
+        except FileExistsError:
             pass
-    return p.read_text().strip().encode()
+    raw=_read_regular(p,MAX_SECRET_BYTES)
+    if raw is None:
+        raise PacketError("review evidence file unavailable")
+    return raw
 
 
 def _sign(secret: bytes, payload: dict) -> str:
@@ -92,8 +141,13 @@ def read_run_secret(workspace) -> bytes | None:
     evidence package: `ensure_run_secret()` would mint a fresh key and then fail
     every signature against it, turning "the key is missing" into "the packets are
     forged" while silently writing to the package under audit."""
-    p = _secret_path(Path(workspace))
-    return p.read_bytes() if p.exists() else None
+    return _read_regular(_secret_path(Path(workspace)),MAX_SECRET_BYTES)
+
+
+def _missing_key_problem():
+    return (f"no {SECRET_FILE} in this workspace, so packet signatures cannot be "
+            "checked. Refusing to create one: verification must not modify the "
+            "package it is verifying.")
 
 
 def verify_packet(workspace, packet: dict, expected_run_id: str,
@@ -107,6 +161,21 @@ def verify_packet(workspace, packet: dict, expected_run_id: str,
     if missing:
         return [f"review packet is missing field(s) {missing}"]
 
+    if (set(packet)!=set(PACKET_FIELDS)|{"signature"}
+            or type(packet["synthetic"]) is not bool
+            or any(not isinstance(packet[k],str) for k in PACKET_FIELDS if k!="synthetic")
+            or not isinstance(packet["signature"],str)):
+        # A malformed complete packet remains invalid, but the missing-key
+        # diagnostic is independently important to a read-only verifier.
+        problems.append("review packet has invalid signed field types or unexpected fields")
+        try:
+            secret=read_run_secret(workspace)
+        except PacketError:
+            return problems+["run signing key cannot be read safely"]
+        if secret is None:
+            problems.append(_missing_key_problem())
+        return problems
+
     # --- F6: bind the packet to the reviewer it is being used FOR -----------
     # The signature covers `reviewer_id`, so a packet cannot be edited — but
     # nothing checked that the packet handed in alongside reviewer X's CSV was
@@ -117,13 +186,14 @@ def verify_packet(workspace, packet: dict, expected_run_id: str,
             f"used for {expected_reviewer_id!r}: a validly signed packet for a "
             f"DIFFERENT reviewer is not evidence about this one")
 
-    secret = read_run_secret(workspace)
+    try:
+        secret=read_run_secret(workspace)
+    except PacketError:
+        return problems+["run signing key cannot be read safely"]
     if secret is None:
-        return problems + [
-            f"no {SECRET_FILE} in this workspace, so packet signatures cannot be "
-            f"checked. Refusing to create one: verification must not modify the "
-            f"package it is verifying."]
-    if not hmac.compare_digest(_sign(secret, packet), str(packet["signature"])):
+        return problems+[_missing_key_problem()]
+    if (len(packet["signature"])!=64 or not packet["signature"].isascii()
+            or not hmac.compare_digest(_sign(secret,packet),packet["signature"])):
         problems.append(
             f"packet {packet.get('packet_id')!r} signature does not verify — it was edited, "
             f"issued for another run, or hand-authored. Note this ALSO fires when the "
@@ -153,13 +223,60 @@ def _safe_reviewer_id(reviewer_id: str) -> str:
 
 
 def write_packet(workspace, packet: dict) -> Path:
-    ws = Path(workspace) / "review_packets"
-    ws.mkdir(parents=True, exist_ok=True)
-    p = ws / f"{_safe_reviewer_id(packet['reviewer_id'])}.packet.json"
-    p.write_text(json.dumps(packet, indent=2))
+    """Atomically replace a packet when a trusted issuer explicitly reissues it."""
+    ws=Path(workspace)/"review_packets"
+    if ws.is_symlink():
+        raise PacketError("unsafe review packet directory")
+    ws.mkdir(mode=0o700,parents=True,exist_ok=True)
+    p=ws/f"{_safe_reviewer_id(packet['reviewer_id'])}.packet.json"
+    raw=json.dumps(packet,indent=2,allow_nan=False).encode("utf-8")
+    if len(raw)>MAX_PACKET_BYTES or p.is_symlink():
+        raise PacketError("invalid bounded review packet")
+    fd,name=tempfile.mkstemp(prefix=".review-packet-",dir=ws)
+    tmp=Path(name)
+    try:
+        try:
+            stream=os.fdopen(fd,"wb")
+        except BaseException:
+            os.close(fd)
+            raise
+        with stream:
+            if stream.write(raw)!=len(raw):
+                raise PacketError("incomplete review packet write")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp,p)
+    finally:
+        tmp.unlink(missing_ok=True)
     return p
 
 
+def _unique_pairs(pairs):
+    result={}
+    for key,value in pairs:
+        if key in result:
+            raise ValueError("duplicate packet field")
+        result[key]=value
+    return result
+
+
+def _reject_constant(_):
+    raise ValueError("nonfinite packet value")
+
+
 def load_packet(workspace, reviewer_id: str) -> dict | None:
-    p = Path(workspace) / "review_packets" / f"{_safe_reviewer_id(reviewer_id)}.packet.json"
-    return json.loads(p.read_text()) if p.exists() else None
+    ws=Path(workspace)/"review_packets"
+    if ws.is_symlink():
+        raise PacketError("unsafe review packet directory")
+    p=ws/f"{_safe_reviewer_id(reviewer_id)}.packet.json"
+    raw=_read_regular(p,MAX_PACKET_BYTES)
+    if raw is None:
+        return None
+    try:
+        packet=json.loads(raw.decode("utf-8"),object_pairs_hook=_unique_pairs,
+                          parse_constant=_reject_constant)
+        if not isinstance(packet,dict):
+            raise ValueError("invalid packet object")
+        return packet
+    except (ValueError,TypeError,RecursionError) as exc:
+        raise PacketError("invalid stored review packet") from exc

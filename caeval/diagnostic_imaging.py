@@ -7,6 +7,7 @@ de-identification, provenance or an actual model invocation.
 import argparse
 import hashlib
 import json
+import math
 import re
 import secrets
 from pathlib import Path
@@ -301,12 +302,10 @@ def verify(doc, expected_digest=None):
             "expected_digest_matched": expected_digest is not None, "decision_grade": False}
 
 
-def _read(path):
-    p = Path(path)
-    _require(p.is_file() and not p.is_symlink(), "regular local JSON file required")
-    with p.open("rb") as f:
-        raw = f.read(MAX_FILE + 1)
-    _require(len(raw) <= MAX_FILE, "JSON file exceeds size limit")
+def _decode(raw,maximum=None):
+    if maximum is None:
+        maximum=MAX_FILE
+    _require(isinstance(raw,bytes) and 1<=len(raw)<=maximum,"JSON evidence exceeds storage bounds")
     def pairs(items):
         result = {}
         for key, value in items:
@@ -315,7 +314,17 @@ def _read(path):
         return result
     def constant(_):
         raise ValueError("nonfinite JSON value")
-    return json.loads(raw, object_pairs_hook=pairs, parse_constant=constant)
+    def finite(value):
+        result=float(value)
+        _require(math.isfinite(result),"nonfinite JSON value")
+        return result
+    return json.loads(raw.decode("utf-8"),object_pairs_hook=pairs,parse_constant=constant,
+                      parse_float=finite)
+
+
+def _read(path):
+    from . import buyer_research
+    return _decode(buyer_research._bounded_read(Path(path),max_bytes=MAX_FILE))
 
 
 def configure(parser):

@@ -1,5 +1,6 @@
 """Audited hospital gate-review lifecycle, separate from clinical authorization."""
 import json
+from . import institution_governance_storage as store
 from . import hospital_referral as h, diagnostic_imaging as d
 from . import institution_access as access, unified_assessment as u
 
@@ -27,17 +28,12 @@ def _schema(conn):
 
 def _inventory(conn):
     u._inventory(conn)
-    for table,event,keys in (
-        ("hospital_referral_policies",POLICY,("id","digest")),
-        ("hospital_referral_snapshots",SNAPSHOT,("policy","digest")),
-        ("hospital_referral_ratings",RATING,("policy","gate","digest")),
-        ("hospital_referral_decisions",DECISION,("policy","digest"))):
-        rows=conn.execute("SELECT audit_seq,actor,"+",".join(keys)+" FROM "+table).fetchall()
-        expected={(r["audit_seq"],r["actor"],":".join(r[k] for k in keys)) for r in rows}
-        actual={(r["seq"],r["actor"],r["object_id"]) for r in conn.execute(
-            "SELECT seq,actor,object_id FROM audit WHERE action=? AND outcome='ok'",(event,))}
-        if len(expected)!=len(rows) or expected!=actual:
-            raise access.AccessDenied("hospital policy audit inventory mismatch")
+    for table,event,keys,maximum in (
+        ("hospital_referral_policies",POLICY,("id","digest"),MAX_POLICIES),
+        ("hospital_referral_snapshots",SNAPSHOT,("policy","digest"),MAX_POLICIES),
+        ("hospital_referral_ratings",RATING,("policy","gate","digest"),MAX_POLICIES*h.MAX_GATES),
+        ("hospital_referral_decisions",DECISION,("policy","digest"),MAX_POLICIES)):
+        store.inventory(conn,table,event,keys,maximum)
 
 
 def _policy_preview(directory,conn,spec):
@@ -81,20 +77,19 @@ def freeze(directory,actor,spec,approval,*,confirmed=False):
         if conn.execute("SELECT count(*) FROM hospital_referral_policies").fetchone()[0]>=MAX_POLICIES:
             raise access.AccessDenied("policy limit reached")
         ident=spec["policy_id"]
-        seq=u._audit(conn,actor,POLICY,ident+":"+approval)
-        conn.execute("INSERT INTO hospital_referral_policies VALUES(?,?,?,?,?,?,?)",
-                     (ident,spec["programme_id"],spec["vendor_id"],json.dumps(p),approval,actor["user_id"],seq))
+        seq=store.audit(conn,actor,POLICY,ident+":"+approval)
+        store.insert(conn,"hospital_referral_policies",(ident,spec["programme_id"],spec["vendor_id"],json.dumps(p),approval,actor["user_id"],seq))
         return ident
 
 
 def _get(conn,ident):
     d._require(d._token(ident),"invalid policy ID")
-    row=conn.execute("SELECT * FROM hospital_referral_policies WHERE id=?",(ident,)).fetchone()
+    row=store.single(conn,"hospital_referral_policies",ident)
     if not row:
         raise access.AccessDenied("unknown policy")
-    p=json.loads(row["payload"])
+    p=store.payload(row["payload"])
     programme,pseq=u._read(conn,row["programme"])
-    if (h.policy(programme,p["spec"])!=p or p["digest"]!=row["digest"]
+    if (d._digest(h.policy(programme,p["spec"]))!=d._digest(p) or p["digest"]!=row["digest"]
             or p["spec"]["policy_id"]!=ident or p["spec"]["vendor_id"]!=row["vendor"]
             or row["audit_seq"]<=pseq):
         raise access.AccessDenied("hospital policy binding mismatch")
@@ -103,7 +98,7 @@ def _get(conn,ident):
                             (row["programme"],req["id"])).fetchone()
         if linked and linked["audit_seq"]<=row["audit_seq"]:
             raise access.AccessDenied("policy registered after source association")
-    snaprow=conn.execute("SELECT * FROM hospital_referral_snapshots WHERE policy=?",(ident,)).fetchone()
+    snaprow=store.single(conn,"hospital_referral_snapshots",ident)
     ratings=[]
     decision=None
     if not snaprow:
@@ -111,25 +106,25 @@ def _get(conn,ident):
                 "SELECT 1 FROM hospital_referral_decisions WHERE policy=?",(ident,)).fetchone():
             raise access.AccessDenied("review without snapshot")
         return p,None,None,ratings,decision
-    payload=json.loads(snaprow["payload"])
+    payload=store.payload(snaprow["payload"])
     d._keys(payload,"coverage snapshot")
     coverage,snap=payload["coverage"],payload["snapshot"]
     u.verify_export(u._package(coverage))
-    if (coverage["programme"]!=programme or h.snapshot(p,coverage)!=snap
+    if (d._digest(coverage["programme"])!=d._digest(programme) or d._digest(h.snapshot(p,coverage))!=d._digest(snap)
             or snaprow["digest"]!=d._digest(payload) or snaprow["audit_seq"]<=row["audit_seq"]):
         raise access.AccessDenied("review snapshot integrity mismatch")
     last=snaprow["audit_seq"]
-    for r in conn.execute("SELECT * FROM hospital_referral_ratings WHERE policy=? ORDER BY gate",(ident,)):
-        doc=json.loads(r["payload"])
-        if (h.rating(p,snap,r["actor"],doc["rating"])!=doc or doc["digest"]!=r["digest"]
+    for r in sorted(store.rows(conn,"hospital_referral_ratings",h.MAX_GATES,value=ident),key=lambda r:r["gate"]):
+        doc=store.payload(r["payload"])
+        if (d._digest(h.rating(p,snap,r["actor"],doc["rating"]))!=d._digest(doc) or doc["digest"]!=r["digest"]
                 or doc["rating"]["gate_id"]!=r["gate"] or r["audit_seq"]<=snaprow["audit_seq"]):
             raise access.AccessDenied("gate review binding mismatch")
         ratings.append(doc)
         last=max(last,r["audit_seq"])
-    dec=conn.execute("SELECT * FROM hospital_referral_decisions WHERE policy=?",(ident,)).fetchone()
+    dec=store.single(conn,"hospital_referral_decisions",ident)
     if dec:
-        decision=json.loads(dec["payload"])
-        if (h.disposition(p,snap,ratings,decision["disposition"],decision["rationale"])!=decision
+        decision=store.payload(dec["payload"])
+        if (d._digest(h.disposition(p,snap,ratings,decision["disposition"],decision["rationale"]))!=d._digest(decision)
                 or decision["digest"]!=dec["digest"] or dec["audit_seq"]<=last):
             raise access.AccessDenied("hospital disposition integrity mismatch")
     return p,coverage,snap,ratings,decision
@@ -170,9 +165,8 @@ def start_review(directory,actor,ident,approval,*,confirmed=False):
         p=_snapshot_preview(directory,conn,actor,ident)
         if p["approval"]!=approval:
             raise access.AccessDenied("review snapshot changed since preview")
-        seq=u._audit(conn,actor,SNAPSHOT,ident+":"+approval)
-        conn.execute("INSERT INTO hospital_referral_snapshots VALUES(?,?,?,?,?)",
-                     (ident,json.dumps(p["payload"]),approval,actor["user_id"],seq))
+        seq=store.audit(conn,actor,SNAPSHOT,ident+":"+approval)
+        store.insert(conn,"hospital_referral_snapshots",(ident,json.dumps(p["payload"]),approval,actor["user_id"],seq))
         return approval
 
 
@@ -206,14 +200,13 @@ def submit(directory,actor,ident,doc,*,confirmed=False):
         gate=doc["gate_id"]
         if any(x["rating"]["gate_id"]==gate for x in ratings):
             raise access.AccessDenied("gate rating already locked")
-        seq=u._audit(conn,actor,RATING,ident+":"+gate+":"+r["digest"])
-        conn.execute("INSERT INTO hospital_referral_ratings VALUES(?,?,?,?,?,?)",
-                     (ident,gate,json.dumps(r),r["digest"],actor["user_id"],seq))
+        seq=store.audit(conn,actor,RATING,ident+":"+gate+":"+r["digest"])
+        store.insert(conn,"hospital_referral_ratings",(ident,gate,json.dumps(r),r["digest"],actor["user_id"],seq))
         return r["digest"]
 
 
 def _current(directory,conn,actor,p,snap):
-    return bool(snap and h.snapshot(p,_live(directory,conn,actor,p))==snap)
+    return bool(snap and d._digest(h.snapshot(p,_live(directory,conn,actor,p)))==d._digest(snap))
 
 
 def _coverage(directory,conn,actor,p,snap,ratings,decision):
@@ -292,9 +285,8 @@ def decide(directory,actor,ident,kind,rationale,approval,*,confirmed=False):
         doc=_decision_preview(directory,conn,actor,ident,kind,rationale)
         if doc["digest"]!=approval:
             raise access.AccessDenied("review or disposition changed since approval")
-        seq=u._audit(conn,actor,DECISION,ident+":"+approval)
-        conn.execute("INSERT INTO hospital_referral_decisions VALUES(?,?,?,?,?)",
-                     (ident,json.dumps(doc),approval,actor["user_id"],seq))
+        seq=store.audit(conn,actor,DECISION,ident+":"+approval)
+        store.insert(conn,"hospital_referral_decisions",(ident,json.dumps(doc),approval,actor["user_id"],seq))
         return approval
 
 
@@ -310,5 +302,5 @@ def export(directory,actor,ident,approval,*,confirmed=False):
         if not decision or decision["digest"]!=approval:
             raise access.AccessDenied("exact locked disposition required")
         doc=h.package(coverage["programme"],coverage,p,snap,ratings,decision)
-        u._audit(conn,actor,"hospital-referral-evidence-exported",ident+":"+doc["digest"])
+        store.audit(conn,actor,"hospital-referral-evidence-exported",ident+":"+doc["digest"])
         return doc

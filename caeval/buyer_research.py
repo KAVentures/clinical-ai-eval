@@ -8,6 +8,8 @@ visible. This is not an authentication boundary for a multi-user deployment.
 from __future__ import annotations
 
 import json
+import os
+import stat
 from pathlib import Path
 
 from . import buyer_agent as buyer, capabilities, manifest
@@ -15,6 +17,48 @@ from . import buyer_agent as buyer, capabilities, manifest
 MAX_RUNS = 200
 MAX_FILES = 3000
 MAX_BYTES = 128 * 1024 * 1024
+
+
+def _file_identity(info):
+    return (info.st_dev,info.st_ino,info.st_mode,info.st_size,
+            info.st_mtime_ns,info.st_ctime_ns,info.st_nlink)
+
+
+def _bounded_read(path: Path, *, max_bytes=None) -> bytes:
+    """Read one stable, bounded regular file from a trusted local package.
+
+    Nonblocking open prevents a path replaced with a FIFO from blocking
+    verification. Descriptor and name checks detect replacement or mutation.
+    This does not isolate a malicious administrator or mutable ancestors.
+    """
+    maximum=MAX_BYTES if max_bytes is None else max_bytes
+    if type(maximum) is not int or maximum<0 or maximum>MAX_BYTES:
+        raise buyer.BuyerError("invalid research artifact byte limit")
+    try:
+        initial=path.lstat()
+        if not stat.S_ISREG(initial.st_mode) or initial.st_size>maximum:
+            raise buyer.BuyerError("invalid bounded research artifact")
+        flags=(os.O_RDONLY|getattr(os,"O_NOFOLLOW",0)
+               |getattr(os,"O_NONBLOCK",0)|getattr(os,"O_BINARY",0))
+        fd=os.open(str(path),flags)
+        try:
+            stream=os.fdopen(fd,"rb")
+        except BaseException:
+            os.close(fd)
+            raise
+        with stream:
+            before=os.fstat(stream.fileno())
+            if _file_identity(before)!=_file_identity(initial):
+                raise buyer.BuyerError("research artifact changed during open")
+            raw=stream.read(maximum+1)
+            after=os.fstat(stream.fileno())
+            if (len(raw)!=initial.st_size or len(raw)>maximum
+                    or _file_identity(after)!=_file_identity(initial)
+                    or _file_identity(path.lstat())!=_file_identity(initial)):
+                raise buyer.BuyerError("research artifact changed during read")
+        return raw
+    except OSError as exc:
+        raise buyer.BuyerError("research artifact unavailable") from exc
 
 
 def _safe_tree(path: Path):
@@ -47,7 +91,7 @@ def _preflight(ws: Path):
     manifest is not silently accepted by the browser.
     """
     _safe_tree(ws)
-    obj = json.loads((ws / manifest.MANIFEST_FILE).read_text(encoding="utf-8"))
+    obj = json.loads(_bounded_read(ws / manifest.MANIFEST_FILE).decode("utf-8"))
     if not isinstance(obj, dict) or obj.get("schema") != "assessment_manifest/1":
         raise buyer.BuyerError("unsupported assessment manifest")
     artifacts = obj.get("artifacts")
@@ -107,11 +151,8 @@ def verified_bytes(ws: Path, metadata: dict, key: str) -> bytes:
     if entry.get("path") != relative or not entry.get("present") or not entry.get("sha256"):
         raise buyer.BuyerError("required analysis artifact was absent")
     path = ws / relative
-    if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_BYTES:
-        raise buyer.BuyerError("invalid analysis artifact")
-    with path.open("rb") as handle:
-        raw = handle.read(MAX_BYTES + 1)
-    if len(raw) > MAX_BYTES or manifest.hash_content(raw, path.suffix) != entry["sha256"]:
+    raw=_bounded_read(path)
+    if manifest.hash_content(raw, path.suffix) != entry["sha256"]:
         raise buyer.BuyerError("analysis artifact changed since verification")
     return raw
 

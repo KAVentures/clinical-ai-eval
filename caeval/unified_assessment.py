@@ -8,12 +8,17 @@ import json
 from . import (buyer_plan, buyer_manual as manual, buyer_jobs as jobs,
                institution_access as access, research_buyer_coverage as bridge,
                diagnostic_imaging as d, executors)
+from . import institution_native_storage as native
 
 FREEZE="unified-assessment-programme-frozen"
 LINK="unified-assessment-source-locked"
 MAX_PROGRAMMES=40
 MAX_PLANS=24
 MAX_REQUIREMENTS=80
+_LEDGER=native.Ledger({
+    "unified_assessment_programmes":("id","payload","digest","actor","audit_seq"),
+    "unified_assessment_links":("programme","requirement","source_id","payload","digest","actor","audit_seq"),
+},"unified programme")
 KINDS=("text","conversation","research","imaging","fhir","hl7","image_text","rag","rag_grounding")
 ERRORS=(ValueError,RuntimeError,OSError,KeyError,TypeError,AttributeError,IndexError,StopIteration)
 LIMITATIONS=[
@@ -39,7 +44,7 @@ def _schema(conn):
 def _actor(conn,actor,*roles):
     access.require(actor,*roles)
     row=conn.execute("SELECT role,enabled FROM users WHERE id=?",(actor["user_id"],)).fetchone()
-    if not row or not row["enabled"] or row["role"]!=actor["role"]:
+    if not row or row["enabled"]!=1 or row["role"]!=actor["role"]:
         raise access.AccessDenied("active programme account required")
 
 
@@ -49,15 +54,9 @@ def _audit(conn,actor,action,obj):
 
 
 def _inventory(conn):
-    for table,action,cols in (
-        ("unified_assessment_programmes",FREEZE,("id","digest")),
-        ("unified_assessment_links",LINK,("programme","requirement","digest"))):
-        rows=conn.execute("SELECT audit_seq,actor,"+",".join(cols)+" FROM "+table).fetchall()
-        expected={(r["audit_seq"],r["actor"],":".join(r[k] for k in cols)) for r in rows}
-        actual={(r["seq"],r["actor"],r["object_id"]) for r in conn.execute(
-            "SELECT seq,actor,object_id FROM audit WHERE action=? AND outcome='ok'",(action,))}
-        if len(expected)!=len(rows) or actual!=expected:
-            raise access.AccessDenied("unified programme audit inventory mismatch")
+    _LEDGER.inventory(conn,"unified_assessment_programmes",FREEZE,("id","digest"),MAX_PROGRAMMES)
+    _LEDGER.inventory(conn,"unified_assessment_links",LINK,("programme","requirement","digest"),
+                      MAX_PROGRAMMES*MAX_REQUIREMENTS)
 
 
 def _plan(bp):
@@ -118,14 +117,16 @@ def _material(directory,spec):
 
 def _read(conn,ident):
     d._require(d._token(ident),"invalid programme ID")
-    row=conn.execute("SELECT * FROM unified_assessment_programmes WHERE id=?",(ident,)).fetchone()
+    row=_LEDGER.single(conn,"unified_assessment_programmes",ident)
     if not row:
         raise access.AccessDenied("unknown programme")
-    doc=json.loads(row["payload"])
+    doc=_LEDGER.payload(row["payload"])
+    d._keys(doc,"schema programme_id plans requirements unplanned_canonical_suites decision_grade limitations digest")
     if (doc["schema"]!="unified-assessment-programme/1" or doc["programme_id"]!=ident
-            or doc["decision_grade"] is not False or doc["digest"]!=row["digest"]
+            or doc["decision_grade"] is not False or doc["limitations"]!=LIMITATIONS or doc["digest"]!=row["digest"]
             or d._digest({k:v for k,v in doc.items() if k!="digest"})!=row["digest"]):
         raise access.AccessDenied("programme record changed")
+    _validate_programme_contract(doc)
     return doc,row["audit_seq"]
 
 
@@ -135,7 +136,7 @@ def _spec(doc):
 
 
 def _current(directory,doc):
-    return _material(directory,_spec(doc))==doc
+    return d._digest(_material(directory,_spec(doc)))==d._digest(doc)
 
 
 def preview(directory,actor,spec):
@@ -166,9 +167,9 @@ def freeze(directory,actor,spec,approval,*,confirmed=False):
             raise access.AccessDenied("programme limit")
         if conn.execute("SELECT 1 FROM unified_assessment_programmes WHERE id=?",(ident,)).fetchone():
             raise access.AccessDenied("programme ID already frozen")
-        seq=_audit(conn,actor,FREEZE,ident+":"+doc["digest"])
-        conn.execute("INSERT INTO unified_assessment_programmes VALUES(?,?,?,?,?)",
-                     (ident,json.dumps(doc),doc["digest"],actor["user_id"],seq))
+        seq=native.unified_audit(conn,actor,FREEZE,ident+":"+doc["digest"])
+        _LEDGER.insert(conn,"unified_assessment_programmes",
+                       (ident,json.dumps(doc),doc["digest"],actor["user_id"],seq))
         return ident
 
 
@@ -271,11 +272,10 @@ def _source(directory,conn,actor,req,plan,source_id):
                 "complete_roster":evidence["report"]["roster_complete"]}
     else:
         from . import institution_fhir as fhir, institution_hl7 as hl7, institution_image_text as image
-        module,table={"fhir":(fhir,"synthetic_fhir_reports"),"hl7":(hl7,"synthetic_hl7_reports"),
-                      "image_text":(image,"synthetic_image_text_reports")}[kind]
+        module={"fhir":fhir,"hl7":hl7,"image_text":image}[kind]
         module._schema(conn)
         module._check_inventory(conn)
-        row=conn.execute("SELECT * FROM "+table+" WHERE id=?",(source_id,)).fetchone()
+        row=module._row(conn,source_id)
         if not row:
             raise access.AccessDenied("synthetic source missing")
         doc=module._read(directory,conn,row)
@@ -295,11 +295,15 @@ def _requirement(doc,rid):
 
 
 def _link(conn,doc,seq,rid):
-    row=conn.execute("SELECT * FROM unified_assessment_links WHERE programme=? AND requirement=?",
-                     (doc["programme_id"],rid)).fetchone()
+    row=_LEDGER.single(conn,"unified_assessment_links",doc["programme_id"],secondary=("requirement",rid))
     if not row:
         return None
-    payload=json.loads(row["payload"])
+    payload=_LEDGER.payload(row["payload"])
+    d._keys(payload,"programme_digest requirement_id source association decision_grade")
+    req,_=_requirement(doc,rid)
+    _validate_source_contract(req,payload["source"])
+    if payload["association"]!="administrative_source_binding" or payload["decision_grade"] is not False:
+        raise access.AccessDenied("invalid programme association authority")
     if (payload["programme_digest"]!=doc["digest"] or payload["requirement_id"]!=rid
             or payload["source"]["source_id"]!=row["source_id"] or row["audit_seq"]<=seq
             or d._digest(payload)!=row["digest"]):
@@ -340,9 +344,9 @@ def lock(directory,actor,ident,rid,source_id,approval,*,confirmed=False):
         p=_preview_link(directory,conn,actor,ident,rid,source_id)
         if p["approval_digest"]!=approval:
             raise access.AccessDenied("source differs from approved preview")
-        seq=_audit(conn,actor,LINK,ident+":"+rid+":"+approval)
-        conn.execute("INSERT INTO unified_assessment_links VALUES(?,?,?,?,?,?,?)",
-                     (ident,rid,source_id,json.dumps(p["binding"]),approval,actor["user_id"],seq))
+        seq=native.unified_audit(conn,actor,LINK,ident+":"+rid+":"+approval)
+        _LEDGER.insert(conn,"unified_assessment_links",
+                       (ident,rid,source_id,json.dumps(p["binding"]),approval,actor["user_id"],seq))
         return approval
 
 
@@ -365,7 +369,7 @@ def _status(directory,conn,actor,ident):
             source=link["source"]
             if current:
                 try:
-                    state="source_available" if _source(directory,conn,actor,req,plan,source["source_id"])==source else "source_changed"
+                    state="source_available" if d._digest(_source(directory,conn,actor,req,plan,source["source_id"]))==d._digest(source) else "source_changed"
                 except ERRORS:
                     state="source_unavailable"
         rows.append({"requirement":req,"vendor_id":plan["vendor_id"],"target":plan["target"],
@@ -426,7 +430,7 @@ def export(directory,actor,ident,approval,*,confirmed=False):
         doc=_package(_status(directory,conn,actor,ident))
         if doc["digest"]!=approval:
             raise access.AccessDenied("programme coverage changed since approval")
-        _audit(conn,actor,"unified-assessment-coverage-exported",ident+":"+doc["digest"])
+        native.unified_audit(conn,actor,"unified-assessment-coverage-exported",ident+":"+doc["digest"])
         return doc
 
 
@@ -437,6 +441,26 @@ def export_preview(directory,actor,ident):
         _actor(conn,actor,"admin")
         _inventory(conn)
         return _package(_status(directory,conn,actor,ident))
+
+
+def _validate_programme_contract(p):
+    from . import unified_coverage_contract as contract
+    contract.validate_programme(p,kinds=KINDS,executor_for=executors.executor_for,
+        executors={"text":executors.GENERIC_PAIRED_TEXT,"conversation":executors.PATIENT_EPISODE,"rag":executors.RAG_TRACE},
+        max_plans=MAX_PLANS,max_requirements=MAX_REQUIREMENTS)
+
+
+def _validate_source_contract(req,source):
+    from . import unified_coverage_contract as contract
+    required="kind source_id anchor evidence_digest mode claim scope"
+    if req["kind"]=="imaging":
+        required+=" reference_digest transport_receipt_digest complete_roster"
+    if req["kind"]=="rag_grounding" and isinstance(source,dict) and "collection_receipt_digest" in source:
+        required+=" collection_receipt_digest"
+    d._keys(source,required)
+    d._require(source["kind"]==req["kind"] and d._hex(source["anchor"]) and d._hex(source["evidence_digest"])
+               and isinstance(source["source_id"],str),"invalid locked source")
+    contract.validate_source(req["kind"],source)
 
 
 def verify_export(package,expected_digest=None):
@@ -453,10 +477,7 @@ def verify_export(package,expected_digest=None):
     d._require(p["schema"]=="unified-assessment-programme/1" and p["decision_grade"] is False
                and p["limitations"]==LIMITATIONS and d._digest({k:v for k,v in p.items() if k!="digest"})==p["digest"],
                "programme content digest mismatch")
-    from . import unified_coverage_contract as contract
-    contract.validate_programme(p,kinds=KINDS,executor_for=executors.executor_for,
-        executors={"text":executors.GENERIC_PAIRED_TEXT,"conversation":executors.PATIENT_EPISODE,"rag":executors.RAG_TRACE},
-        max_plans=MAX_PLANS,max_requirements=MAX_REQUIREMENTS)
+    _validate_programme_contract(p)
     reqs,rows=p["requirements"],c["requirements"]
     d._require(isinstance(reqs,list) and isinstance(rows,list) and 1<=len(reqs)==len(rows)<=MAX_REQUIREMENTS,
                "coverage requirement inventory mismatch")
@@ -475,15 +496,8 @@ def verify_export(package,expected_digest=None):
         if source is None:
             d._require(row["state"] in ("unlinked","stale_plan"),"missing source metadata")
         else:
-            required="kind source_id anchor evidence_digest mode claim scope"
-            if req["kind"]=="imaging":
-                required+=" reference_digest transport_receipt_digest complete_roster"
-            if req["kind"]=="rag_grounding" and "collection_receipt_digest" in source:
-                required+=" collection_receipt_digest"
-            d._keys(source,required)
-            d._require(source["kind"]==req["kind"] and d._hex(source["anchor"]) and d._hex(source["evidence_digest"])
-                       and isinstance(source["source_id"],str) and row["state"]!="unlinked","invalid locked source")
-            contract.validate_source(req["kind"],source)
+            _validate_source_contract(req,source)
+            d._require(row["state"]!="unlinked","invalid locked source")
     d._require(c["all_planned_sources_available"] is all(r["state"]=="source_available" for r in rows),
                "coverage completeness mismatch")
     return {"status":"COVERAGE_STRUCTURE_VERIFIED","digest":package["digest"],

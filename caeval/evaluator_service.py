@@ -14,6 +14,7 @@ from wsgiref.simple_server import make_server, WSGIRequestHandler
 
 from . import (institution_access as access, buyer_plan, buyer_manual as manual,
                buyer_assessment as assessment, buyer_jobs as jobs, agent_grants)
+from . import institution_worker_write as writes
 
 MAX_TTL=86400
 MAX_REQUESTS=200
@@ -140,10 +141,15 @@ def issue(directory,owner,assessment_id,ttl,*,confirmed=False):
         assessment.check(directory,assessment_id,conn=conn)
         if conn.execute("SELECT count(*) FROM evaluator_service_grants").fetchone()[0]>=MAX_GRANTS:
             _fail()
-        conn.execute("INSERT INTO evaluator_service_grants VALUES(?,?,?,?,?,0)",
-                     (gid,_hash(token),owner,assessment_id,expires))
-        row=conn.execute("SELECT * FROM evaluator_service_grants WHERE id=?",(gid,)).fetchone()
-        access._audit(conn,"local-admin","evaluator-service-grant-issued",_grant_event(row))
+        expected={"id":gid,"token_hash":_hash(token),"owner":owner,
+                  "assessment_id":assessment_id,"expires":expires,"revoked":0}
+        def verify():
+            saved=conn.execute("SELECT * FROM evaluator_service_grants WHERE id=?",(gid,)).fetchone()
+            return saved is not None and dict(saved)==expected
+        writes.one(conn,"INSERT INTO evaluator_service_grants VALUES(?,?,?,?,?,0)",
+                   (gid,expected["token_hash"],owner,assessment_id,expires),verify,
+                   label="evaluator service grant issuance")
+        writes.audit(conn,"local-admin","evaluator-service-grant-issued",_grant_event(expected))
     return {"grant_id":gid,"token":token,"assessment_id":assessment_id,"expires":expires}
 
 
@@ -155,9 +161,17 @@ def revoke(directory,gid,*,actor=None):
         conn.execute("BEGIN IMMEDIATE")
         if actor is not None:
             _admin(conn,actor)
-        if conn.execute("UPDATE evaluator_service_grants SET revoked=1 WHERE id=? AND revoked=0",(gid,)).rowcount!=1:
+        before=conn.execute("SELECT * FROM evaluator_service_grants WHERE id=?",(gid,)).fetchone()
+        if before is None or before["revoked"]!=0:
             _fail()
-        access._audit(conn,actor["user_id"] if actor is not None else "local-admin","evaluator-service-grant-revoked",gid)
+        expected={**dict(before),"revoked":1}
+        def verify():
+            after=conn.execute("SELECT * FROM evaluator_service_grants WHERE id=?",(gid,)).fetchone()
+            return after is not None and dict(after)==expected
+        writes.one(conn,"UPDATE evaluator_service_grants SET revoked=1 WHERE id=? AND revoked=0",
+                   (gid,),verify,label="evaluator service grant revocation")
+        writes.audit(conn,actor["user_id"] if actor is not None else "local-admin",
+                     "evaluator-service-grant-revoked",gid)
 
 
 def _grant(conn,token):
@@ -201,10 +215,16 @@ def submit(directory,token,key):
         if conn.execute("SELECT count(*) FROM evaluator_service_requests").fetchone()[0]>=MAX_REQUESTS:
             _fail()
         rid=secrets.token_hex(16)
-        conn.execute("INSERT INTO evaluator_service_requests VALUES(?,?,?,?,NULL,?)",
-                     (rid,grant["id"],key,grant["assessment_id"],int(time.time())))
-        row=conn.execute("SELECT * FROM evaluator_service_requests WHERE id=?",(rid,)).fetchone()
-        access._audit(conn,grant["owner"],"evaluator-service-requested",_request_event(row))
+        created=int(time.time())
+        expected={"id":rid,"grant_id":grant["id"],"idempotency_key":key,
+                  "assessment_id":grant["assessment_id"],"job_id":None,"created":created}
+        def verify():
+            saved=conn.execute("SELECT * FROM evaluator_service_requests WHERE id=?",(rid,)).fetchone()
+            return saved is not None and dict(saved)==expected
+        writes.one(conn,"INSERT INTO evaluator_service_requests VALUES(?,?,?,?,NULL,?)",
+                   (rid,grant["id"],key,grant["assessment_id"],created),verify,
+                   label="evaluator service request")
+        writes.audit(conn,grant["owner"],"evaluator-service-requested",_request_event(expected))
         return _summary(_request(conn,grant["id"],rid))
 
 
@@ -276,6 +296,22 @@ def _active_request(conn,rid):
     return row
 
 
+def _persist_link(conn,row,jid,actor,action):
+    """Bind the exact native request, not the extra joined grant columns."""
+    rid=row["id"]
+    before=conn.execute("SELECT * FROM evaluator_service_requests WHERE id=?",(rid,)).fetchone()
+    if before is None or before["job_id"] is not None or any(before[k]!=row[k] for k in before.keys()):
+        _fail()
+    expected={**dict(before),"job_id":jid}
+    def verify():
+        after=conn.execute("SELECT * FROM evaluator_service_requests WHERE id=?",(rid,)).fetchone()
+        return after is not None and dict(after)==expected
+    writes.one(conn,"UPDATE evaluator_service_requests SET job_id=? WHERE id=? AND job_id IS NULL",
+               (jid,rid),verify,label="evaluator service job link")
+    writes.audit(conn,actor["user_id"] if actor is not None else "local-admin",action,_link_event(before,jid))
+    _check_link(conn,expected)
+
+
 def approve_queue(directory,rid,*,confirmed=False,actor=None):
     """Create one canonical queue entry after explicit local approval.
 
@@ -299,9 +335,7 @@ def approve_queue(directory,rid,*,confirmed=False,actor=None):
         job=jobs.enqueue(directory,row["assessment_id"],service_request=rid,conn=conn)
         if job["id"]!=jid or job["assessment_id"]!=row["assessment_id"] or job["status"]!="queued":
             _fail()
-        conn.execute("UPDATE evaluator_service_requests SET job_id=? WHERE id=?",(jid,rid))
-        access._audit(conn,actor["user_id"] if actor is not None else "local-admin",
-                      "evaluator-service-queue-approved",_link_event(row,jid))
+        _persist_link(conn,row,jid,actor,"evaluator-service-queue-approved")
         return {"request_id":rid,"job_id":jid,"status":"queued","decision_grade":False}
 
 
@@ -351,8 +385,7 @@ def link(directory,rid,job_id,*,confirmed=False,actor=None):
         if existing and existing["id"]!=rid:
             _fail()
         if row["job_id"] is None:
-            conn.execute("UPDATE evaluator_service_requests SET job_id=? WHERE id=?",(job_id,rid))
-            access._audit(conn,actor["user_id"] if actor is not None else "local-admin","evaluator-service-job-linked",_link_event(row,job_id))
+            _persist_link(conn,row,job_id,actor,"evaluator-service-job-linked")
     return {"request_id":rid,"job_id":job_id,"status":"linked","decision_grade":False}
 
 
@@ -386,7 +419,7 @@ def status(directory,token,rid):
             _fail()
         if row["job_id"] is not None and row["job_id"].startswith("job-service-"):
             _queue_approval(conn,row["job_id"],row["assessment_id"])
-        access._audit(conn,grant["owner"],"evaluator-service-status-read",rid)
+        writes.audit(conn,grant["owner"],"evaluator-service-status-read",rid)
     return result
 
 

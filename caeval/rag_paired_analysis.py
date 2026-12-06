@@ -40,7 +40,7 @@ def protocol(plan,spec):
 
 
 def _verify_protocol(plan,analysis_plan):
-    d._require(protocol(plan,analysis_plan["parameters"])==analysis_plan,"analysis plan differs from frozen protocol")
+    d._require(d._digest(protocol(plan,analysis_plan["parameters"]))==d._digest(analysis_plan),"analysis plan differs from frozen protocol")
 
 
 def _grounded(plan,q,row,reviewers):
@@ -176,7 +176,7 @@ def analyse(evidence,analysis_plan):
 
 def verify(evidence,result,expected_digest=None):
     rebuilt=analyse(evidence,result["analysis_plan"])
-    d._require(rebuilt==result and (expected_digest is None or expected_digest==rebuilt["digest"]),
+    d._require(d._digest(rebuilt)==d._digest(result) and (expected_digest is None or expected_digest==rebuilt["digest"]),
                "paired analysis replay mismatch")
     return {"status":"REPLAY_VERIFIED","digest":rebuilt["digest"],"expected_digest_matched":expected_digest is not None,
             "prospective_timing_independently_verified":False,"decision_grade":False}

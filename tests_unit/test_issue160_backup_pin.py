@@ -123,6 +123,25 @@ def test_changed_protected_checkpoint_never_publishes_restore(prepared,monkeypat
     assert backup.check(dest,expected_backup_id=report["backup_id"])==report
 
 
+def test_late_protected_checkpoint_change_also_refuses_restore(prepared,monkeypatch):
+    _,dest,report,restored=prepared
+    original=backup._sqlite_check
+    calls=[]
+    def altered(root):
+        checkpoint=original(root)
+        if root.name==".restore-staging":
+            calls.append(root)
+            if len(calls)>=2:
+                return {"synthetic":"changed"}
+        return checkpoint
+    monkeypatch.setattr(backup,"_sqlite_check",altered)
+    with pytest.raises(buyer.BuyerError,match="checkpoint changed"):
+        backup.restore(dest,restored,services_stopped=True,expected_backup_id=report["backup_id"])
+    assert len(calls)>=2
+    assert not restored.exists()
+    assert backup.check(dest,expected_backup_id=report["backup_id"])==report
+
+
 def test_create_checks_its_own_original_manifest_id(tmp_path,monkeypatch):
     root=tmp_path/"workspace"
     buyer.init(root,"Synthetic hospital","Review","ED","SE")

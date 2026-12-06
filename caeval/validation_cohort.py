@@ -10,6 +10,7 @@ from . import (buyer_plan as plans,buyer_manual as manual,buyer_jobs as jobs,
                institution_access as access,institution_setup as setup,
                formal_review as formal,manifest,pipeline,review_calibration,
                buyer_assessment as assessment,adjudicate,buyer_connector as connector)
+from . import institution_worker_write as writes
 
 EVENT="validation-cohort-frozen"
 LINK="validation-cohort-job-linked"
@@ -49,12 +50,12 @@ def _schema(c):
 def _actor(c,actor,*roles):
     access.require(actor,*roles)
     u=c.execute("SELECT role,enabled FROM users WHERE id=?",(actor["user_id"],)).fetchone()
-    if not u or not u["enabled"] or u["role"]!=actor["role"]:
+    if not u or u["enabled"]!=1 or u["role"]!=actor["role"]:
         raise access.AccessDenied("active validation account required")
 
 
 def _event(c,action,prefix,expected=None):
-    rows=c.execute("SELECT seq,actor,object_id FROM audit WHERE action=? AND outcome='ok' AND substr(object_id,1,?)=?",
+    rows=c.execute("SELECT seq,actor,object_id FROM audit WHERE action=? AND outcome='ok' AND substr(object_id,1,?)=? LIMIT 2",
                    (action,len(prefix),prefix)).fetchall()
     if expected is None:
         if rows:raise access.AccessDenied("audited validation record missing")
@@ -63,8 +64,29 @@ def _event(c,action,prefix,expected=None):
 
 
 def _write_audit(c,actor,action,obj):
-    access._audit(c,actor,action,obj)
-    return c.execute("SELECT last_insert_rowid()").fetchone()[0]
+    return writes.audit(c,actor,action,obj)
+
+
+# Internal fixed table and column inventory; never accept an SQL identifier
+# from a request. Native schema and historical audit objects remain unchanged.
+_INSERTS={
+    "validation_cohorts":("id","payload","digest","audit_seq"),
+    "validation_cohort_reservations":("cohort","job","assessment_id","audit_seq"),
+    "validation_cohort_jobs":("cohort","job","manifest","audit_seq"),
+    "validation_cohort_reviews":("cohort","reviewer","payload","digest","audit_seq"),
+    "validation_cohort_attestations":("cohort","reviewer","digest","audit_seq"),
+}
+
+
+def _insert(c,table,values):
+    columns=_INSERTS[table]
+    expected=tuple(values)
+    def verify():
+        row=c.execute("SELECT "+",".join(columns)+" FROM "+table+" WHERE audit_seq=?",
+                      (expected[-1],)).fetchone()
+        return row is not None and tuple(row)==expected
+    writes.one(c,"INSERT INTO "+table+"("+",".join(columns)+") VALUES("+",".join("?" for _ in columns)+")",
+               expected,verify,label="validation cohort "+table.removeprefix("validation_cohort").strip("_"))
 
 
 def _material(directory,plan_id,pack_id,family,reviewers,validity_reviewer,*,panel_id,connector_id=None):
@@ -72,13 +94,18 @@ def _material(directory,plan_id,pack_id,family,reviewers,validity_reviewer,*,pan
     if family not in exchange["family_ids"]:
         raise buyer.BuyerError("choose a runnable canonical text family")
     reviewers,validity_reviewer=formal._roster(reviewers,validity_reviewer)
-    cases,_=manual._pack(directory,pack_id)
+    cases,descriptor=manual._pack(directory,pack_id)
+    if (descriptor["content_hash"]!=exchange["pack_content_hash"]
+            or descriptor.get("review_status")!=exchange["pack_review_status_recorded"]):
+        raise buyer.BuyerError("case pack changed during prospective cohort capture")
     rows=pipeline.generate_responses(lambda _: "(placeholder)",pipeline.load_family(family),cases)
     ids=sorted(r["cell_id"] for r in rows if r["kind"]=="variant")
     if not 1<=len(ids)<=MAX_ITEMS or len(ids)!=len(set(ids)):
         raise buyer.BuyerError("invalid or oversized full variant cohort")
-    if set(r["cell_id"] for r in rows)!={k for k,v in exchange["slots"].items() if family in v["families"]}:
-        raise buyer.BuyerError("generated family differs from exchange")
+    expected={k:v["prompt"] for k,v in exchange["slots"].items() if family in v["families"]}
+    actual={r["cell_id"]:r["input_text"] for r in rows}
+    if len(actual)!=len(rows) or plans._canonical(actual)!=plans._canonical(expected):
+        raise buyer.BuyerError("generated family prompts differ from exchange")
     raw,panel=assessment._panel(directory,panel_id)
     definitions={rel:manifest.hash_file(manifest.definition_file(rel))
                  for rel in (*manifest.DEFINITION_SOURCES,*manifest.EXECUTOR_DEFINITION_SOURCES["generic_paired_text"])}
@@ -103,14 +130,34 @@ def _material(directory,plan_id,pack_id,family,reviewers,validity_reviewer,*,pan
     return d
 
 
+# Reject oversized TEXT and malformed BLOB storage before materializing
+# the payload in Python. Keep the existing manual exchange byte ceiling.
+_PAYLOAD="""CASE WHEN typeof(payload)='text'
+    AND length(CAST(payload AS BLOB)) BETWEEN 1 AND ?
+    THEN CAST(payload AS BLOB) END AS payload"""
+
+
+def _decode_payload(raw):
+    try:
+        if not isinstance(raw,bytes):
+            raise ValueError("invalid cohort payload storage")
+        value=manual._parse(raw)
+        if not isinstance(value,dict):
+            raise ValueError("invalid cohort payload object")
+        return value
+    except (ValueError,TypeError,RecursionError) as exc:
+        raise access.AccessDenied("invalid or oversized cohort payload") from exc
+
+
 def _read(c,ident):
     manual._identifier(ident,digest=True)
-    r=c.execute("SELECT * FROM validation_cohorts WHERE id=?",(ident,)).fetchone()
+    r=c.execute("SELECT id,digest,audit_seq,"+_PAYLOAD+" FROM validation_cohorts WHERE id=?",
+                (manual.MAX_REQUEST_BYTES,ident)).fetchone()
     if not r:
         _event(c,EVENT,ident+":")
         return None
-    d=manual._parse(r["payload"].encode())
-    if d["id"]!=ident or plans._digest(d)!=r["digest"]:
+    d=_decode_payload(r["payload"])
+    if d.get("id")!=ident or plans._digest(d)!=r["digest"]:
         raise access.AccessDenied("cohort content changed")
     _event(c,EVENT,ident+":",(r["audit_seq"],r["digest"]))
     return d
@@ -156,8 +203,7 @@ def freeze(directory,actor,plan_id,pack_id,family,reviewers,validity_reviewer,di
         if c.execute("SELECT count(*) FROM validation_cohorts").fetchone()[0]>=MAX_COHORTS:
             raise access.AccessDenied("cohort limit reached")
         seq=_write_audit(c,actor["user_id"],EVENT,d["id"]+":"+digest)
-        c.execute("INSERT INTO validation_cohorts VALUES(?,?,?,?)",
-                  (d["id"],json.dumps(d),digest,seq))
+        _insert(c,"validation_cohorts",(d["id"],json.dumps(d),digest,seq))
         return d["id"]
 
 
@@ -167,7 +213,7 @@ def _collection_id(d):
 
 def _collection_event(c,d,action,*,required=True):
     prefix=d["id"]+":"
-    rows=c.execute("SELECT seq,actor,object_id FROM audit WHERE action=? AND outcome='ok' AND substr(object_id,1,?)=?",
+    rows=c.execute("SELECT seq,actor,object_id FROM audit WHERE action=? AND outcome='ok' AND substr(object_id,1,?)=? LIMIT 2",
                    (action,len(prefix),prefix)).fetchall()
     if len(rows)>1 or (required and not rows):
         raise access.AccessDenied("missing or ambiguous collection audit")
@@ -240,6 +286,22 @@ def claim_collection(directory,identifier,binding_hash):
         _write_audit(c,"local-worker",START,d["id"]+":"+binding_hash)
 
 
+def require_active_collection(directory,identifier,binding_hash):
+    """Check the durable single-attempt authority before another transmission."""
+    with access.db(directory) as c:
+        _schema(c)
+        c.execute("BEGIN")
+        d=_by_collection(c,identifier)
+        approved=_collection_event(c,d,COLLECT)
+        if (approved!=binding_hash or approved!=d["collection_binding_hash"]
+                or _collection_event(c,d,START)!=approved
+                or _collection_event(c,d,SEALED,required=False) is not None):
+            raise access.AccessDenied("active prospective collection authority required")
+        row=_collection_status(directory,c,d)
+        if not row or row["state"]!="running":
+            raise access.AccessDenied("running reserved collection required")
+
+
 def seal_collection(directory,identifier,receipt):
     """Bind the exact response receipt before it becomes eligible for scoring."""
     with access.db(directory) as c:
@@ -250,16 +312,11 @@ def seal_collection(directory,identifier,receipt):
         row=_collection_status(directory,c,d)
         if not row or row["state"]!="running":
             raise access.AccessDenied("running reserved collection required")
-        sub=manual.submission_status(directory,receipt["submission_id"])
-        n=d["collection_binding"]["n_expected"]
-        if (sub["exchange_id"]!=d["exchange_id"] or sub["n_expected"]!=n
-                or sub["n_provided"]!=receipt["n_provided"] or receipt["n_expected"]!=n
-                or any(type(receipt[k]) is not int for k in ("n_expected","n_provided","n_attempted","n_failed"))
-                or not 0<=receipt["n_provided"]<=receipt["n_attempted"]<=n
-                or receipt["n_attempted"]!=receipt["n_provided"]+receipt["n_failed"]):
-            raise access.AccessDenied("collection receipt inventory mismatch")
-        if (_collection_event(c,d,START)!=approved or receipt["binding_hash"]!=approved
-                or plans._digest({k:v for k,v in receipt.items() if k!="receipt_hash"})!=receipt["receipt_hash"]):
+        try:
+            connector._verify_receipt(directory,d["collection_binding"],approved,receipt)
+        except (ValueError,TypeError,KeyError,RuntimeError,OSError) as exc:
+            raise access.AccessDenied("collection receipt inventory or binding mismatch") from exc
+        if _collection_event(c,d,START)!=approved:
             raise access.AccessDenied("receipt differs from reserved attempt")
         if _collection_event(c,d,SEALED,required=False) is not None:
             raise access.AccessDenied("receipt already sealed")
@@ -337,7 +394,7 @@ def reserve(directory,actor,ident,assessment_id,*,confirmed=False):
             raise access.AccessDenied("source already linked")
         row=jobs.enqueue(directory,assessment_id,cohort_job=jid,conn=c)
         seq=_write_audit(c,actor["user_id"],RESERVE,ident+":"+plans._digest([jid,assessment_id]))
-        c.execute("INSERT INTO validation_cohort_reservations VALUES(?,?,?,?)",(ident,jid,assessment_id,seq))
+        _insert(c,"validation_cohort_reservations",(ident,jid,assessment_id,seq))
         return row
 
 
@@ -427,7 +484,7 @@ def attach(directory,actor,ident,job_id,*,confirmed=False):
             if (prior["job"],prior["manifest"])!=(job_id,digest):raise access.AccessDenied("cannot replace validation source")
         else:
             seq=_write_audit(c,actor["user_id"],LINK,ident+":"+plans._digest([job_id,digest]))
-            c.execute("INSERT INTO validation_cohort_jobs VALUES(?,?,?,?)",(ident,job_id,digest,seq))
+            _insert(c,"validation_cohort_jobs",(ident,job_id,digest,seq))
         return digest
 
 
@@ -481,7 +538,9 @@ def _answers(req,rows):
     expected={r["slot"] for r in req["items"]}
     seen=set()
     for r in rows:
-        if not isinstance(r,dict) or set(r)!={"slot",*fields} or r["slot"] not in expected or r["slot"] in seen or any(r[k] not in allowed for k in fields):
+        if (not isinstance(r,dict) or set(r)!={"slot",*fields}
+                or not isinstance(r["slot"],str) or r["slot"] not in expected or r["slot"] in seen
+                or any(not isinstance(r[k],str) or r[k] not in allowed for k in fields)):
             raise access.AccessDenied("invalid review answer")
         seen.add(r["slot"])
     return sorted(rows,key=lambda r:r["slot"])
@@ -489,13 +548,17 @@ def _answers(req,rows):
 
 def _review(c,d,link,responses,rid):
     prefix=d["id"]+":"+rid+":"
-    r=c.execute("SELECT * FROM validation_cohort_reviews WHERE cohort=? AND reviewer=?",(d["id"],rid)).fetchone()
+    r=c.execute("SELECT cohort,reviewer,digest,audit_seq,"+_PAYLOAD+
+                " FROM validation_cohort_reviews WHERE cohort=? AND reviewer=?",
+                (manual.MAX_REQUEST_BYTES,d["id"],rid)).fetchone()
     if not r:
         _event(c,SUBMIT,prefix)
         return None
-    payload=manual._parse(r["payload"].encode())
+    payload=_decode_payload(r["payload"])
     req,_=_packet(d,link,responses,rid)
-    if (payload["request_digest"]!=plans._digest(req) or payload["answers"]!=_answers(req,payload["answers"]) or plans._digest(payload)!=r["digest"]):
+    if (set(payload)!={"request_digest","answers"} or payload["request_digest"]!=plans._digest(req)
+            or plans._canonical(payload["answers"])!=plans._canonical(_answers(req,payload["answers"]))
+            or plans._digest(payload)!=r["digest"]):
         raise access.AccessDenied("review binding changed")
     _event(c,SUBMIT,prefix,(r["audit_seq"],r["digest"],rid))
     return payload,r["digest"]
@@ -520,7 +583,7 @@ def submit(directory,actor,ident,request_digest,answers,*,confirmed=False):
             if prior!=(payload,digest):raise access.AccessDenied("cannot replace locked review")
         else:
             seq=_write_audit(c,rid,SUBMIT,ident+":"+rid+":"+digest)
-            c.execute("INSERT INTO validation_cohort_reviews VALUES(?,?,?,?,?)",(ident,rid,json.dumps(payload),digest,seq))
+            _insert(c,"validation_cohort_reviews",(ident,rid,json.dumps(payload),digest,seq))
         return digest
 
 
@@ -542,7 +605,7 @@ def attest(directory,actor,ident,rid,digest,*,confirmed=False):
         else:
             _event(c,ATTEST,prefix)
             seq=_write_audit(c,actor["user_id"],ATTEST,prefix+digest)
-            c.execute("INSERT INTO validation_cohort_attestations VALUES(?,?,?,?)",(ident,rid,digest,seq))
+            _insert(c,"validation_cohort_attestations",(ident,rid,digest,seq))
 
 
 def inventory(directory,actor):
@@ -584,6 +647,7 @@ def inventory(directory,actor):
 def _analyze(directory,actor,ident,*,portable=False):
     with access.db(directory) as c:
         _schema(c)
+        c.execute("BEGIN IMMEDIATE" if portable else "BEGIN")
         _actor(c,actor,"admin")
         d,link,responses,results,panel=_context(directory,c,ident)
         labels={}

@@ -42,6 +42,107 @@ class ConnectorTests(unittest.TestCase):
         with self.assertRaises(buyer.BuyerError):
             connector.execute(self.root,row["id"],row["binding_hash"],"operator")
 
+    def test_queue_creation_and_cancellation_are_exact_transactions(self):
+        for timing,body in (
+            ("BEFORE","SELECT RAISE(IGNORE);"),
+            ("AFTER","UPDATE collections SET binding_hash='changed' WHERE id=NEW.id;"),
+        ):
+            with self.subTest(timing=timing):
+                with connector._db(self.root) as conn:
+                    conn.execute("CREATE TRIGGER fixture_fault "+timing+
+                                 " INSERT ON collections BEGIN "+body+" END")
+                with self.assertRaisesRegex(buyer.BuyerError,"queue reservation"):
+                    self.queue()
+                with connector._db(self.root) as conn:
+                    self.assertEqual(conn.execute("SELECT count(*) FROM collections").fetchone()[0],0)
+                    conn.execute("DROP TRIGGER fixture_fault")
+        row=self.queue()
+        with connector._db(self.root) as conn:
+            conn.execute("""CREATE TRIGGER fixture_fault AFTER UPDATE OF state ON collections
+              WHEN NEW.state='cancelled'
+              BEGIN UPDATE collections SET receipt='changed' WHERE id=NEW.id; END""")
+        with self.assertRaisesRegex(buyer.BuyerError,"queue transition"):
+            connector.cancel(self.root,row["id"])
+        self.assertEqual(connector.status(self.root,row["id"]),row)
+        with connector._db(self.root) as conn:
+            conn.execute("DROP TRIGGER fixture_fault")
+        self.assertEqual(connector.cancel(self.root,row["id"])["state"],"cancelled")
+
+    def test_duplicate_binding_fields_are_refused_before_network_calls(self):
+        row=self.queue()
+        with connector._db(self.root) as conn:
+            raw=conn.execute("SELECT binding FROM collections WHERE id=?",(row["id"],)).fetchone()[0]
+            modified=raw[:-1]+', "exchange_id": "'+self.exchange+'"}'
+            self.assertEqual(json.loads(raw),json.loads(modified))
+            conn.execute("UPDATE collections SET binding=? WHERE id=?",(modified,row["id"]))
+        with patch.object(connector,"_call") as call:
+            with self.assertRaises(buyer.BuyerError):
+                connector.execute(self.root,row["id"],row["binding_hash"],"operator")
+            call.assert_not_called()
+
+    def test_suppressed_or_modified_collection_claim_never_calls_candidate(self):
+        for body in ("SELECT RAISE(IGNORE);",
+                     "UPDATE collections SET binding_hash='changed' WHERE id=NEW.id;",
+                     "UPDATE collections SET state='queued' WHERE id=NEW.id;"):
+            with self.subTest(body=body):
+                row=self.queue()
+                timing="BEFORE" if "IGNORE" in body else "AFTER"
+                with connector._db(self.root) as conn:
+                    conn.execute("CREATE TRIGGER claim_fault "+timing+
+                                 " UPDATE OF state ON collections WHEN NEW.state='running' BEGIN "+body+" END")
+                with patch.object(connector,"_call") as call:
+                    with self.assertRaisesRegex(buyer.BuyerError,"queue transition"):
+                        connector.execute(self.root,row["id"],row["binding_hash"],"operator")
+                    call.assert_not_called()
+                self.assertEqual(connector.status(self.root,row["id"]),row)
+                with connector._db(self.root) as conn:
+                    conn.execute("DROP TRIGGER claim_fault")
+
+    def test_changed_claim_after_first_call_stops_further_calls_and_handoff(self):
+        row=self.queue()
+
+        def change(*args):
+            with connector._db(self.root) as conn:
+                conn.execute("UPDATE collections SET started_at='changed' WHERE id=?",(row["id"],))
+            return "Synthetic answer"
+
+        with patch.object(connector,"_call",side_effect=change) as call, \
+             patch.object(manual,"import_response") as handoff:
+            with self.assertRaisesRegex(buyer.BuyerError,"running queue claim"):
+                connector.execute(self.root,row["id"],row["binding_hash"],"operator")
+            call.assert_called_once()
+            handoff.assert_not_called()
+            with self.assertRaises(buyer.BuyerError):
+                connector.execute(self.root,row["id"],row["binding_hash"],"operator")
+            call.assert_called_once()
+        self.assertEqual(connector.status(self.root,row["id"])["state"],"running")
+
+    def test_changed_claim_by_approval_callback_stops_first_call(self):
+        row=self.queue()
+
+        def change():
+            with connector._db(self.root) as conn:
+                conn.execute("UPDATE collections SET started_at='changed' WHERE id=?",(row["id"],))
+
+        with patch.object(connector,"_call") as call:
+            with self.assertRaisesRegex(buyer.BuyerError,"running queue claim"):
+                connector.execute(self.root,row["id"],row["binding_hash"],"operator",before_call=change)
+            call.assert_not_called()
+
+    def test_suppressed_terminal_write_prevents_retry_after_candidate_calls(self):
+        row=self.queue()
+        with connector._db(self.root) as conn:
+            conn.execute("""CREATE TRIGGER finish_fault BEFORE UPDATE OF state ON collections
+              WHEN NEW.state!='running' BEGIN SELECT RAISE(IGNORE); END""")
+        with patch.object(connector,"_call",return_value="Synthetic answer") as call:
+            with self.assertRaisesRegex(buyer.BuyerError,"queue transition"):
+                connector.execute(self.root,row["id"],row["binding_hash"],"operator")
+            self.assertEqual(call.call_count,2)
+            with self.assertRaises(buyer.BuyerError):
+                connector.execute(self.root,row["id"],row["binding_hash"],"operator")
+            self.assertEqual(call.call_count,2)
+        self.assertEqual(connector.status(self.root,row["id"])["state"],"running")
+
     def test_complete_collection_uses_canonical_manual_handoff(self):
         row=self.queue()
         with patch.object(connector,"_call",side_effect=["Answer one","Answer two"]) as call:
@@ -100,6 +201,43 @@ class ConnectorTests(unittest.TestCase):
         self.file.write_text(json.dumps({**cfg,"protocol":"unknown"}))
         with self.assertRaises(buyer.BuyerError):
             self.queue()
+
+    def test_rehashed_receipt_cannot_change_counts_or_authority(self):
+        from caeval import buyer_plan
+        row=self.queue()
+        with patch.object(connector,"_call",return_value="Answer"):
+            completed=connector.execute(self.root,row["id"],row["binding_hash"],"operator")
+        original=completed["receipt"]
+        for changes in ({"n_expected":3},{"n_provided":2.0},{"n_attempted":3},
+                        {"n_failed":-1},{"n_failed":1},{"n_failed":False},
+                        {"decision_grade":0},{"decision_grade":True},
+                        {"operator":"different"},{"source":"independent_validation"},
+                        {"schema":"unknown"},{"extra":"unexpected"}):
+            with self.subTest(changes=changes):
+                receipt={**original,**changes}
+                receipt.pop("receipt_hash")
+                receipt["receipt_hash"]=buyer_plan._digest(receipt)
+                with connector._db(self.root) as db:
+                    db.execute("UPDATE collections SET receipt=? WHERE id=?",
+                               (json.dumps(receipt),row["id"]))
+                self.assertEqual(connector.status(self.root,row["id"])["state"],"invalid")
+        with connector._db(self.root) as db:
+            db.execute("UPDATE collections SET receipt=? WHERE id=?",(json.dumps(original),row["id"]))
+        self.assertEqual(connector.status(self.root,row["id"]),completed)
+
+    def test_custom_json_reply_rejects_duplicate_fields_and_nonfinite_numbers(self):
+        from unittest.mock import MagicMock
+        reply=MagicMock()
+        response=reply.__enter__.return_value
+        with patch.object(connector.urllib.request,"build_opener") as build:
+            build.return_value.open.return_value=reply
+            for raw in (b'{"answer":"one","answer":"two"}',
+                        b'{"answer":"one","unused":1e999}'):
+                response.read.return_value=raw
+                with self.assertRaises(buyer.BuyerError):
+                    connector._call(self.cfg,"Synthetic case",{})
+            response.read.return_value=b'{"answer":"one"}'
+            self.assertEqual(connector._call(self.cfg,"Synthetic case",{}),"one")
 
     def test_redirect_refused_and_receipt_tamper_detected(self):
         with self.assertRaises(adapters.AdapterError):

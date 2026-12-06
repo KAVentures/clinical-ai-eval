@@ -15,7 +15,7 @@ from pathlib import Path
 from . import (buyer_agent as buyer, buyer_plan, buyer_manual as manual,
                institution_access as access, institution_committee as committee,
                experimental_evidence as evidence, research_program as programs,
-               buyer_research, manifest)
+               buyer_research, manifest, institution_worker_write as writes)
 
 SCHEMA = "portable-committee-dossier/1"
 MAX_SELECTED = 16
@@ -58,11 +58,7 @@ def encode(doc):
 
 
 def load(path):
-    p=Path(path)
-    if p.is_symlink() or not p.is_file():
-        _fail("regular dossier file required")
-    with p.open("rb") as f:
-        return manual._parse(f.read(LIMIT+1))
+    return manual._parse(buyer_research._bounded_read(Path(path),max_bytes=LIMIT))
 
 
 def _snapshot(saved):
@@ -71,18 +67,19 @@ def _snapshot(saved):
             _hash(saved["snapshot_id"])!=_digest(saved["payload"])):
         _fail("frozen snapshot integrity mismatch")
     payload=saved["payload"]
-    if (payload.get("schema")!="institution-committee-evidence/1" or
+    if (not isinstance(payload,dict) or payload.get("schema")!="institution-committee-evidence/1" or
             payload.get("decision_grade") is not False):
         _fail("unsupported or promoted committee snapshot")
     dispositions=saved["dispositions"]
-    if not isinstance(dispositions,list):
+    if not isinstance(dispositions,list) or len(dispositions)>committee.MAX_DISPOSITIONS:
         _fail("invalid dispositions")
     ids=set()
     for row in dispositions:
         _strict(row,("id","snapshot_id","actor","disposition","rationale","created_at"))
         if (row["snapshot_id"]!=saved["snapshot_id"] or
                 row["disposition"] not in committee.DISPOSITIONS or
-                not isinstance(row["rationale"],str) or not row["rationale"].strip() or
+                not isinstance(row["rationale"],str) or not row["rationale"].strip()
+                or len(row["rationale"])>4000 or row["rationale"]!=row["rationale"].strip() or
                 not isinstance(row["actor"],str) or not row["actor"] or
                 not isinstance(row["created_at"],str) or not row["created_at"] or
                 _hash(row["id"])!=_digest({k:row[k] for k in ("snapshot_id","actor","disposition","rationale")}) or
@@ -196,9 +193,10 @@ def _document(directory,eid,ref):
     if (any(row[k]!=ref[k] for k in ("vendor_id","kind","sha256")) or
             buyer._verify_document(root,row)!="intact"):
         _fail("selected original document changed")
+    if (root/"evidence").is_symlink():
+        _fail("selected evidence directory changed")
     p=root/"evidence"/_hash(ref["sha256"])
-    with p.open("rb") as f:
-        raw=f.read(min(LIMIT,buyer.MAX_DOCUMENT_BYTES)+1)
+    raw=buyer_research._bounded_read(p,max_bytes=min(LIMIT,buyer.MAX_DOCUMENT_BYTES))
     if len(raw)>LIMIT or hashlib.sha256(raw).hexdigest()!=ref["sha256"]:
         _fail("selected document exceeds limit or changed during export")
     return base64.b64encode(raw).decode("ascii")
@@ -245,10 +243,13 @@ def export(directory,actor,identifier,documents=None,research=None,*,confirmed=F
     # The exact portable object is verified before release.
     verify(result)
     with access.db(directory) as conn:
+        conn.execute("BEGIN IMMEDIATE")
         committee._actor(conn,actor)
         if docs or reports:
             access.require(actor,"admin")
-        access._audit(conn,actor["user_id"],"portable-committee-dossier-exported",result["digest"])
+        if buyer_plan._canonical(committee._snapshot_material(conn,identifier))!=buyer_plan._canonical((saved["payload"],saved["dispositions"])):
+            raise access.AccessDenied("committee snapshot changed before export")
+        writes.audit(conn,actor["user_id"],"portable-committee-dossier-exported",result["digest"])
     return result
 
 
@@ -288,7 +289,7 @@ def verify(doc,*,expected_digest=None,canonical_packages=()):
     if expected_digest is not None and not hmac.compare_digest(digest,_hash(expected_digest)):
         _fail("dossier differs from independently communicated digest")
     inventory=choices(doc["snapshot"])
-    if doc["inventory"]!=inventory:
+    if buyer_plan._canonical(doc["inventory"])!=buyer_plan._canonical(inventory):
         _fail("attachment inventory differs from frozen snapshot")
     attached=doc["attachments"]
     _strict(attached,("documents","experimental_reports"))

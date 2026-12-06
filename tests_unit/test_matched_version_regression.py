@@ -107,6 +107,31 @@ class MatchedRegressionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 m.protocol("rag_grounding",a,p,settings("reference_hit"))
 
+    def test_successor_plan_and_comparison_replay_are_type_exact(self):
+        for kind,pair,endpoint in (("imaging",image_pair,"resolved_accuracy"),
+                                   ("rag_grounding",rag_pair,"reference_hit")):
+            with self.subTest(kind=kind):
+                old,new=pair()
+                params=settings(endpoint)
+                protocol=m.protocol(kind,old,new["plan"],params)
+                result=m.analyse(old,new,protocol)
+                changed=copy.deepcopy(new["plan"])
+                changed["decision_grade"]=0
+                with self.assertRaises(ValueError):
+                    m.protocol(kind,old,changed,params)
+                changed=copy.deepcopy(protocol)
+                changed["decision_grade"]=0
+                self.assertEqual(changed,protocol)
+                with self.assertRaises(ValueError):
+                    m.analyse(old,new,changed)
+                for field in ("decision_grade","deployment_authorized","inference_performed"):
+                    altered=copy.deepcopy(result)
+                    altered[field]=0
+                    self.assertEqual(altered,result)
+                    with self.assertRaises(ValueError):
+                        m.verify(old,new,altered,result["digest"])
+                self.assertTrue(m.verify(old,new,result,result["digest"])["expected_digest_matched"])
+
     def test_unknown_gate_and_exact_margin_equality(self):
         a,b=image_pair()
         p=m.protocol("imaging",a,b["plan"],settings(max_unknown_bp=1000))
@@ -184,6 +209,35 @@ class InstitutionalRegressionTests(unittest.TestCase):
             conn.execute("DELETE FROM matched_version_regressions")
         with self.assertRaises(access.AccessDenied):
             service.overview(self.root,admin)
+
+    def test_registration_faults_do_not_create_authority_and_payload_is_strict(self):
+        a,b=self.prepare()
+        admin=self.actors["admin"]
+        p=service.preview(self.root,admin,"imaging",a,b,settings())
+        for clause in (
+            "BEFORE INSERT ON matched_version_regressions BEGIN SELECT RAISE(IGNORE);",
+            "BEFORE INSERT ON audit WHEN NEW.action='"+service.EVENT+"' BEGIN SELECT RAISE(IGNORE);",
+        ):
+            with self.subTest(clause=clause):
+                with access.db(self.root) as db:
+                    db.execute("CREATE TRIGGER fixture_fault "+clause+" END")
+                with self.assertRaises(access.AccessDenied):
+                    service.freeze(self.root,admin,"imaging",a,b,settings(),p["digest"],confirmed=True)
+                with access.db(self.root) as db:
+                    self.assertEqual(db.execute("SELECT count(*) FROM matched_version_regressions").fetchone()[0],0)
+                    self.assertEqual(db.execute("SELECT count(*) FROM audit WHERE action=?",(service.EVENT,)).fetchone()[0],0)
+                    db.execute("DROP TRIGGER fixture_fault")
+        ident=service.freeze(self.root,admin,"imaging",a,b,settings(),p["digest"],confirmed=True)
+        with access.db(self.root) as db:
+            raw=db.execute("SELECT payload FROM matched_version_regressions").fetchone()[0]
+            modified=raw[:-1]+',"digest":'+json.dumps(ident)+"}"
+            self.assertEqual(json.loads(raw),json.loads(modified))
+            db.execute("UPDATE matched_version_regressions SET payload=?",(modified,))
+        with self.assertRaises(access.AccessDenied):
+            service.detail(self.root,admin,ident)
+        with access.db(self.root) as db:
+            db.execute("UPDATE matched_version_regressions SET payload=?",(raw,))
+        self.assertEqual(service.detail(self.root,admin,ident)["coverage"]["state"],"registered")
 
     def test_exposure_before_registration_refused(self):
         a,b=self.prepare()

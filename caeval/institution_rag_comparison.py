@@ -1,5 +1,6 @@
 """Optional prospectively frozen within-study RAG comparison protocol."""
 import json
+from . import institution_rag_storage as store
 from . import rag_paired_analysis as analysis, diagnostic_imaging as d
 from . import institution_access as access, unified_assessment as u
 
@@ -14,12 +15,8 @@ def schema(conn):
 
 
 def inventory(conn):
-    rows=conn.execute("SELECT * FROM rag_paired_analysis_plans").fetchall()
-    expected={(r["audit_seq"],r["actor"],r["study"]+":"+r["digest"]) for r in rows}
-    actual={(r["seq"],r["actor"],r["object_id"]) for r in conn.execute(
-        "SELECT seq,actor,object_id FROM audit WHERE action=? AND outcome='ok'",(EVENT,))}
-    if len(expected)!=len(rows) or expected!=actual:
-        raise access.AccessDenied("paired analysis audit inventory mismatch")
+    from . import institution_rag_grounding as studies
+    store.inventory(conn,"rag_paired_analysis_plans",EVENT,("study","digest"),studies.MAX_STUDIES)
 
 
 def _first_exposure(conn,ident):
@@ -34,10 +31,11 @@ def _first_exposure(conn,ident):
 
 def check(conn,plan):
     ident=plan["spec"]["study_id"]
-    row=conn.execute("SELECT * FROM rag_paired_analysis_plans WHERE study=?",(ident,)).fetchone()
-    if not row:
+    rows=store.rows(conn,"rag_paired_analysis_plans",ident,1)
+    if not rows:
         return None
-    doc=json.loads(row["payload"])
+    row=rows[0]
+    doc=store.payload(row["payload"])
     analysis._verify_protocol(plan,doc)
     study=conn.execute("SELECT audit_seq FROM rag_grounding_studies WHERE id=?",(ident,)).fetchone()
     first=_first_exposure(conn,ident)
@@ -78,9 +76,8 @@ def freeze(directory,actor,ident,spec,approval,*,confirmed=False):
         doc=_preview(conn,plan,spec)
         if doc["digest"]!=approval:
             raise access.AccessDenied("paired analysis differs from approval")
-        seq=u._audit(conn,actor,EVENT,ident+":"+approval)
-        conn.execute("INSERT INTO rag_paired_analysis_plans VALUES(?,?,?,?,?)",
-                     (ident,json.dumps(doc),approval,actor["user_id"],seq))
+        seq=store.audit(conn,actor,EVENT,ident+":"+approval)
+        store.insert(conn,"rag_paired_analysis_plans",(ident,json.dumps(doc),approval,actor["user_id"],seq))
         return approval
 
 
@@ -126,5 +123,5 @@ def export(directory,actor,ident,approval,*,confirmed=False):
         doc=analysis.analyse(evidence,p)
         if doc["digest"]!=approval:
             raise access.AccessDenied("paired analysis differs from approved export")
-        u._audit(conn,actor,"rag-paired-analysis-exported",ident+":"+approval)
+        store.audit(conn,actor,"rag-paired-analysis-exported",ident+":"+approval)
         return doc

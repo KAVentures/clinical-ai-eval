@@ -6,6 +6,7 @@ private study plan are needed. Local transport is not execution attestation.
 import json
 import os
 import secrets
+import stat
 import time
 import urllib.request
 from pathlib import Path
@@ -154,8 +155,18 @@ def _post(cfg,req):
     return validate_response(req,buyer_manual._parse(raw))
 
 
-def preview(ex,cfg):
+def _inputs(ex,cfg):
+    # Snapshot caller-owned objects before approval and throughout collection.
+    # A transport adapter must not be able to mutate a later approved request.
+    ex=d._decode(_wire(ex),MAX_EXCHANGE)
+    cfg=d._decode(_wire(cfg),4096)
     _config(cfg)
+    _exchange(ex)
+    return ex,cfg
+
+
+def preview(ex,cfg):
+    ex,cfg=_inputs(ex,cfg)
     cases=_exchange(ex)
     entries=[]
     for case in cases:
@@ -167,12 +178,45 @@ def preview(ex,cfg):
 
 
 def _write_once(path,doc):
-    # Trusted, private directory only. No overwrite, including after an
-    # interrupted write. Sync before any network call that depends on it.
-    with path.open("xb") as f:
-        f.write(_wire(doc))
-        f.flush()
-        os.fsync(f.fileno())
+    # The exclusive journal directory persists on interruption; publication
+    # failure never permits a retry of the same exchange. Each record is
+    # complete or absent, and the shared publisher syncs its directory.
+    from . import oversight_atomic_publish as publication
+    publication.publish_bytes(path,_wire(doc),prefix=".rag-unpublished-")
+
+
+def _directory_identity(path):
+    info=path.lstat()
+    d._require(stat.S_ISDIR(info.st_mode),"collection journal directory changed")
+    return info.st_dev,info.st_ino
+
+
+def _verify_journal(path,identity,expected):
+    """Check all durable records before another request or receipt release.
+
+    The record inventory is small (at most two records per approved case,
+    plus approval and receipt). Detect ordinary local mutation; this is
+    not isolation against an administrator or a compromised transport.
+    """
+    from . import buyer_research
+    d._require(_directory_identity(path)==identity,"collection journal identity changed")
+    actual=set()
+    for entry in path.iterdir():
+        actual.add(entry.name)
+        d._require(entry.name in expected,"collection journal inventory changed")
+    d._require(actual==set(expected),"collection journal inventory changed")
+    for name,raw in expected.items():
+        d._require(buyer_research._bounded_read(path/name,max_bytes=len(raw))==raw,
+                   "collection journal record changed")
+    d._require(_directory_identity(path)==identity,"collection journal identity changed")
+
+
+def _checkpoint(path,identity,expected,name,doc):
+    d._require(name not in expected,"collection journal record already registered")
+    raw=_wire(doc)
+    _write_once(path/name,doc)
+    expected[name]=raw
+    _verify_journal(path,identity,expected)
 
 
 def _sync_dir(path):
@@ -209,9 +253,13 @@ def _budget(ex,rows):
 
 def collect(ex,cfg,approval,journal_root,*,confirmed=False):
     d._require(confirmed is True,"explicit authorized corpus transmission required")
+    ex,cfg=_inputs(ex,cfg)
     binding=preview(ex,cfg)
     d._require(binding["digest"]==approval,"collection differs from approval")
     path=_journal(journal_root,binding)
+    identity=_directory_identity(path)
+    expected={"approval.json":_wire(binding)}
+    _verify_journal(path,identity,expected)
     cases=_exchange(ex)
     rows=[]
     events=[]
@@ -227,10 +275,10 @@ def collect(ex,cfg,approval,journal_root,*,confirmed=False):
             nonce=secrets.token_hex(16)
             req=request(ex,case,nonce)
             event.update(request_id=nonce,request_digest=d._digest(req),state="failed")
-            _write_once(path/("%03d-intent.json"%i),event)
-            _sync_dir(path)
+            _checkpoint(path,identity,expected,"%03d-intent.json"%i,event)
             try:
-                reply=_post(cfg,req)
+                reply=_post(dict(cfg),d._decode(_wire(req),MAX_REQUEST))
+                reply=d._decode(_wire(reply),MAX_REPLY)
                 validate_response(req,reply)
             except (ValueError,RuntimeError,OSError,TypeError,KeyError,AttributeError,RecursionError):
                 failures+=1
@@ -244,16 +292,14 @@ def collect(ex,cfg,approval,journal_root,*,confirmed=False):
                 else:
                     event["state"]="output_budget_refused"
                     stopped=True
-        _write_once(path/("%03d-result.json"%i),{"event":event,"trace":row})
-        _sync_dir(path)
+        _checkpoint(path,identity,expected,"%03d-result.json"%i,{"event":event,"trace":row})
         rows.append(row)
         events.append(event)
     receipt=d._sealed({"schema":"rag-collection-receipt/1","binding":binding,
                       "trace":_trace_document(ex,rows),"events":events,
                       "decision_grade":False,"limitations":LIMITS[:]})
     verify(ex,receipt)
-    _write_once(path/"receipt.json",receipt)
-    _sync_dir(path)
+    _checkpoint(path,identity,expected,"receipt.json",receipt)
     return receipt
 
 
@@ -264,14 +310,15 @@ def verify(ex,receipt,expected_digest=None):
                and d._digest({k:v for k,v in receipt.items() if k!="digest"})==receipt["digest"]
                and (expected_digest is None or expected_digest==receipt["digest"]),"receipt digest mismatch")
     binding=receipt["binding"]
-    d._require(binding==preview(ex,binding["config"]),"exact collection binding mismatch")
+    d._require(d._digest(binding)==d._digest(preview(ex,binding["config"])),
+               "exact collection binding mismatch")
     cases=_exchange(ex)
     trace=receipt["trace"]
     d._keys(trace,"schema plan_digest candidate traces")
     rows=trace["traces"]
     events=receipt["events"]
     d._require(isinstance(rows,list) and isinstance(events,list) and len(rows)==len(events)==len(cases)
-               and trace==_trace_document(ex,rows),"complete trace inventory required")
+               and d._digest(trace)==d._digest(_trace_document(ex,rows)),"complete trace inventory required")
     seen=set()
     failures=0
     stopped=False

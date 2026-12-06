@@ -12,6 +12,7 @@ import sqlite3
 import sys
 
 from . import oversight_audit as audit
+from .oversight_inventory_snapshot import read_snapshot
 
 SCHEMA="protected-native-combined-inventory-checkpoint/1"
 MAX_BYTES=16384
@@ -91,17 +92,33 @@ def validate(checkpoint,expected):
 
 
 def inspect_connection(conn):
-    """Read-only canonical verification in a single caller-owned DB snapshot.
+    """Read-only canonical verification in one consistent DB snapshot.
 
-    An empty/legacy workspace still invokes every canonical verifier, so
-    missing tables cannot conceal orphan successful audit entries. The
-    caller is responsible for a read transaction (or stopped services).
+    Reuse a caller-owned transaction or establish a temporary read
+    snapshot. An empty/legacy workspace still invokes every canonical
+    verifier, so missing tables cannot conceal orphan successful audit
+    entries. Stopped-service backup remains a separate requirement.
     No schema is initialized here.
     """
+    try:
+        with read_snapshot(conn):
+            return _inspect_snapshot(conn)
+    except sqlite3.Error as exc:
+        raise audit.AuditError("combined protected metadata inventory unavailable") from exc
+
+
+def _inspect_snapshot(conn):
     previous=conn.row_factory
     conn.row_factory=sqlite3.Row
     try:
-        existing={row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        # Only known inventory table names are relevant to this projection.
+        # Avoid materializing unrelated schema names or arbitrary SQL text.
+        expected = sorted({"users", "audit", "sessions"} |
+                          {table for _, tables, _, _ in GROUPS for table in tables})
+        placeholders = ",".join("?" for _ in expected)
+        existing = {row[0] for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name IN (" +
+            placeholders + ")", expected)}
         audit._require({"users","audit","sessions"}<=existing,"native access schema incomplete")
         inspectors=_inspectors()
         audit._require(len(inspectors)==len(GROUPS),"incomplete protected inventory verifier roster")

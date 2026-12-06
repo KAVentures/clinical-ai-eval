@@ -1,12 +1,14 @@
 """Standalone, offline trusted-operator CLI for protected physician audits."""
 import argparse
 import json
+import math
 import os
 import stat
 import sys
 from pathlib import Path
 
 from . import oversight_audit as audit
+from . import oversight_atomic_publish as publication
 
 MAX_BYTES = 32 * 1024 * 1024
 
@@ -24,41 +26,57 @@ def _constant(_value):
     raise audit.AuditError("nonfinite JSON value")
 
 
+def _finite_float(value):
+    """Reject overflow from ordinary JSON exponent notation."""
+    result = float(value)
+    if not math.isfinite(result):
+        raise audit.AuditError("nonfinite JSON value")
+    return result
+
+
+def _decode_json(data):
+    return json.loads(data.decode("utf-8"), object_pairs_hook=_unique,
+                      parse_constant=_constant, parse_float=_finite_float)
+
+
+def _open_input(path, flags):
+    """Transfer descriptor ownership only after fdopen succeeds."""
+    fd = os.open(path, flags)
+    try:
+        return os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+
+
 def _read(path):
     """Reject non-regular inputs and oversized files; trusted local directory."""
     flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
     flags |= getattr(os, "O_NOFOLLOW", 0)
     flags |= getattr(os, "O_BINARY", 0)
-    fd = os.open(path, flags)
-    with os.fdopen(fd, "rb") as stream:
+    with _open_input(path, flags) as stream:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_BYTES:
             raise audit.AuditError("invalid input file")
         data = stream.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES:
         raise audit.AuditError("input file too large")
-    return json.loads(data.decode("utf-8"), object_pairs_hook=_unique,
-                      parse_constant=_constant)
+    return _decode_json(data)
 
 
 def _write(path, value):
-    """Create an exclusive private output; never overwrite existing evidence.
+    """Publish complete private JSON without overwriting existing evidence.
 
-    This is not a transactional evidence store. A process or disk failure can
-    leave a partial output. Treat the independently pinned digest and replay
-    as prerequisites for using any resulting document.
+    A directory-sync error after publication may leave a complete final
+    file. Verify its independently expected digest before adoption; do
+    not overwrite it. A hard interruption may leave an unpublished
+    private temporary file, not a partial final destination.
     """
     data = (json.dumps(value, sort_keys=True, indent=2, ensure_ascii=True,
                        allow_nan=False) + "\n").encode("ascii")
     if len(data) > MAX_BYTES:
         raise audit.AuditError("output exceeds limit")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-    flags |= getattr(os, "O_BINARY", 0)
-    fd = os.open(path, flags, 0o600)
-    with os.fdopen(fd, "wb") as stream:
-        stream.write(data)
-        stream.flush()
-        os.fsync(stream.fileno())
+    publication.publish_bytes(path, data, prefix=".audit-unpublished-")
 
 
 def _seed_file(path):
