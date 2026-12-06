@@ -208,6 +208,7 @@ def inspect_wheel(path, expected_sha, dist_info):
             require(size == before.st_size and digest.hexdigest() == expected_sha,
                     "application wheel differs from approved bytes")
             gate.preflight_zip_file(handle, before.st_size, MAX_FILES)
+            require(_stable_identity(path, before, handle), "wheel changed before ZIP parse")
             handle.seek(0)
             with zipfile.ZipFile(handle) as archive:
                 entries = archive.infolist()

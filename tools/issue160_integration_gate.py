@@ -330,10 +330,10 @@ def _preflight_zip_reader(read_at, length, maximum_members):
                 "invalid or multi-disk ZIP central record")
         # filename, extra and comment byte lengths are 16-bit. No slicing or
         # decoding of their content is necessary to bound the actual roster.
-        length = _ZIP_CENTRAL.size + fields[10] + fields[11] + fields[12]
-        require(fields[10] > 0 and length <= central_end - cursor,
+        entry_length = _ZIP_CENTRAL.size + fields[10] + fields[11] + fields[12]
+        require(fields[10] > 0 and entry_length <= central_end - cursor,
                 "truncated ZIP central record")
-        cursor += length
+        cursor += entry_length
         seen += 1
     require(cursor == central_end and seen == count,
             "ZIP central directory count differs")

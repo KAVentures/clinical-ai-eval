@@ -224,3 +224,15 @@ def test_central_directory_metadata_budget_precedes_record_reads(monkeypatch):
         gate.preflight_zip(raw, 2)
     with pytest.raises(gate.GateError, match="central directory exceeds"):
         gate.preflight_zip_file(io.BytesIO(raw), len(raw), 2)
+
+
+def test_variable_length_central_records_preserve_archive_length_bound():
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, "w") as archive:
+        for index, name in enumerate(("a", "longer-name.json", "z")):
+            entry = zipfile.ZipInfo(name)
+            entry.comment = b"x" * (index * 17)
+            archive.writestr(entry, b"fixture")
+    raw = stream.getvalue()
+    assert gate.preflight_zip(raw, 3) == 3
+    assert gate.preflight_zip_file(io.BytesIO(raw), len(raw), 3) == 3

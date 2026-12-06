@@ -129,6 +129,7 @@ def inspect_distribution(path, record):
             observed = _stream_hash(handle, before.st_size, MAX_TOTAL_BYTES)
             require(observed["sha256"] == record["sha256"], "approved wheel digest differs")
             gate.preflight_zip_file(handle, before.st_size, MAX_FILES_PER_WHEEL * 2)
+            require(app._stable_identity(path, before, handle), "approved wheel changed before ZIP parse")
             handle.seek(0)
             with zipfile.ZipFile(handle) as archive:
                 entries = archive.infolist()
