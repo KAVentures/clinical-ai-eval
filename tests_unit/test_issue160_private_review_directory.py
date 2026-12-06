@@ -962,3 +962,28 @@ def test_review_publication_detects_readback_roster_mutation(ready, tmp_path, mo
     with pytest.raises(ValueError):
         review.prepare(root, *ready, authorized=True)
     assert not (root / review.MANIFEST).exists()
+
+
+@pytest.mark.parametrize("kind", ["changed_member_size", "aggregate"])
+def test_manifest_directory_preflight_refuses_before_payload_reads(ready, tmp_path, monkeypatch, kind):
+    value, files = capture(ready)
+    root = tmp_path / "review"
+    write_files(root, files)
+    manifest_name = review.MANIFEST
+    if kind == "changed_member_size":
+        victim = root / next(name for name in sorted(files) if name != manifest_name)
+        victim.write_bytes(victim.read_bytes() + b"x")
+    else:
+        monkeypatch.setattr(review, "MAX_DIRECTORY_BYTES", sum(map(len, files.values())) - 1)
+    original = review.bundle._read_regular
+    reads = []
+
+    def spy(path, maximum):
+        reads.append(path.name)
+        assert path.name == manifest_name, "payload read before full size preflight"
+        return original(path, maximum)
+
+    monkeypatch.setattr(review.bundle, "_read_regular", spy)
+    with pytest.raises(gate.GateError):
+        review._read(root, value["sha256"])
+    assert reads == ([manifest_name] if kind == "changed_member_size" else [])

@@ -238,3 +238,26 @@ def test_queue_custody_refuses_mutation_after_last_read(retained, tmp_path, monk
     with pytest.raises(gate.GateError):
         directory.inspect_custody(root, manifest["sha256"], value["sha256"], authorized=True)
     assert len(reads) == len(files)
+
+
+@pytest.mark.parametrize("kind", ["changed_member_size", "aggregate"])
+def test_manifest_directory_preflight_refuses_before_payload_reads(retained, monkeypatch, kind):
+    root, _, value, files = retained
+    manifest_name = directory.MANIFEST_NAME
+    if kind == "changed_member_size":
+        victim = root / next(name for name in sorted(files) if name != manifest_name)
+        victim.write_bytes(victim.read_bytes() + b"x")
+    else:
+        monkeypatch.setattr(directory, "MAX_BYTES", sum(map(len, files.values())) - 1)
+    original = directory.bundle._read_regular
+    reads = []
+
+    def spy(path, maximum):
+        reads.append(path.name)
+        assert path.name == manifest_name, "payload read before full size preflight"
+        return original(path, maximum)
+
+    monkeypatch.setattr(directory.bundle, "_read_regular", spy)
+    with pytest.raises(gate.GateError):
+        directory._read(root, value["sha256"])
+    assert reads == ([manifest_name] if kind == "changed_member_size" else [])

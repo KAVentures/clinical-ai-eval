@@ -241,3 +241,30 @@ def test_cross_pr_custody_refuses_mutation_after_last_read(scenario, tmp_path, m
     with pytest.raises(gate.GateError):
         directory.inspect_custody(root, manifest["sha256"], authorized=True)
     assert len(reads) == len(files)
+
+
+@pytest.mark.parametrize("kind", ["changed_member_size", "aggregate"])
+def test_manifest_directory_preflight_refuses_before_payload_reads(scenario, tmp_path, monkeypatch, kind):
+    value, files = directory.build(*inputs(scenario), authorized=True)
+    root = tmp_path / "review"
+    root.mkdir()
+    for name, raw in files.items():
+        (root / name).write_bytes(raw)
+    manifest_name = directory.MANIFEST
+    if kind == "changed_member_size":
+        victim = root / next(name for name in sorted(files) if name != manifest_name)
+        victim.write_bytes(victim.read_bytes() + b"x")
+    else:
+        monkeypatch.setattr(directory, "MAX_BYTES", sum(map(len, files.values())) - 1)
+    original = directory.bundle._read_regular
+    reads = []
+
+    def spy(path, maximum):
+        reads.append(path.name)
+        assert path.name == manifest_name, "payload read before full size preflight"
+        return original(path, maximum)
+
+    monkeypatch.setattr(directory.bundle, "_read_regular", spy)
+    with pytest.raises(gate.GateError):
+        directory._read(root, value["sha256"])
+    assert reads == ([manifest_name] if kind == "changed_member_size" else [])

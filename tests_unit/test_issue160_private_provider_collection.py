@@ -343,3 +343,28 @@ def test_collection_refuses_mutation_after_last_member(retained, tmp_path, monke
     with pytest.raises(gate.GateError):
         collection.inspect(root, manifest["sha256"], *args, authorized=True)
     assert len(reads) == expected
+
+
+@pytest.mark.parametrize("kind", ["changed_member_size", "aggregate"])
+def test_manifest_directory_preflight_refuses_before_payload_reads(retained, monkeypatch, kind):
+    root, value, _ = retained
+    files = {path.name: path.read_bytes() for path in root.iterdir()}
+    manifest_name = collection.MANIFEST
+    if kind == "changed_member_size":
+        victim = root / next(name for name in sorted(files) if name != manifest_name)
+        victim.write_bytes(victim.read_bytes() + b"x")
+    else:
+        monkeypatch.setattr(collection, "MAX_MANIFEST", len(files[manifest_name]))
+        monkeypatch.setattr(collection, "MAX_TOTAL", sum(map(len, files.values())) - len(files[manifest_name]) - 1)
+    original = collection.bundle._read_regular
+    reads = []
+
+    def spy(path, maximum):
+        reads.append(path.name)
+        assert path.name == manifest_name, "payload read before full size preflight"
+        return original(path, maximum)
+
+    monkeypatch.setattr(collection.bundle, "_read_regular", spy)
+    with pytest.raises(gate.GateError):
+        collection._read(root, value["sha256"])
+    assert reads == ([manifest_name] if kind == "changed_member_size" else [])
