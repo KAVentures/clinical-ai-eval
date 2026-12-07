@@ -237,3 +237,223 @@ def test_wheel_only_has_no_installed_conclusion(tmp_path):
     assert result["unverified_bootstrap_root_count"] is None
     assert result["unverified_non_site_scheme_count"] == 3
     assert all(result[k] is False for k in dep.FLAGS)
+
+
+def test_dependency_wheel_roster_preflight_before_zipfile(tmp_path, monkeypatch):
+    path, record, _ = make_wheel(tmp_path, "fixture", {"x.py": b"fixture"})
+    monkeypatch.setattr(dep, "MAX_FILES_PER_WHEEL", 1)
+    monkeypatch.setattr(zipfile, "ZipFile", lambda *a, **k: pytest.fail("unbounded wheel parsed"))
+    with pytest.raises(ERRORS):
+        dep.inspect_distribution(path, record)
+
+
+@pytest.mark.parametrize("kind", ["replace", "rewrite", "unlink", "hardlink"])
+def test_dependency_wheel_refuses_observed_mutation_after_hash(tmp_path, monkeypatch, kind):
+    path, record, _ = make_wheel(tmp_path, "fixture", {"x.py": b"fixture"})
+    original = dep.gate.preflight_zip_file
+
+    def interrupted(handle, size, maximum):
+        result = original(handle, size, maximum)
+        if kind == "replace":
+            replacement = tmp_path / "replacement"
+            replacement.write_bytes(path.read_bytes())
+            replacement.replace(path)
+        elif kind == "rewrite":
+            before = path.stat()
+            path.write_bytes(path.read_bytes())
+            os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns + 2_000_000_000))
+        elif kind == "unlink":
+            path.unlink()
+        else:
+            os.link(path, tmp_path / "alias")
+        return result
+
+    monkeypatch.setattr(dep.gate, "preflight_zip_file", interrupted)
+    with pytest.raises(ERRORS + (OSError,)):
+        dep.inspect_distribution(path, record)
+
+
+@pytest.mark.parametrize("kind", ["late_symlink", "late_alias", "namespace", "expanded", "metadata"])
+def test_complete_dependency_roster_checked_before_decompression(tmp_path, monkeypatch, kind):
+    files = {"first.py": b"fixture", "package/second.py": b"fixture"}
+    extras = []
+    if kind == "late_symlink":
+        entry = zipfile.ZipInfo("late.py")
+        entry.create_system = 3
+        entry.external_attr = 0o120777 << 16
+        extras = [(entry, b"target")]
+    elif kind == "late_alias":
+        extras = [("FIRST.py", b"fixture")]
+    elif kind == "namespace":
+        extras = [("first.py/child.py", b"fixture")]
+    elif kind == "expanded":
+        files["large.py"] = b"x" * 10000
+    path, record, _ = make_wheel(tmp_path, "fixture", files, extras=extras)
+    if kind == "expanded":
+        monkeypatch.setattr(dep, "MAX_TOTAL_BYTES", max(path.stat().st_size, 2000))
+    elif kind == "metadata":
+        monkeypatch.setattr(dep, "MAX_METADATA_BYTES", 1)
+    monkeypatch.setattr(zipfile.ZipFile, "open", lambda *a, **k: pytest.fail("invalid roster decompressed"))
+    with pytest.raises(ERRORS):
+        dep.inspect_distribution(path, record)
+
+
+def test_dependency_stream_preserves_empty_and_large_member_hashes(tmp_path):
+    files = {"fixture/empty.py": b"", "fixture/large.py": b"x" * 300000}
+    path, record, _ = make_wheel(tmp_path, "fixture", files, extras=[("fixture/", b"")])
+    result = dep.inspect_distribution(path, record)
+    rows = {row["wheel_path"]: row for row in result["files"]}
+    for name, raw in files.items():
+        assert rows[name]["bytes"] == len(raw)
+        assert rows[name]["sha256"] == hashlib.sha256(raw).hexdigest()
+
+
+def test_explicit_directory_cannot_hide_nonempty_compressed_stream(tmp_path):
+    import struct
+    path, record, _ = make_wheel(tmp_path, "fixture", {"x.py": b"ok"},
+                                 extras=[("hidden/", b"secret")])
+    data = bytearray(path.read_bytes())
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        entry = archive.getinfo("hidden/")
+        offset, central = entry.header_offset, archive.start_dir
+        while data[central:central + 4] == b"PK\x01\x02":
+            name, extra, comment = struct.unpack_from("<HHH", data, central + 28)
+            if data[central + 46:central + 46 + name] == b"hidden/":
+                break
+            central += 46 + name + extra + comment
+    for pos in (offset + 14, offset + 22, central + 16, central + 24):
+        struct.pack_into("<L", data, pos, 0)
+    path.write_bytes(data)
+    record["sha256"] = hashlib.sha256(data).hexdigest()
+    with pytest.raises(ERRORS):
+        dep.inspect_distribution(path, record)
+
+
+def test_dependency_preflights_late_local_header_before_hashing(tmp_path, monkeypatch):
+    import struct
+    path, record, _ = make_wheel(tmp_path, "fixture", {"x.py": b"synthetic"})
+    raw = bytearray(path.read_bytes())
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        late = archive.infolist()[-1].header_offset
+    struct.pack_into("<L", raw, late + 14, 0)
+    path.write_bytes(raw)
+    record["sha256"] = hashlib.sha256(raw).hexdigest()
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("invalid local layout reached member hashing")
+
+    monkeypatch.setattr(app, "_wheel_member_hash", forbidden)
+    with pytest.raises(ERRORS):
+        dep.inspect_distribution(path, record)
+
+
+@pytest.mark.parametrize("kind", ["rewrite", "replace", "remove", "extra", "unowned_root"])
+def test_installed_dependency_refuses_observed_roster_mutation(tmp_path, monkeypatch, kind):
+    site, dists = fixture(tmp_path)
+    original = dep._file_hash
+    calls = []
+
+    def interrupted(path, remaining):
+        result = original(path, remaining)
+        calls.append(path)
+        if len(calls) == 1:
+            raw = path.read_bytes()
+            if kind == "rewrite":
+                path.write_bytes(b"x" * len(raw))
+                os.utime(path, ns=(path.stat().st_atime_ns, path.stat().st_mtime_ns + 2_000_000_000))
+            elif kind == "replace":
+                target = tmp_path / "replacement"
+                target.write_bytes(raw)
+                target.replace(path)
+            elif kind == "remove":
+                path.unlink()
+            elif kind == "extra":
+                (site / "shared/late.py").write_bytes(b"synthetic")
+            else:
+                (site / "late-hook.pth").write_bytes(b"synthetic")
+        return result
+
+    monkeypatch.setattr(dep, "_file_hash", interrupted)
+    with pytest.raises(ERRORS + (OSError,)):
+        dep.compare_installed(site, dists)
+    assert calls
+
+
+def test_installed_dependency_preflights_all_stable_bytes_before_hash(tmp_path, monkeypatch):
+    site, dists = fixture(tmp_path)
+    expected, _, _ = dep.combine(dists)
+    stable = [row["bytes"] for row in expected.values() if row["state"] == "stable_site_file"]
+    monkeypatch.setattr(dep, "MAX_TOTAL_BYTES", sum(stable) - 1)
+    # Isolate the installed byte denominator from the approved expansion cap.
+    original = dep.combine
+    def retained_combine(distributions):
+        with monkeypatch.context() as m:
+            m.setattr(dep, "MAX_TOTAL_BYTES", 4 * 1024**3)
+            return original(distributions)
+    monkeypatch.setattr(dep, "combine", retained_combine)
+    monkeypatch.setattr(dep, "_file_hash",
+                        lambda *a, **k: pytest.fail("over-budget installed bytes hashed"))
+    with pytest.raises(ERRORS, match="aggregate byte budget"):
+        dep.compare_installed(site, dists)
+
+
+@pytest.mark.parametrize("dimension", ["files", "bytes"])
+def test_remaining_bundle_budget_rejected_before_member_expansion(tmp_path, monkeypatch, dimension):
+    path, record, files = make_wheel(tmp_path, "fixture", {
+        "one.py": b"x" * 10000, "two.py": b"y" * 10000,
+    })
+    kwargs = ({"remaining_files": len(files) - 1} if dimension == "files" else
+              {"remaining_bytes": sum(map(len, files.values())) - 1})
+    monkeypatch.setattr(app, "_wheel_member_hash",
+                        lambda *a, **k: pytest.fail("over-budget wheel expanded"))
+    with pytest.raises(dep.DependencyError, match="remaining aggregate budget"):
+        dep.inspect_distribution(path, record, **kwargs)
+
+
+def test_exact_remaining_bundle_budget_preserves_wheel_receipt(tmp_path):
+    path, record, files = make_wheel(tmp_path, "fixture", {"x.py": b"x" * 10000},
+                                    extras=[("empty/", b"")])
+    expected = dep.inspect_distribution(path, record)
+    assert dep.inspect_distribution(path, record, remaining_files=len(files),
+                                    remaining_bytes=sum(map(len, files.values()))) == expected
+
+
+@pytest.mark.parametrize("kwargs", [{"remaining_files": True}, {"remaining_bytes": -1},
+                                    {"remaining_files": 2}, {"remaining_bytes": 1.5}])
+def test_invalid_or_impossible_remaining_budget_rejected_before_archive_open(monkeypatch, kwargs):
+    monkeypatch.setattr(app, "_regular_open", lambda *a: pytest.fail("invalid budget opened archive"))
+    with pytest.raises(dep.DependencyError, match="budget"):
+        dep.inspect_distribution("unused.whl", {}, **kwargs)
+
+
+@pytest.mark.parametrize("dimension", ["files", "bytes", "exact"])
+def test_capture_passes_remaining_limits_to_every_wheel(tmp_path, monkeypatch, dimension):
+    from tools import offline_release
+
+    a = make_wheel(tmp_path, "first", {"a.py": b"x" * 10000})
+    b = make_wheel(tmp_path, "second", {"b.py": b"y" * 20000, "c.py": b"z"})
+    total_files = len(a[2]) + len(b[2])
+    total_bytes = sum(len(raw) for wheel in (a, b) for raw in wheel[2].values())
+    manifest = {"wheels": {wheel[0].name: wheel[1] for wheel in (a, b)},
+                "source_commit": "a" * 40, "target": {}}
+    monkeypatch.setattr(offline_release, "verify", lambda *a: manifest)
+    monkeypatch.setattr(offline_release, "root", lambda *a: tmp_path)
+    monkeypatch.setattr(dep, "MAX_FILES", total_files - (dimension == "files"))
+    monkeypatch.setattr(dep, "MAX_TOTAL_BYTES", total_bytes - (dimension == "bytes"))
+    original = app._wheel_member_hash
+    seen = []
+
+    def spy(archive, entry, *args, **kwargs):
+        seen.append(entry.filename)
+        return original(archive, entry, *args, **kwargs)
+
+    monkeypatch.setattr(app, "_wheel_member_hash", spy)
+    if dimension == "exact":
+        result = dep.capture(tmp_path, "b" * 64)["payload"]
+        assert sum(len(dist["files"]) for dist in result["distributions"]) == total_files
+        assert sum(dist["expanded_bytes"] for dist in result["distributions"]) == total_bytes
+        assert len(seen) == total_files
+    else:
+        with pytest.raises(dep.DependencyError, match="remaining aggregate budget"):
+            dep.capture(tmp_path, "b" * 64)
+        assert set(seen) == set(a[2])

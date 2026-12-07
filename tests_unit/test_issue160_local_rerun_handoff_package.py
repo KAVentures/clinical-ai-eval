@@ -346,3 +346,26 @@ def test_cli_build_recipient_inspection_response_and_sender_replay(bound, tmp_pa
     assert transport.main(["build", *build_flags, "--output", str(out)]) == 2
     assert transport.main(["build", *build_flags, "--output", str(events_dir / "forbidden.zip")]) == 2
     assert transport.main(["inspect-custody", *recipient, "--output", str(custody)]) == 2
+
+
+@pytest.mark.parametrize("delta", [-1, 1])
+def test_handoff_manifest_size_roster_checked_before_any_payload_read(bound, monkeypatch, delta):
+    _, manifest, raw = built(bound)
+    files = members(raw)
+    last = sorted(transport.MEMBERS)[-1]
+    files[last] = files[last][:-1] if delta < 0 else files[last] + b" "
+    broken = assemble(files)
+    original = bundle._read_entry
+    seen = []
+
+    def spy(archive, entry, maximum, raw):
+        seen.append(entry.filename)
+        assert entry.filename == transport.MANIFEST, "inconsistent handoff reached payload read"
+        return original(archive, entry, maximum, raw)
+
+    monkeypatch.setattr(bundle, "_read_entry", spy)
+    with pytest.raises(gate.GateError, match="invalid private handoff package") as error:
+        opened(manifest, broken)
+    assert isinstance(error.value.__cause__, gate.GateError)
+    assert str(error.value.__cause__) == "handoff member size differs"
+    assert seen == [transport.MANIFEST]

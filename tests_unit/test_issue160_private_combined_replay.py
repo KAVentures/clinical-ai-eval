@@ -2,6 +2,7 @@
 import copy
 import hashlib
 import io
+import os
 import stat
 import zipfile
 
@@ -461,3 +462,287 @@ def test_cli_build_from_ci_export_does_not_materialize_unrequested_files(prepare
     assert target.read_bytes() == expected[1]
     assert set(p.name for p in directory.iterdir()) == set(data)
     assert capsys.readouterr().out.splitlines() == [expected[0]["sha256"], bundle._sha(expected[1])]
+
+
+def test_bounded_file_read_preserves_ordinary_bytes(tmp_path):
+    member = tmp_path / "member"
+    member.write_bytes(b"synthetic evidence")
+    expected = member.read_bytes()
+    assert bundle._read_regular(member, len(expected)) == expected
+    for limit in (0, len(expected) - 1, True):
+        with pytest.raises(gate.GateError, match="size or type"):
+            bundle._read_regular(member, limit)
+
+
+def test_file_reader_refuses_same_length_replacement_between_lstat_and_open(tmp_path, monkeypatch):
+    member = tmp_path / "member"
+    replacement = tmp_path / "replacement"
+    member.write_bytes(b"same")
+    replacement.write_bytes(b"same")
+    real_open = os.open
+    observed = []
+
+    def interrupted(path, flags, *args, **kwargs):
+        if os.fspath(path) == str(member):
+            observed.append(True)
+            replacement.replace(member)
+        return real_open(path, flags, *args, **kwargs)
+
+    with monkeypatch.context() as m:
+        m.setattr(bundle.os, "open", interrupted)
+        with pytest.raises(gate.GateError, match="changed during open"):
+            bundle._read_regular(member, 4)
+    assert observed == [True]
+
+
+@pytest.mark.parametrize("kind", ["rewrite", "replace", "unlink", "relink"])
+def test_file_reader_refuses_observed_mutation_at_final_descriptor_check(tmp_path, monkeypatch, kind):
+    member = tmp_path / "member"
+    member.write_bytes(b"abcd")
+    replacement = tmp_path / "replacement"
+    replacement.write_bytes(b"abcd")
+    real_fstat = os.fstat
+    initial = member.stat()
+    visits = []
+
+    def interrupted(fd):
+        info = real_fstat(fd)
+        if (info.st_dev, info.st_ino) == (initial.st_dev, initial.st_ino):
+            visits.append(True)
+            if len(visits) == 2:
+                try:
+                    if kind == "rewrite":
+                        member.write_bytes(b"wxyz")
+                        os.utime(member, ns=(initial.st_atime_ns, initial.st_mtime_ns + 2_000_000_000))
+                    elif kind == "replace":
+                        replacement.replace(member)
+                    elif kind == "unlink":
+                        member.unlink()
+                    else:
+                        os.link(member, tmp_path / "alias")
+                except OSError:
+                    pytest.skip("filesystem does not permit the selected concurrent mutation")
+                return real_fstat(fd)
+        return info
+
+    with monkeypatch.context() as m:
+        m.setattr(bundle.os, "fstat", interrupted)
+        with pytest.raises(gate.GateError, match="changed|unavailable"):
+            bundle._read_regular(member, 4)
+    assert len(visits) == 2
+
+
+def test_file_reader_refuses_symbolic_link(tmp_path):
+    member = tmp_path / "member"
+    target = tmp_path / "target"
+    target.write_bytes(b"abcd")
+    try:
+        member.symlink_to(target)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlink support required")
+    with pytest.raises(gate.GateError, match="regular private replay file"):
+        bundle._read_regular(member, 4)
+
+
+def test_file_reader_refuses_nonregular_file_before_open(tmp_path, monkeypatch):
+    real_open = os.open
+    def guarded(path, *args, **kwargs):
+        if os.fspath(path) == str(tmp_path):
+            pytest.fail("opened a directory as private replay evidence")
+        return real_open(path, *args, **kwargs)
+    with monkeypatch.context() as m:
+        m.setattr(bundle.os, "open", guarded)
+        with pytest.raises(gate.GateError, match="regular private replay file"):
+            bundle._read_regular(tmp_path, 4)
+
+
+def test_descriptor_is_closed_if_binary_stream_creation_fails(tmp_path, monkeypatch):
+    member = tmp_path / "member"
+    member.write_bytes(b"abcd")
+    leaked = []
+
+    def unavailable(fd, mode):
+        leaked.append(fd)
+        raise OSError("synthetic stream creation failure")
+
+    with monkeypatch.context() as m:
+        m.setattr(bundle.os, "fdopen", unavailable)
+        with pytest.raises(gate.GateError, match="unavailable"):
+            bundle._read_regular(member, 4)
+    assert len(leaked) == 1
+    with pytest.raises(OSError):
+        os.fstat(leaked[0])
+
+
+@pytest.mark.parametrize("from_ci_export", [False, True])
+def test_shared_directory_reader_preserves_exact_ordinary_roster(tmp_path, from_ci_export):
+    generated = {"run.json", "jobs.json", "artifacts.json"}
+    names = (set(bundle.JSON_NAMES) - generated | set(bundle.CI_EXPORT_NAMES)
+             if from_ci_export else set(bundle.JSON_NAMES))
+    expected = {name: b'{"synthetic":true}' for name in names}
+    for name, raw in expected.items():
+        (tmp_path / name).write_bytes(raw)
+    assert bundle._read_directory(tmp_path, from_ci_export=from_ci_export) == expected
+
+
+@pytest.mark.parametrize("from_ci_export", [False, True])
+@pytest.mark.parametrize("kind", ["extra", "removed", "replace", "rewrite"])
+def test_shared_directory_reader_rejects_observed_roster_mutation(tmp_path, monkeypatch,
+                                                                  from_ci_export, kind):
+    generated = {"run.json", "jobs.json", "artifacts.json"}
+    names = sorted(set(bundle.JSON_NAMES) - generated | set(bundle.CI_EXPORT_NAMES)
+                   if from_ci_export else set(bundle.JSON_NAMES))
+    for name in names:
+        (tmp_path / name).write_bytes(b"abcd")
+    first = tmp_path / names[0]
+    last = tmp_path / names[-1]
+    original = bundle._read_regular
+    changes = []
+
+    def interrupted(path, maximum):
+        raw = original(path, maximum)
+        if path == last:
+            changes.append(kind)
+            if kind == "extra":
+                (tmp_path / "extra.json").write_bytes(b"{}")
+            elif kind == "removed":
+                first.unlink()
+            elif kind == "replace":
+                replacement = tmp_path / "temporary"
+                replacement.write_bytes(b"abcd")
+                replacement.replace(first)
+            else:
+                initial = first.stat()
+                first.write_bytes(b"wxyz")
+                os.utime(first, ns=(initial.st_atime_ns, initial.st_mtime_ns + 2_000_000_000))
+        return raw
+
+    monkeypatch.setattr(bundle, "_read_regular", interrupted)
+    with pytest.raises(gate.GateError):
+        bundle._read_directory(tmp_path, from_ci_export=from_ci_export)
+    assert changes == [kind]
+
+
+def test_directory_discovery_requires_a_finite_limit_and_refuses_excess(tmp_path):
+    with pytest.raises(gate.GateError, match="bounded"):
+        bundle._capture_directory(tmp_path, label="synthetic")
+    (tmp_path / "a").write_bytes(b"a")
+    (tmp_path / "b").write_bytes(b"b")
+    with pytest.raises(gate.GateError, match="unexpected"):
+        bundle._capture_directory(tmp_path, label="synthetic", maximum_members=1)
+    with pytest.raises(gate.GateError, match="duplicate declared"):
+        bundle._capture_directory(tmp_path, ["a", "a"], label="synthetic")
+
+
+def test_directory_discovery_refuses_special_files(tmp_path):
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("FIFO creation not supported")
+    try:
+        os.mkfifo(tmp_path / "fifo")
+    except OSError:
+        pytest.skip("FIFO creation not permitted")
+    with pytest.raises(gate.GateError, match="member type"):
+        bundle._capture_directory(tmp_path, label="synthetic", maximum_members=1)
+
+
+@pytest.mark.parametrize("grow", [False, True])
+def test_private_file_reader_allocates_from_observed_size(tmp_path, monkeypatch, grow):
+    member = tmp_path / "member"
+    member.write_bytes(b"abcd")
+    real_fdopen = os.fdopen
+    requested = []
+
+    class ReadObserver:
+        def __init__(self, handle):
+            self.handle = handle
+
+        def __enter__(self):
+            self.handle.__enter__()
+            return self
+
+        def __exit__(self, *exc):
+            return self.handle.__exit__(*exc)
+
+        def fileno(self):
+            return self.handle.fileno()
+
+        def read(self, size):
+            requested.append(size)
+            if grow:
+                with member.open("ab") as writer:
+                    writer.write(b"more evidence")
+            return self.handle.read(size)
+
+    with monkeypatch.context() as m:
+        m.setattr(bundle.os, "fdopen", lambda fd, mode: ReadObserver(real_fdopen(fd, mode)))
+        if grow:
+            with pytest.raises(gate.GateError, match="changed or exceeds limit"):
+                bundle._read_regular(member, 1024 * 1024)
+        else:
+            assert bundle._read_regular(member, 1024 * 1024) == b"abcd"
+    assert requested == [5]
+
+
+def test_directory_member_limit_stops_stream_and_closes_iterator(tmp_path, monkeypatch):
+    (tmp_path / "a").write_bytes(b"a")
+    (tmp_path / "b").write_bytes(b"b")
+    with os.scandir(tmp_path) as original:
+        real_entries = list(original)
+    visits = []
+    closed = []
+
+    class ObservedScan:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            closed.append(True)
+
+        def __iter__(self):
+            for entry in real_entries:
+                visits.append(entry.name)
+                yield entry
+            pytest.fail("directory traversal continued after the first excess member")
+
+    with monkeypatch.context() as m:
+        m.setattr(bundle.os, "scandir", lambda path: ObservedScan())
+        with pytest.raises(gate.GateError, match="unexpected"):
+            bundle._capture_directory(tmp_path, label="synthetic", maximum_members=1)
+    assert len(visits) == 2
+    assert closed == [True]
+
+
+@pytest.mark.parametrize("delta", [-1, 1])
+def test_complete_archive_size_roster_checked_before_any_payload_read(retained, monkeypatch, delta):
+    _, data, _, manifest, _ = retained
+    last = sorted(data)[-1]
+    broken = dict(data)
+    broken[last] = data[last][:-1] if delta < 0 else data[last] + b" "
+    raw = pack([(bundle.MANIFEST_NAME, gate.canonical(manifest)), *sorted(broken.items())])
+    original = bundle._read_entry
+    seen = []
+
+    def spy(archive, entry, maximum, raw):
+        seen.append(entry.filename)
+        assert entry.filename == bundle.MANIFEST_NAME, "inconsistent roster reached a payload read"
+        return original(archive, entry, maximum, raw)
+
+    monkeypatch.setattr(bundle, "_read_entry", spy)
+    with pytest.raises(gate.GateError, match="invalid private replay package") as error:
+        bundle.open_package(raw, manifest["sha256"], authorized=True)
+    # ZIP consumers deliberately wrap native validation errors. Check the
+    # specific underlying refusal rather than accepting any archive failure.
+    assert isinstance(error.value.__cause__, gate.GateError)
+    assert str(error.value.__cause__) == "archive member size differs from manifest"
+    assert seen == [bundle.MANIFEST_NAME]
+
+
+@pytest.mark.parametrize("kind", ["oversized", "empty", "bytearray", "text"])
+def test_replay_bounds_raw_input_before_optional_package_hash(monkeypatch, kind):
+    monkeypatch.setattr(bundle, "MAX_PACKAGE", 4)
+    raw = {"oversized": b"12345", "empty": b"", "bytearray": bytearray(b"1234"),
+           "text": "1234"}[kind]
+    monkeypatch.setattr(bundle, "_sha", lambda *a: pytest.fail("invalid package was hashed"))
+    monkeypatch.setattr(bundle, "open_package", lambda *a, **k: pytest.fail("invalid package opened"))
+    with pytest.raises(gate.GateError, match="bounded private replay package"):
+        bundle.replay("unused", raw, "a"*64, authorized=True, expected_package_sha256="b"*64)

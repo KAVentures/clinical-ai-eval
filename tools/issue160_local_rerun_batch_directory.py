@@ -173,8 +173,9 @@ def _member(path, row):
 def read(root, pin, *, authorized=False):
     gate.require(authorized is True, "explicit private batch directory authorization required")
     root = Path(root)
-    entries = batch._exact_members(root, (MANIFEST, PLAN, RESPONSES),
-                                   label="batch input", regular=False)
+    root_names = (MANIFEST, PLAN, RESPONSES)
+    entries, root_before = batch._capture_members(root, root_names,
+                                                 label="batch input", regular=False)
     gate.require(entries[RESPONSES].is_dir(), "unsupported batch input directory member")
     raw_manifest = bundle._read_regular(entries[MANIFEST], MAX_MANIFEST_BYTES)
     manifest = bundle._json(raw_manifest)
@@ -187,8 +188,9 @@ def read(root, pin, *, authorized=False):
     roster = batch._roster(q["ordered_local_response_roster"])
     same(len(roster), p["response_count"], "batch input plan response count differs")
     responses = entries[RESPONSES]
-    actual = batch._exact_members(responses, [_name(index) for index in range(1, len(roster) + 1)],
-                                  label="batch input response")
+    response_names = [_name(index) for index in range(1, len(roster) + 1)]
+    actual, response_before = batch._capture_members(responses, response_names,
+                                                    label="batch input response")
     items, raws = [], []
     for row, declared in zip(p["ordered_response_members"], roster):
         entry = actual[row["name"]]
@@ -210,6 +212,10 @@ def read(root, pin, *, authorized=False):
     # consistency checks. Native batch preflight and replay remain required.
     rebuilt = _manifest(plan, directory._json(plan), p["ordered_prepared_response_sha256"], items, raws)
     same(rebuilt, manifest, "batch input directory manifest does not reproduce")
+    batch._confirm_members(responses, response_names, response_before,
+                           label="batch input response")
+    batch._confirm_members(root, root_names, root_before,
+                           label="batch input", regular=False)
     return manifest, plan, items
 
 
@@ -284,7 +290,9 @@ def verify(root, pin, *inputs, authorized=False):
 def _prepared(root, pins):
     pins = _pins(pins)
     names = ["prepared-%03d.json" % index for index in range(1, len(pins) + 1)]
-    found = batch._exact_members(root, names, label="prepared response")
+    found, before = batch._capture_members(root, names, label="prepared response")
+    gate._preflight_directory_bytes(before, dict.fromkeys(names, batch.MAX_ITEM_BYTES + MAX_PLAN_BYTES),
+                                    batch.MAX_INPUT_BYTES + MAX_PLAN_BYTES)
     result, total = [], 0
     for name in names:
         entry = found[name]
@@ -295,6 +303,7 @@ def _prepared(root, pins):
         total += len(raw)
         gate.require(total <= batch.MAX_INPUT_BYTES + MAX_PLAN_BYTES, "prepared response input budget exceeded")
         result.append(bundle._json(raw))
+    batch._confirm_members(root, names, before, label="prepared response")
     return result
 
 

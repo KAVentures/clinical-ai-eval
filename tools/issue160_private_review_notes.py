@@ -463,20 +463,19 @@ def _read_events(directory, pins):
     for pin in pins:
         gate._digest(pin)
     root = Path(directory)
-    gate.require(root.is_dir() and not root.is_symlink(), "private review note directory required")
     expected = {"note-%05d.json" % index for index in range(1, len(pins) + 1)}
-    seen = set()
+    entries, before = bundle._capture_directory(root, expected, label="note")
+    gate._preflight_directory_bytes(before, dict.fromkeys(expected, MAX_EVENT_BYTES),
+                                    MAX_EVENT_TOTAL_BYTES)
     total = 0
-    for entry in root.iterdir():
-        gate.require(entry.name in expected and entry.name not in seen and entry.is_file()
-                     and not entry.is_symlink(), "unexpected private note directory member")
-        size = entry.stat().st_size
-        gate.require(0 < size <= MAX_EVENT_BYTES, "note file exceeds size limit")
-        total += size
+    events = []
+    for name in sorted(expected):
+        raw = bundle._read_regular(entries[name], min(MAX_EVENT_BYTES, MAX_EVENT_TOTAL_BYTES - total))
+        total += len(raw)
         gate.require(total <= MAX_EVENT_TOTAL_BYTES, "note directory exceeds resource budget")
-        seen.add(entry.name)
-    same(sorted(seen), sorted(expected), "private note directory incomplete")
-    return [bundle._json(bundle._read_regular(root / name, MAX_EVENT_BYTES)) for name in sorted(expected)]
+        events.append(bundle._json(raw))
+    bundle._confirm_directory(root, expected, before, label="note")
+    return events
 
 
 def _native_inputs(a):

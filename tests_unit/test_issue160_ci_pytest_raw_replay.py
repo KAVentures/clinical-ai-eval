@@ -199,3 +199,64 @@ def test_cli_freeze_capture_and_verify_private_raw_report(retained, tmp_path, ca
     for target in (out, root / "forbidden.json", raw_dir / "forbidden.json", archive_dir / "forbidden.json"):
         assert raw_replay.main(["capture", *flags, "--output", str(target)]) == 2
     assert "private-test-name" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("kind", ["extra", "removed", "identical_replacement"])
+def test_raw_report_directory_refuses_mutation_after_last_read(retained, tmp_path, monkeypatch, kind):
+    value, pin, plan, plan_pin, raw, _ = retained
+    root = tmp_path / "raw"
+    root.mkdir()
+    for version, data in raw.items():
+        (root / ("pytest-" + version + ".xml")).write_bytes(data)
+    original = raw_replay.bundle._read_regular
+    reads = []
+
+    def interrupted(path, maximum):
+        data = original(path, maximum)
+        reads.append(path)
+        if len(reads) == len(raw):
+            victim = root / ("pytest-" + sorted(raw)[0] + ".xml")
+            if kind == "extra":
+                (root / "unexpected.xml").write_bytes(b"<extra/>")
+            elif kind == "removed":
+                victim.unlink()
+            else:
+                replacement = tmp_path / "replacement"
+                replacement.write_bytes(victim.read_bytes())
+                replacement.replace(victim)
+        return data
+
+    monkeypatch.setattr(raw_replay.bundle, "_read_regular", interrupted)
+    with pytest.raises(gate.GateError):
+        raw_replay._read_raw(root, plan, plan_pin, value, pin)
+    assert len(reads) == len(raw)
+
+
+def test_raw_report_directory_rejects_same_size_wrong_digest_before_replay(retained, tmp_path):
+    value, pin, plan, plan_pin, raw, _ = retained
+    root = tmp_path / "raw-digest"
+    root.mkdir()
+    for version, data in raw.items():
+        (root / ("pytest-" + version + ".xml")).write_bytes(data)
+    # First prove the isolated exact roster is valid. The fixture's tmp_path
+    # also contains a repository and is intentionally not an input directory.
+    assert raw_replay._read_raw(root, plan, plan_pin, value, pin) == raw
+    victim = root / ("pytest-" + sorted(raw)[0] + ".xml")
+    data = victim.read_bytes()
+    victim.write_bytes(bytes([data[0] ^ 1]) + data[1:])
+    with pytest.raises(gate.GateError, match="digest differs"):
+        raw_replay._read_raw(root, plan, plan_pin, value, pin)
+
+
+def test_raw_report_preflight_rejects_oversized_aggregate_before_read(retained, tmp_path, monkeypatch):
+    value, pin, plan, plan_pin, raw, _ = retained
+    root = tmp_path / "raw-budget"
+    root.mkdir()
+    for version, data in raw.items():
+        (root / ("pytest-" + version + ".xml")).write_bytes(data)
+    assert raw_replay._read_raw(root, plan, plan_pin, value, pin) == raw
+    monkeypatch.setattr(raw_replay, "MAX_TOTAL_RAW_BYTES", sum(map(len, raw.values())) - 1)
+    monkeypatch.setattr(raw_replay.bundle, "_read_regular",
+                        lambda *a, **k: pytest.fail("over-budget directory read"))
+    with pytest.raises(gate.GateError, match="aggregate byte budget"):
+        raw_replay._read_raw(root, plan, plan_pin, value, pin)

@@ -274,3 +274,82 @@ def test_receipt_write_is_exclusive(tmp_path):
         runner._retain_receipt(tmp_path, "hospital-launch", b"changed")
     assert (tmp_path / "hospital-launch.json").read_bytes() == raw
     assert sorted(p.name for p in tmp_path.iterdir()) == ["hospital-launch.json"]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX subprocess runner")
+@pytest.mark.parametrize("stage", ["hospital-launch", "protected-handoff"])
+def test_stage_stdout_overflow_has_no_exit_or_receipt_authority(tmp_path, monkeypatch, stage):
+    script = tmp_path / "fake-python"
+    script.write_text("#!" + sys.executable + "\n"
+                      "import sys,time\n"
+                      "sys.stdout.buffer.write(b'x' * 1025)\n"
+                      "sys.stdout.flush()\n"
+                      "time.sleep(20)\n")
+    script.chmod(0o700)
+    work, retained = tmp_path / "work", tmp_path / "retained"
+    work.mkdir()
+    retained.mkdir()
+    monkeypatch.setattr(runner, "MAX_OUTPUT", 1024)
+    monkeypatch.setattr(runner, "MAX_STAGE_STDOUT", 1024)
+    row = runner._execute(script, stage, 10, work, retained)
+    assert row == runner._row(stage, "execution_error")
+    assert list(retained.iterdir()) == []
+    assert not (work / stage / "stdout").exists()
+    assert not (work / stage / "stderr").exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX subprocess runner")
+def test_stage_discards_stderr_and_preserves_exact_stdout_receipt(tmp_path):
+    raw = json.dumps(native_fixture("hospital-launch"), indent=2).encode("utf-8") + b"\n"
+    script = tmp_path / "fake-python"
+    script.write_text("#!" + sys.executable + "\nimport sys\n"
+                      "sys.stderr.buffer.write(b'private diagnostic' * 200000)\n"
+                      "sys.stdout.buffer.write(" + repr(raw) + ")\n")
+    script.chmod(0o700)
+    work, retained = tmp_path / "work", tmp_path / "retained"
+    work.mkdir()
+    retained.mkdir()
+    row = runner._execute(script, "hospital-launch", 10, work, retained)
+    assert row == runner._row("hospital-launch", "passed", code=0,
+                              digest=runner.receipt_digest("hospital-launch", raw))
+    assert (retained / "hospital-launch.json").read_bytes() == raw
+    assert not (work / "hospital-launch" / "stderr").exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX subprocess runner")
+def test_successful_stage_terminates_descendant_with_closed_stdout(tmp_path):
+    import time
+    script = tmp_path / "fake-python"
+    raw = json.dumps(native_fixture("hospital-launch")).encode("utf-8")
+    child = "import time; from pathlib import Path; time.sleep(2); Path('leaked-child').touch()"
+    script.write_text("#!" + sys.executable + "\nimport subprocess,sys\n"
+                      "subprocess.Popen([sys.executable,'-c'," + repr(child) + "],"
+                      "stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)\n"
+                      "sys.stdout.buffer.write(" + repr(raw) + ")\n")
+    script.chmod(0o700)
+    work = tmp_path / "work"
+    work.mkdir()
+    row = runner._execute(script, "hospital-launch", 10, work)
+    assert row["state"] == "passed"
+    time.sleep(2.2)
+    assert not (work / "hospital-launch" / "leaked-child").exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX subprocess runner")
+def test_completed_stage_stops_descendant_retaining_stdout_and_keeps_receipt(tmp_path):
+    import time
+    script = tmp_path / "fake-python"
+    raw = json.dumps(native_fixture("hospital-launch")).encode("utf-8")
+    child = "import time; from pathlib import Path; time.sleep(2); Path('leaked-child').touch()"
+    script.write_text("#!" + sys.executable + "\nimport subprocess,sys\n"
+                      "subprocess.Popen([sys.executable,'-c'," + repr(child) + "])\n"
+                      "sys.stdout.buffer.write(" + repr(raw) + ")\n")
+    script.chmod(0o700)
+    work, retained = tmp_path / "work", tmp_path / "retained"
+    work.mkdir()
+    retained.mkdir()
+    row = runner._execute(script, "hospital-launch", 1, work, retained)
+    assert row["state"] == "passed"
+    assert (retained / "hospital-launch.json").read_bytes() == raw
+    time.sleep(2.2)
+    assert not (work / "hospital-launch" / "leaked-child").exists()

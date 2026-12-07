@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+import stat
 import sys
 
 from . import issue160_ci_pytest_matrix as tested
@@ -199,11 +200,25 @@ def verify(report, pin, *inputs, authorized=False):
 
 def _read_side(directory):
     root = Path(directory)
-    gate.require(root.is_dir() and not root.is_symlink(), "private supplemental input directory required")
     required = {"observation.json", "matrix.json", "archives"}
-    same(sorted(x.name for x in root.iterdir()), sorted(required), "supplemental input roster differs")
-    return (gate.read_json(root / "observation.json"), gate.read_json(root / "matrix.json"),
-            tested._read_archives(root / "archives"))
+    entries, before = bundle._capture_directory(root, required, label="supplemental input", regular=False)
+    identities = dict(before[1])
+    gate.require(stat.S_ISDIR(identities["archives"][2]), "supplemental archive directory required")
+    for name in ("observation.json", "matrix.json"):
+        gate.require(stat.S_ISREG(identities[name][2]) and
+                     0 < identities[name][4] <= gate.MAX_DOC_BYTES,
+                     "invalid supplemental JSON member")
+    archive_root = entries["archives"]
+    # Observe the inner directory before reading any outer documents;
+    # the archive reader performs its own bounded byte checks as well.
+    archives, archive_before = bundle._capture_directory(
+        archive_root, label="supplemental archives", maximum_members=len(tested.VERSIONS))
+    observation = gate.read_json(entries["observation.json"])
+    matrix_value = gate.read_json(entries["matrix.json"])
+    result = tested._read_archives(archive_root)
+    bundle._confirm_directory(archive_root, set(archives), archive_before, label="supplemental archives")
+    bundle._confirm_directory(root, required, before, label="supplemental input", regular=False)
+    return observation, matrix_value, result
 
 
 def main(argv=None):

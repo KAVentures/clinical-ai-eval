@@ -409,3 +409,75 @@ def test_finish_failure_does_not_disclose_exception_or_publish_success(tmp_path,
     recorder.pytest_sessionfinish(SimpleNamespace(config=SimpleNamespace(rootpath=root)), 0)
     assert capsys.readouterr().err.strip() == "issue160 event retention unavailable: " + stage
     assert not recorder.target.exists()
+
+
+def previous_tree_encoding(rows):
+    """Independent reproduction of the established event-v1 byte contract."""
+    counts = dict(passed=0, failed=0, error=0, skipped=0)
+    root = ET.Element("testsuites", {"name": events.ROOT_NAME})
+    suite = ET.SubElement(root, "testsuite", {"name": "issue160 outcome events"})
+    for index, (kind, status, path) in enumerate(rows, 1):
+        counts[status] += 1
+        attrs = {"classname": "issue160." + kind, "name": "event-%06d" % index}
+        if path is not None:
+            attrs["file"] = path
+        node = ET.SubElement(suite, "testcase", attrs)
+        if status != "passed":
+            ET.SubElement(node, "failure" if status == "failed" else status)
+    suite.attrib.update(tests=str(len(rows)), failures=str(counts["failed"]),
+                        errors=str(counts["error"]), skipped=str(counts["skipped"]))
+    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+
+
+@pytest.mark.parametrize("rows", [
+    [],
+    [("call", "passed", None)],
+    [("call", "failed", 'tests_unit/test_&"<>.py')],
+    [("setup", "error", "tests_unit/test_å.py"), ("subtest", "skipped", TEST_FILE)],
+    [("call", "passed", TEST_FILE)] * 100,
+])
+def test_incremental_encoding_preserves_previous_exact_bytes(rows):
+    raw = events.render(rows)
+    assert raw == previous_tree_encoding(rows)
+    assert events._canonical_events(raw) == rows
+
+
+def test_event_renderer_enforces_byte_budget_before_serializing_all_cases(monkeypatch):
+    rows = [("call", "passed", TEST_FILE)] * 20
+    single = events.render(rows[:1])
+    monkeypatch.setattr(events, "MAX_XML_BYTES", len(single) + 8)
+    original = ET.tostring
+    emitted = []
+
+    def spy(node, *a, **k):
+        emitted.append(node.tag)
+        return original(node, *a, **k)
+
+    monkeypatch.setattr(ET, "tostring", spy)
+    with pytest.raises(ValueError, match="byte budget"):
+        events.render(rows)
+    assert emitted[0] == "testsuites"
+    assert 1 <= emitted.count("testcase") < len(rows)
+
+
+@pytest.mark.parametrize("kind", ["depth", "two_suites", "misplaced_case", "unexpected_child",
+                                  "outcome_attr", "too_many_outcomes", "too_many_cases"])
+def test_standalone_event_inspection_bounds_noncanonical_structure(monkeypatch, kind):
+    raw = events.render([("call", "failed", TEST_FILE)])
+    if kind == "depth":
+        raw = raw.replace(b"<failure />", b"<failure><nested /></failure>")
+    elif kind == "two_suites":
+        raw = raw.replace(b"</testsuites>", b'<testsuite name="x" tests="0" failures="0" errors="0" skipped="0" /></testsuites>')
+    elif kind == "misplaced_case":
+        raw = raw.replace(b"<testcase ", b"<wrapper><testcase ").replace(b"</testcase>", b"</testcase></wrapper>")
+    elif kind == "unexpected_child":
+        raw = raw.replace(b"<failure />", b"<properties />")
+    elif kind == "outcome_attr":
+        raw = raw.replace(b"<failure />", b'<failure message="private" />')
+    elif kind == "too_many_outcomes":
+        raw = raw.replace(b"<failure />", b"<failure /><failure />")
+    else:
+        raw = events.render([("call", "passed", TEST_FILE)] * 2)
+        monkeypatch.setattr(events, "MAX_EVENTS", 1)
+    with pytest.raises(ValueError):
+        events.inspect_report(raw)

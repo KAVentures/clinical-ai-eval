@@ -229,3 +229,104 @@ def test_cli_publish_inspect_and_verify(prepared_batch, tmp_path, capsys):
     assert assembly.main(["publish", *flags]) == 2
     assert assembly.main(["verify", *flags, "--manifest-sha256", mp,
                           "--output", str(target / "forbidden.json")]) == 2
+
+
+@pytest.mark.parametrize("kind", ["extra_root", "extra_response", "remove_response",
+                                  "replace_response", "replace_manifest", "rewrite_response"])
+def test_custody_refuses_observed_mid_read_directory_changes(prepared_batch, tmp_path,
+                                                           monkeypatch, kind):
+    inputs, _ = prepared_batch
+    target = tmp_path / "batch"
+    manifest = assembly.publish(target, *inputs, authorized=True)
+    responses = target / assembly.RESPONSES
+    first = responses / "response-001.json"
+    last = responses / "response-002.json"
+    original = bundle._read_regular
+    changed = []
+
+    def interrupted(path, maximum):
+        raw = original(path, maximum)
+        if Path(path) == last and not changed:
+            changed.append(kind)
+            if kind == "extra_root":
+                (target / "unexpected.json").write_text("{}")
+            elif kind == "extra_response":
+                (responses / "unexpected.json").write_text("{}")
+            elif kind == "remove_response":
+                first.unlink()
+            elif kind in ("replace_response", "replace_manifest"):
+                victim = first if kind == "replace_response" else target / assembly.MANIFEST
+                replacement = tmp_path / "replacement"
+                replacement.write_bytes(victim.read_bytes())
+                replacement.replace(victim)
+            else:
+                old = first.read_bytes()
+                # Alter already-read content without changing its length.
+                first.write_bytes(b" " + old[1:])
+                assert first.read_bytes() != old
+        return raw
+
+    monkeypatch.setattr(bundle, "_read_regular", interrupted)
+    with pytest.raises(gate.GateError):
+        assembly.inspect_custody(target, manifest["sha256"], authorized=True)
+    assert changed == [kind]
+
+
+def test_directory_snapshot_observes_no_change_from_read_access(tmp_path):
+    member = tmp_path / "response-001.json"
+    member.write_bytes(b"{}")
+    names = [member.name]
+    found, before = batch._capture_members(tmp_path, names, label="synthetic")
+    assert found[member.name].read_bytes() == b"{}"
+    batch._confirm_members(tmp_path, names, before, label="synthetic")
+
+
+@pytest.mark.parametrize("loader,prefix", [("loose", "response"), ("prepared", "prepared")])
+@pytest.mark.parametrize("kind", ["extra", "removed", "replace", "rewrite"])
+def test_ordered_loaders_reject_observed_changes_after_final_read(tmp_path, monkeypatch,
+                                                               loader, prefix, kind):
+    first = tmp_path / (prefix + "-001.json")
+    last = tmp_path / (prefix + "-002.json")
+    first.write_bytes(b'{"synthetic":1}')
+    last.write_bytes(b'{"synthetic":2}')
+    original = bundle._read_regular
+    changes = []
+
+    def interrupted(path, maximum):
+        raw = original(path, maximum)
+        if Path(path) == last:
+            changes.append(kind)
+            if kind == "extra":
+                (tmp_path / "extra.json").write_bytes(b"{}")
+            elif kind == "removed":
+                first.unlink()
+            elif kind == "replace":
+                # Keep the original open so its inode cannot be immediately reused.
+                with first.open("rb") as held:
+                    first.unlink()
+                    first.write_bytes(held.read())
+            else:
+                first.write_bytes(b'{"synthetic":3}')
+        return raw
+
+    monkeypatch.setattr(bundle, "_read_regular", interrupted)
+    with pytest.raises(gate.GateError):
+        if loader == "loose":
+            batch._read_items(tmp_path, 2)
+        else:
+            assembly._prepared(tmp_path, ["1" * 64, "2" * 64])
+    assert changes == [kind]
+
+
+def test_member_identity_detects_replaced_root_even_with_identical_files(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    member = root / "response-001.json"
+    member.write_bytes(b"{}")
+    names = [member.name]
+    _, before = batch._capture_members(root, names, label="synthetic")
+    root.rename(tmp_path / "old-root")
+    root.mkdir()
+    member.write_bytes(b"{}")
+    with pytest.raises(gate.GateError, match="changed during read"):
+        batch._confirm_members(root, names, before, label="synthetic")

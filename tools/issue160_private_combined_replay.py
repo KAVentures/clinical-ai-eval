@@ -11,7 +11,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import io
-import json
 import os
 from pathlib import Path
 import stat
@@ -99,13 +98,7 @@ def _names(names):
 
 
 def _json(raw):
-    gate.require(isinstance(raw, bytes) and 0 < len(raw) <= MAX_JSON,
-                 "bounded replay JSON required")
-    try:
-        return json.loads(raw.decode("utf-8"), object_pairs_hook=gate._unique,
-                          parse_constant=gate._constant)
-    except (ValueError, UnicodeError, RecursionError) as exc:
-        raise gate.GateError("invalid private replay JSON") from exc
+    return gate.decode_json(raw, MAX_JSON)
 
 
 def _pins(value, has_report, has_ci_export):
@@ -126,33 +119,22 @@ def _pins(value, has_report, has_ci_export):
     return dict(value)
 
 
-def _read_regular(path, maximum):
-    """Refuse special files, symlinks, oversized reads and changed byte lengths."""
-    path = Path(path)
-    gate.require(not path.is_symlink() and path.is_file(), "regular private replay file required")
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) |
-                 getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
-    with os.fdopen(fd, "rb") as handle:
-        info = os.fstat(handle.fileno())
-        gate.require(stat.S_ISREG(info.st_mode) and 0 < info.st_size <= maximum,
-                     "private replay member size or type refused")
-        raw = handle.read(maximum + 1)
-    gate.require(len(raw) == info.st_size and len(raw) <= maximum,
-                 "private replay member changed or exceeds limit")
-    return raw
+# These helpers are shared by all private readers, including the original
+# standalone integration gate and wheel CI tools. Keep these compatibility
+# aliases for existing package consumers and tests.
+_file_identity = gate._file_identity
+_read_regular = gate._read_regular
+_capture_directory = gate._capture_directory
+_confirm_directory = gate._confirm_directory
 
 
 def _read_directory(directory, *, from_ci_export=False):
     root = Path(directory)
-    gate.require(root.is_dir() and not root.is_symlink(), "private replay directory required")
-    entries = {}
-    for entry in root.iterdir():
-        gate.require(len(entries) < len(JSON_NAMES) + len(ARCHIVES) + len(OPTIONAL_JSON),
-                     "too many private replay members")
-        _limit(entry.name)
-        gate.require(entry.name != MANIFEST_NAME and entry.name not in entries,
-                     "unexpected private replay input")
-        entries[entry.name] = entry
+    entries, before = _capture_directory(
+        root, label="replay", maximum_members=len(JSON_NAMES) + len(ARCHIVES) + len(OPTIONAL_JSON))
+    for name in entries:
+        _limit(name)
+        gate.require(name != MANIFEST_NAME, "unexpected private replay input")
     if from_ci_export:
         generated = {"run.json", "jobs.json", "artifacts.json"}
         gate.require(not generated & set(entries) and set(CI_EXPORT_NAMES) <= set(entries),
@@ -161,12 +143,14 @@ def _read_directory(directory, *, from_ci_export=False):
         names = sorted(entries)
     else:
         names = _names(list(entries))
+    gate._preflight_directory_bytes(before, {name: _limit(name) for name in names}, MAX_AGGREGATE)
     result, total = {}, 0
     for name in names:
         raw = _read_regular(entries[name], min(_limit(name), MAX_AGGREGATE - total))
         total += len(raw)
         gate.require(total <= MAX_AGGREGATE, "private replay input budget exceeded")
         result[name] = raw
+    _confirm_directory(root, names, before, label="replay")
     return result
 
 
@@ -352,12 +336,8 @@ def _member_info(entry):
     return name
 
 
-def _read_entry(archive, entry, maximum):
-    with archive.open(entry) as handle:
-        raw = handle.read(maximum + 1)
-    gate.require(len(raw) == entry.file_size and len(raw) <= maximum,
-                 "private replay archive member length differs")
-    return raw
+def _read_entry(archive, entry, maximum, raw):
+    return gate.read_zip_member(archive, entry, maximum, archive_bytes=raw)
 
 
 def open_package(raw, manifest_pin, *, authorized=False):
@@ -367,6 +347,7 @@ def open_package(raw, manifest_pin, *, authorized=False):
     gate.require(isinstance(raw, bytes) and 0 < len(raw) <= MAX_PACKAGE,
                  "bounded private replay package required")
     try:
+        gate.preflight_zip(raw, len(JSON_NAMES) + len(ARCHIVES) + len(OPTIONAL_JSON) + 1)
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
             entries = archive.infolist()
             gate.require(len(entries) <= len(JSON_NAMES) + len(ARCHIVES) + len(OPTIONAL_JSON) + 1,
@@ -380,17 +361,22 @@ def open_package(raw, manifest_pin, *, authorized=False):
                 total += entry.file_size
                 gate.require(total <= MAX_AGGREGATE + MAX_MANIFEST, "private replay archive budget exceeded")
             gate.require(MANIFEST_NAME in index, "private replay manifest missing")
-            manifest = _json(_read_entry(archive, index.pop(MANIFEST_NAME), MAX_MANIFEST))
+            gate.preflight_zip_layout(archive, {name: entry.file_size for name, entry in index.items()},
+                                      archive_bytes=raw)
+            manifest = _json(_read_entry(archive, index.pop(MANIFEST_NAME), MAX_MANIFEST, raw))
             p, declared = _manifest_rows(manifest, manifest_pin)
             same(sorted(index), sorted(declared), "archive member roster differs from manifest")
+            # Validate every manifest size before expanding any payload;
+            # a late inconsistent member must not trigger earlier reads.
+            for name, row in declared.items():
+                same(index[name].file_size, row["size_bytes"], "archive member size differs from manifest")
             members = {}
             for name in sorted(index):
                 row = declared[name]
-                same(index[name].file_size, row["size_bytes"], "archive member size differs from manifest")
-                data = _read_entry(archive, index[name], row["size_bytes"])
+                data = _read_entry(archive, index[name], row["size_bytes"], raw)
                 same(_sha(data), row["sha256"], "archive member digest differs from manifest")
                 members[name] = data
-    except (OSError, ValueError, RuntimeError, EOFError, UnicodeError, RecursionError, zipfile.BadZipFile) as exc:
+    except gate.ZIP_READ_ERRORS as exc:
         raise gate.GateError("invalid private replay package") from exc
     same(_manifest(members, p["semantic_pins"]), manifest, "private replay manifest does not reproduce")
     return manifest, members
@@ -399,6 +385,8 @@ def open_package(raw, manifest_pin, *, authorized=False):
 def replay(repository, raw, manifest_pin, *, authorized=False, expected_package_sha256=None):
     """Run native combined assess or exact native verify on the package's inputs."""
     gate.require(authorized is True, "explicit private package authorization required")
+    gate.require(isinstance(raw, bytes) and 0 < len(raw) <= MAX_PACKAGE,
+                 "bounded private replay package required")
     if expected_package_sha256 is not None:
         same(_sha(raw), gate._digest(expected_package_sha256), "private package byte digest differs")
     manifest, members = open_package(raw, manifest_pin, authorized=True)

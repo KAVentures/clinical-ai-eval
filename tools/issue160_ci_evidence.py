@@ -10,7 +10,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import io
-import json
 import os
 from pathlib import Path
 import re
@@ -152,16 +151,14 @@ def read_receipt_directory(directory, report, identity):
     """Read only the exact passing-stage files, using the native bounded reader."""
     payload = _report_payload(report, identity)
     root = Path(directory)
-    gate.require(root.is_dir() and not root.is_symlink(), "private receipt directory required")
     passed = {row["stage"] + ".json": row["stage"] for row in payload["stages"]
               if row["state"] == "passed"}
-    actual = set()
-    for path in root.iterdir():
-        gate.require(path.name in passed and path.name not in actual,
-                     "unexpected retained receipt directory member")
-        actual.add(path.name)
-    gate.require(actual == set(passed), "exact retained receipt directory roster required")
-    return {stage: acceptance._read(root / name) for name, stage in passed.items()}
+    entries, before = gate._capture_directory(root, set(passed), label="installed receipt")
+    gate._preflight_directory_bytes(before, dict.fromkeys(passed, acceptance.MAX_OUTPUT),
+                                    len(passed) * acceptance.MAX_OUTPUT)
+    receipts = {stage: acceptance._read(entries[name]) for name, stage in passed.items()}
+    gate._confirm_directory(root, set(passed), before, label="installed receipt")
+    return receipts
 
 
 def make_manifest(identity, report, receipts):
@@ -363,6 +360,7 @@ def _read_archive(raw, expected):
     gate.require(isinstance(raw, bytes) and 0 < len(raw) <= MAX_ARCHIVE, "bounded artifact archive required")
     gate.require(hashlib.sha256(raw).hexdigest() == expected, "artifact archive digest differs")
     try:
+        gate.preflight_zip(raw, len(acceptance.STAGES) + 2)
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
             entries = archive.infolist()
             names = {x.filename for x in entries}
@@ -379,30 +377,21 @@ def _read_archive(raw, expected):
                              stat.S_IFMT(mode) in (0, stat.S_IFREG) and
                              entry.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED) and
                              0 < entry.file_size <= MAX_ENTRY, "unsupported receipt archive member")
-                with archive.open(entry) as handle:
-                    data = handle.read(MAX_ENTRY + 1)
-                gate.require(len(data) == entry.file_size and len(data) <= MAX_ENTRY,
-                             "receipt archive member length differs")
+            gate.preflight_zip_layout(archive, dict.fromkeys(names, MAX_ENTRY), archive_bytes=raw)
+            for entry in entries:
+                data = gate.read_zip_member(archive, entry, MAX_ENTRY, archive_bytes=raw)
                 if entry.filename in required:
-                    docs[entry.filename] = json.loads(data.decode("utf-8"), object_pairs_hook=gate._unique,
-                                                      parse_constant=gate._constant)
+                    docs[entry.filename] = gate.decode_json(data, MAX_ENTRY)
                 else:
                     stage = entry.filename[len("receipts/"):-len(".json")]
                     receipts[stage] = data
             return docs, receipts
-    except (OSError, ValueError, UnicodeError, RuntimeError, EOFError, RecursionError, zipfile.BadZipFile) as exc:
+    except gate.ZIP_READ_ERRORS as exc:
         raise gate.GateError("invalid receipt archive") from exc
 
 
 def _archive_bytes(path):
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
-    with os.fdopen(fd, "rb") as handle:
-        info = os.fstat(handle.fileno())
-        gate.require(stat.S_ISREG(info.st_mode) and info.st_size <= MAX_ARCHIVE,
-                     "regular bounded receipt archive required")
-        data = handle.read(MAX_ARCHIVE + 1)
-    gate.require(len(data) <= MAX_ARCHIVE, "receipt archive too large")
-    return data
+    return gate._read_regular(path, MAX_ARCHIVE, allow_empty=True)
 
 
 def assess(plan, plan_pin, run, jobs, artifacts, raw=None):

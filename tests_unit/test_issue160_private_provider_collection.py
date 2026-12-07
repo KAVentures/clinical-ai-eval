@@ -315,3 +315,56 @@ def test_cli_collect_and_inspect_explicit_network_boundary(reader, tmp_path, mon
     assert capsys.readouterr().out.strip() == pin
     assert gate.read_json(output)["sha256"] == pin
     assert collection.main(flags) == 2
+
+
+@pytest.mark.parametrize("kind", ["extra", "removed", "identical_replacement"])
+def test_collection_refuses_mutation_after_last_member(retained, tmp_path, monkeypatch, kind):
+    root, manifest, args = retained
+    original = bundle._read_regular
+    reads = []
+    expected = 1 + len(manifest["payload"]["members"])
+
+    def mutate(path, maximum):
+        raw = original(path, maximum)
+        reads.append(path)
+        if len(reads) == expected:
+            victim = root / collection.MANIFEST
+            if kind == "extra":
+                (root / "unexpected.json").write_bytes(b"{}")
+            elif kind == "removed":
+                victim.unlink()
+            else:
+                replacement = tmp_path / "replacement"
+                replacement.write_bytes(victim.read_bytes())
+                replacement.replace(victim)
+        return raw
+
+    monkeypatch.setattr(bundle, "_read_regular", mutate)
+    with pytest.raises(gate.GateError):
+        collection.inspect(root, manifest["sha256"], *args, authorized=True)
+    assert len(reads) == expected
+
+
+@pytest.mark.parametrize("kind", ["changed_member_size", "aggregate"])
+def test_manifest_directory_preflight_refuses_before_payload_reads(retained, monkeypatch, kind):
+    root, value, _ = retained
+    files = {path.name: path.read_bytes() for path in root.iterdir()}
+    manifest_name = collection.MANIFEST
+    if kind == "changed_member_size":
+        victim = root / next(name for name in sorted(files) if name != manifest_name)
+        victim.write_bytes(victim.read_bytes() + b"x")
+    else:
+        monkeypatch.setattr(collection, "MAX_MANIFEST", len(files[manifest_name]))
+        monkeypatch.setattr(collection, "MAX_TOTAL", sum(map(len, files.values())) - len(files[manifest_name]) - 1)
+    original = collection.bundle._read_regular
+    reads = []
+
+    def spy(path, maximum):
+        reads.append(path.name)
+        assert path.name == manifest_name, "payload read before full size preflight"
+        return original(path, maximum)
+
+    monkeypatch.setattr(collection.bundle, "_read_regular", spy)
+    with pytest.raises(gate.GateError):
+        collection._read(root, value["sha256"])
+    assert reads == ([manifest_name] if kind == "changed_member_size" else [])

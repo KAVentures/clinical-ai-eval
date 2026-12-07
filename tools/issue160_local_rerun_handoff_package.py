@@ -257,6 +257,7 @@ def open_package(raw, manifest_pin, package_pin, *, authorized=False):
                  "bounded private handoff package required")
     same(bundle._sha(raw), gate._digest(package_pin), "handoff package byte pin differs")
     try:
+        gate.preflight_zip(raw, len(MEMBERS) + 1)
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
             entries = archive.infolist()
             gate.require(len(entries) == len(MEMBERS) + 1, "handoff package member count differs")
@@ -266,18 +267,20 @@ def open_package(raw, manifest_pin, package_pin, *, authorized=False):
                 gate.require(name not in index, "duplicate handoff archive member")
                 index[name] = entry
             same(sorted(index), sorted((MANIFEST, *MEMBERS)), "handoff archive member roster differs")
-            manifest_bytes = bundle._read_entry(archive, index.pop(MANIFEST), LIMITS[MANIFEST])
+            gate.preflight_zip_layout(archive, {name: LIMITS[name] for name in index}, archive_bytes=raw)
+            manifest_bytes = bundle._read_entry(archive, index.pop(MANIFEST), LIMITS[MANIFEST], raw)
             manifest = bundle._json(manifest_bytes)
             p, declared = _manifest_rows(manifest, manifest_pin)
             gate.require(manifest_bytes == directory._json(manifest), "noncanonical handoff manifest bytes")
+            for name, row in declared.items():
+                same(index[name].file_size, row["size_bytes"], "handoff member size differs")
             files = {}
             for name in sorted(index):
                 row = declared[name]
-                same(index[name].file_size, row["size_bytes"], "handoff member size differs")
-                data = bundle._read_entry(archive, index[name], row["size_bytes"])
+                data = bundle._read_entry(archive, index[name], row["size_bytes"], raw)
                 same(bundle._sha(data), row["sha256"], "handoff member byte digest differs")
                 files[name] = data
-    except (OSError, ValueError, RuntimeError, EOFError, UnicodeError, RecursionError, zipfile.BadZipFile) as exc:
+    except gate.ZIP_READ_ERRORS as exc:
         raise gate.GateError("invalid private handoff package") from exc
     h, value = bundle._json(files[HANDOFF]), bundle._json(files[SUPPLEMENT])
     rebuilt, expected = _bytes(h, p["handoff_sha256"], value, p["supplement_sha256"])

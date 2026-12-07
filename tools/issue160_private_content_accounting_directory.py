@@ -159,25 +159,30 @@ def _manifest(value, pin):
 
 def _read(root, pin):
     root = Path(root)
-    gate.require(root.is_dir() and not root.is_symlink(), "private accounting directory required")
-    raw = bundle._read_regular(root / MANIFEST, LIMITS[MANIFEST])
+    entries, before = bundle._capture_directory(
+        root, label="accounting", maximum_members=len(LIMITS))
+    gate.require(MANIFEST in entries and set(entries) <= set(LIMITS),
+                 "accounting directory roster differs")
+    limits = {name: LIMITS[name] for name in entries}
+    gate._preflight_directory_bytes(before, limits, MAX_DIRECTORY_BYTES)
+    raw = bundle._read_regular(entries[MANIFEST], LIMITS[MANIFEST])
     value = bundle._json(raw)
     p, index = _manifest(value, pin)
     gate.require(raw == directory._json(value), "noncanonical accounting manifest bytes")
-    entries = {}
-    for path in root.iterdir():
-        gate.require(path.name in {*index, MANIFEST} and path.is_file() and not path.is_symlink(),
-                     "unexpected accounting directory member")
-        entries[path.name] = path
-    same(sorted(entries), sorted([*index, MANIFEST]), "accounting directory incomplete")
+    names = [*index, MANIFEST]
+    same(sorted(entries), sorted(names), "accounting directory roster differs")
+    sizes = {name: row["size_bytes"] for name, row in index.items()}
+    sizes[MANIFEST] = len(raw)
+    gate._preflight_directory_bytes(before, limits, MAX_DIRECTORY_BYTES, exact_sizes=sizes)
     files, total = {MANIFEST: raw}, len(raw)
     for name, row in index.items():
-        data = bundle._read_regular(entries[name], LIMITS[name])
+        data = bundle._read_regular(entries[name], min(row["size_bytes"], MAX_DIRECTORY_BYTES - total))
         same(len(data), row["size_bytes"], "accounting member byte size differs")
         same(directory._sha(data), row["sha256"], "accounting member byte digest differs")
         files[name] = data
         total += len(data)
         gate.require(total <= MAX_DIRECTORY_BYTES, "accounting directory byte budget exceeded")
+    bundle._confirm_directory(root, names, before, label="accounting")
     return value, files
 
 
@@ -188,11 +193,12 @@ def prepare(root, *note_inputs, resolutions=None, resolutions_pin=None, protecte
     root.mkdir(mode=0o700)
     for name in sorted(set(files) - {MANIFEST}):
         bundle._write_private(root / name, files[name])
-    for name in sorted(set(files) - {MANIFEST}):
-        gate.require(bundle._read_regular(root / name, LIMITS[name]) == files[name],
+    names = sorted(set(files) - {MANIFEST})
+    entries, before = bundle._capture_directory(root, names, label="accounting publication")
+    for name in names:
+        gate.require(bundle._read_regular(entries[name], len(files[name])) == files[name],
                      "published accounting member differs")
-    same(sorted(entry.name for entry in root.iterdir()), sorted(set(files) - {MANIFEST}),
-         "unexpected member before accounting manifest publication")
+    bundle._confirm_directory(root, names, before, label="accounting publication")
     bundle._write_private(root / MANIFEST, files[MANIFEST])
     retained, checked = _read(root, value["sha256"])
     same(retained, value, "published accounting manifest differs")

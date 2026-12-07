@@ -578,3 +578,57 @@ def test_resealed_resolved_basis_approval_rejected_even_when_all_outer_pins_matc
     write(target, files)
     with pytest.raises(ValueError, match="basis claims approval"):
         export.inspect_custody(target, changed["sha256"], authorized=True)
+
+
+@pytest.mark.parametrize("kind", ["extra", "removed", "identical_replacement"])
+def test_accounting_custody_refuses_mutation_after_last_read(native, tmp_path, monkeypatch, kind):
+    manifest, files = build(native)
+    root = tmp_path / "accounting"
+    write(root, files)
+    original = bundle._read_regular
+    reads = []
+
+    def mutate(path, maximum):
+        raw = original(path, maximum)
+        reads.append(path)
+        if len(reads) == len(files):
+            victim = root / export.MANIFEST
+            if kind == "extra":
+                (root / "unexpected.json").write_bytes(b"{}")
+            elif kind == "removed":
+                victim.unlink()
+            else:
+                replacement = tmp_path / "replacement"
+                replacement.write_bytes(victim.read_bytes())
+                replacement.replace(victim)
+        return raw
+
+    monkeypatch.setattr(bundle, "_read_regular", mutate)
+    with pytest.raises(gate.GateError):
+        export._read(root, manifest["sha256"])
+    assert len(reads) == len(files)
+
+
+@pytest.mark.parametrize("kind", ["changed_member_size", "aggregate"])
+def test_manifest_directory_preflight_refuses_before_payload_reads(native, tmp_path, monkeypatch, kind):
+    value, files = build(native)
+    root = tmp_path / "accounting"
+    write(root, files)
+    manifest_name = export.MANIFEST
+    if kind == "changed_member_size":
+        victim = root / next(name for name in sorted(files) if name != manifest_name)
+        victim.write_bytes(victim.read_bytes() + b"x")
+    else:
+        monkeypatch.setattr(export, "MAX_DIRECTORY_BYTES", sum(map(len, files.values())) - 1)
+    original = export.bundle._read_regular
+    reads = []
+
+    def spy(path, maximum):
+        reads.append(path.name)
+        assert path.name == manifest_name, "payload read before full size preflight"
+        return original(path, maximum)
+
+    monkeypatch.setattr(export.bundle, "_read_regular", spy)
+    with pytest.raises(gate.GateError):
+        export._read(root, value["sha256"])
+    assert reads == ([manifest_name] if kind == "changed_member_size" else [])

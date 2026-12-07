@@ -416,3 +416,58 @@ def test_cli_capture_runner_identity_and_version(prepared, tmp_path, monkeypatch
     assert ci.capture_identity(prepared[0], env, event, runner_job="test") == i
     monkeypatch.setenv("GITHUB_JOB", "wheel")
     assert tested.main([*args[:-1], str(tmp_path / "refused.json")]) == 2
+
+
+@pytest.mark.parametrize("versions", [(), ("3.9",), ("3.11", "3.12"), tested.VERSIONS])
+def test_archive_directory_preserves_partial_roster(tmp_path, versions):
+    expected = {version: version.encode("ascii") for version in versions}
+    for version, data in expected.items():
+        (tmp_path / ("pytest-" + version + ".zip")).write_bytes(data)
+    assert tested._read_archives(tmp_path) == expected
+
+
+@pytest.mark.parametrize("kind", ["extra", "removed", "identical_replacement", "rewrite"])
+def test_archive_directory_refuses_post_read_mutation(tmp_path, monkeypatch, kind):
+    for version in ("3.9", "3.12"):
+        (tmp_path / ("pytest-" + version + ".zip")).write_bytes(b"abcd")
+    original = tested.bundle._read_regular
+    reads = []
+
+    def interrupted(path, maximum):
+        data = original(path, maximum)
+        reads.append(path)
+        if len(reads) == 2:
+            victim = reads[0]
+            if kind == "extra":
+                (tmp_path / "pytest-3.11.zip").write_bytes(b"abcd")
+            elif kind == "removed":
+                victim.unlink()
+            elif kind == "rewrite":
+                victim.write_bytes(b"wxyz")
+            else:
+                replacement = tmp_path / "replacement"
+                replacement.write_bytes(b"abcd")
+                replacement.replace(victim)
+        return data
+
+    monkeypatch.setattr(tested.bundle, "_read_regular", interrupted)
+    with pytest.raises(gate.GateError):
+        tested._read_archives(tmp_path)
+    assert len(reads) == 2
+
+
+def test_archive_directory_bounds_before_read_and_allows_exact_budget(tmp_path, monkeypatch):
+    for version in ("3.9", "3.12"):
+        (tmp_path / ("pytest-" + version + ".zip")).write_bytes(b"abcd")
+    monkeypatch.setattr(tested, "MAX_ARCHIVE_BYTES", 4)
+    monkeypatch.setattr(tested, "MAX_TOTAL_ARCHIVE_BYTES", 8)
+    assert len(tested._read_archives(tmp_path)) == 2
+    monkeypatch.setattr(tested.bundle, "_read_regular",
+                        lambda *a, **k: pytest.fail("over-budget archive read"))
+    monkeypatch.setattr(tested, "MAX_TOTAL_ARCHIVE_BYTES", 7)
+    with pytest.raises(gate.GateError, match="aggregate byte budget"):
+        tested._read_archives(tmp_path)
+    monkeypatch.setattr(tested, "MAX_TOTAL_ARCHIVE_BYTES", 8)
+    monkeypatch.setattr(tested, "MAX_ARCHIVE_BYTES", 3)
+    with pytest.raises(gate.GateError, match="member exceeds size limit"):
+        tested._read_archives(tmp_path)

@@ -298,3 +298,173 @@ def test_bounded_roster_and_bad_csv(monkeypatch):
     monkeypatch.setattr(audit, "MAX_RECORD_BYTES", 4)
     with pytest.raises(ERRORS):
         audit.parse_record(b"a.py,,\n", site)
+
+
+@pytest.mark.parametrize("kind", ["record", "launcher", "late_launcher", "stable_site", "non_site"])
+def test_audit_refuses_observed_mutation_after_read(prepared, monkeypatch, kind):
+    destination, site, dists = prepared
+    receipt = native(site, dists)
+    original = audit._read
+    seen = []
+    root = destination / "venv"
+
+    def interrupted(path, limit):
+        raw = original(path, limit)
+        # Wait until the specific evidence has already been consumed.
+        if kind == "launcher":
+            trigger = path == root / "bin/clinical-ai-eval"
+        elif kind == "record":
+            trigger = path == ledger(prepared)
+        elif kind == "non_site":
+            trigger = path == root / "bin/fixture-tool"
+        else:
+            trigger = path == ledger(prepared)
+        if trigger and not seen:
+            seen.append(path)
+            if kind in ("record", "launcher"):
+                path.write_bytes(raw + b"changed")
+            elif kind == "late_launcher":
+                (root / "bin/late-command").write_bytes(b"synthetic")
+            elif kind == "stable_site":
+                (site / "caeval/model.py").write_bytes(b"changed")
+            else:
+                (root / "share/fixture/info.txt").write_bytes(b"changed")
+        return raw
+
+    monkeypatch.setattr(audit, "_read", interrupted)
+    # For non-site observations, mutate after all claim paths have been seen,
+    # rather than depending on lexical ordering of launcher and data claims.
+    if kind == "non_site":
+        monkeypatch.setattr(audit, "_read", original)
+        confirm = audit._confirm_paths
+
+        def late(root_arg, observations):
+            seen.append(root_arg)
+            (root / "share/fixture/info.txt").write_bytes(b"changed")
+            return confirm(root_arg, observations)
+
+        monkeypatch.setattr(audit, "_confirm_paths", late)
+    with pytest.raises(ERRORS):
+        audit.audit(destination, receipt, SOURCE, RELEASE)
+    assert seen
+
+
+def test_audit_record_budget_precedes_any_ledger_read(prepared, monkeypatch):
+    destination, site, dists = prepared
+    receipt = native(site, dists)
+    size = sum(ledger(prepared, name).stat().st_size
+               for name in ("clinical_ai_eval", "fixture_dependency"))
+    monkeypatch.setattr(audit, "MAX_TOTAL_RECORD_BYTES", size - 1)
+    monkeypatch.setattr(audit, "_read", lambda *a, **k: pytest.fail("over-budget audit read"))
+    with pytest.raises(audit.RecordError, match="aggregate byte budget"):
+        audit.audit(destination, receipt, SOURCE, RELEASE)
+
+
+def test_native_custody_observation_refuses_change_between_capture_and_audit(prepared):
+    destination, site, dists = prepared
+    custody = {}
+    dep.compare_installed(site, dists, _custody=custody)
+    receipt = native(site, dists)
+    target = site / "caeval/model.py"
+    raw = target.read_bytes()
+    target.write_bytes(b"x" * len(raw))
+    with pytest.raises(audit.RecordError, match="since native dependency comparison"):
+        audit.audit(destination, receipt, SOURCE, RELEASE,
+                    _expected_site_snapshot=custody["site"])
+
+
+def test_audit_custody_not_serialized(prepared):
+    destination, site, dists = prepared
+    custody = {}
+    dep.compare_installed(site, dists, _custody=custody)
+    receipt = native(site, dists)
+    bound = audit.audit(destination, receipt, SOURCE, RELEASE,
+                        _expected_site_snapshot=custody["site"])
+    assert bound == audit.audit(destination, receipt, SOURCE, RELEASE)
+
+
+@pytest.mark.parametrize("line_end", [b"\n", b"\r\n", b"\r"])
+def test_installed_record_preserves_quoted_path(line_end):
+    raw = b'"a,""quoted"".py",,' + line_end + b"b.py,,"
+    rows = audit.parse_record(raw, ("lib", "python3.13", "site-packages"))
+    assert [r["site_path"] for r in rows.values()] == ['a,"quoted".py', "b.py"]
+
+
+def test_installed_record_rejects_wide_row_before_csv_decoding(monkeypatch):
+    monkeypatch.setattr(app.csv, "reader", lambda *a, **k: pytest.fail("wide RECORD reached decoder"))
+    with pytest.raises(audit.RecordError, match="malformed installed RECORD"):
+        audit.parse_record(b"," * (2 * app.MAX_PATH + 257), ("lib", "site-packages"))
+
+
+@pytest.mark.parametrize("kind", ["malformed", "duplicate_owner"])
+def test_complete_ownership_roster_checked_before_any_launcher_read(prepared, monkeypatch, kind):
+    destination, site, dists = prepared
+    second = ledger(prepared, "fixture_dependency")
+    if kind == "malformed":
+        second.write_bytes(b'"unterminated')
+    else:
+        edit(second, lambda rs: rs + [record_entry("caeval/model.py", None)])
+    receipt = native(site, dists)
+    original = audit._read
+
+    def guarded(path, limit):
+        assert path.parent.name != "bin", "launcher read before complete RECORD validation"
+        return original(path, limit)
+
+    monkeypatch.setattr(audit, "_read", guarded)
+    with pytest.raises(ERRORS):
+        audit.audit(destination, receipt, SOURCE, RELEASE)
+
+
+def test_launcher_aggregate_budget_precedes_all_launcher_reads(prepared, monkeypatch):
+    destination, site, dists = prepared
+    root = destination / "venv/bin"
+    size = sum((root / name).stat().st_size for name in ("clinical-ai-eval", "fixture-tool"))
+    receipt = native(site, dists)
+    monkeypatch.setattr(audit, "MAX_TOTAL_LAUNCHER_BYTES", size - 1)
+    original = audit._read
+
+    def guarded(path, limit):
+        assert path.parent != root, "over-budget launcher read"
+        return original(path, limit)
+
+    monkeypatch.setattr(audit, "_read", guarded)
+    with pytest.raises(audit.RecordError, match="launcher aggregate byte budget"):
+        audit.audit(destination, receipt, SOURCE, RELEASE)
+
+
+def test_launcher_exact_aggregate_budget_preserves_report(prepared, monkeypatch):
+    baseline = inspect(prepared)
+    root = prepared[0] / "venv/bin"
+    size = sum((root / name).stat().st_size for name in ("clinical-ai-eval", "fixture-tool"))
+    monkeypatch.setattr(audit, "MAX_TOTAL_LAUNCHER_BYTES", size)
+    assert inspect(prepared) == baseline
+
+
+def test_indexed_non_site_matching_preserves_exact_owner_and_header_suffix():
+    outside = [
+        {"distribution": owner, "scheme": scheme,
+         "wheel_path": "fixture.data/" + scheme + "/" + suffix}
+        for owner in ("one", "two") for scheme in ("data", "headers", "scripts")
+        for suffix in ("x", "nested/x", "share/a", "include/x")
+    ]
+    index = audit._index_non_site(outside)
+    for owner in ("one", "two", "other"):
+        for path in ("x", "nested/x", "share/a", "include/x", "include/a/nested/x",
+                     "include/a/include/x", "else/x", "include/xx", "include/a/xx"):
+            previous = any(member["distribution"] == owner and (
+                member["scheme"] == "data" and path == member["wheel_path"].split("/", 2)[2]
+                or member["scheme"] == "headers" and path.startswith("include/") and
+                path.endswith("/" + member["wheel_path"].split("/", 2)[2]))
+                for member in outside)
+            assert audit._matches_non_site(index, owner, path) is previous
+
+
+def test_indexed_non_site_matching_handles_large_roster_without_rescanning():
+    outside = [{"distribution": "fixture", "scheme": "headers",
+                "wheel_path": "fixture.data/headers/dir-%05d/file.h" % n}
+               for n in range(10000)]
+    index = audit._index_non_site(iter(outside))
+    assert audit._matches_non_site(index, "fixture", "include/python/dir-09999/file.h")
+    assert not audit._matches_non_site(index, "fixture", "include/python/dir-10000/file.h")
+    assert not audit._matches_non_site(index, "other", "include/python/dir-09999/file.h")

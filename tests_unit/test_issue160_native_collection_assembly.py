@@ -1,5 +1,6 @@
 """Native assembly reuses the established source, CI and test verifiers."""
 import copy
+import shutil
 
 import pytest
 
@@ -134,3 +135,161 @@ def test_private_output_requires_explicit_custody_and_separate_location(ready, t
         assembly.prepare(ready[1] / "unsafe", *ready, authorized=True)
     with pytest.raises(gate.GateError):
         assembly.prepare(ready[0] / "unsafe", *ready, authorized=True)
+
+
+def synthetic_roster(root, versions=()):
+    root.mkdir()
+    (root / "supplemental" / "archives").mkdir(parents=True)
+    for name in assembly.FIXED:
+        (root / name).write_bytes(b"synthetic")
+    for version in versions:
+        (root / "supplemental" / "archives" / ("pytest-" + version + ".zip")).write_bytes(b"fixture")
+
+
+@pytest.mark.parametrize("versions", [(), ("3.9",), tested.VERSIONS])
+def test_nested_assembly_roster_preserves_optional_archives(tmp_path, versions):
+    root = tmp_path / "synthetic"
+    synthetic_roster(root, versions)
+    entries, before, snapshot = assembly._capture_roster(root, published=False)
+    expected = set(assembly.FIXED) | {"supplemental/archives/pytest-" + v + ".zip" for v in versions}
+    assert set(entries) == expected
+    assert {name for name, _ in snapshot[1]} == expected
+    assembly._confirm_roster(root, expected, before, published=False)
+
+
+@pytest.mark.parametrize("kind", ["root_extra", "nested_extra", "archive_extra", "directory_leaf",
+                                  "symlink_directory", "symlink_leaf", "missing_directory"])
+def test_nested_assembly_roster_refuses_unsafe_members(tmp_path, kind):
+    root = tmp_path / "synthetic"
+    synthetic_roster(root)
+    leaf = root / "supplemental" / "matrix.json"
+    archives = root / "supplemental" / "archives"
+    if kind == "root_extra":
+        (root / "extra").write_bytes(b"x")
+    elif kind == "nested_extra":
+        (root / "supplemental" / "extra").write_bytes(b"x")
+    elif kind == "archive_extra":
+        (archives / "other.zip").write_bytes(b"x")
+    elif kind == "directory_leaf":
+        leaf.unlink()
+        leaf.mkdir()
+    elif kind == "symlink_directory":
+        archives.rmdir()
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        archives.symlink_to(outside, target_is_directory=True)
+    elif kind == "symlink_leaf":
+        leaf.unlink()
+        leaf.symlink_to(root / "combined-plan.json")
+    else:
+        archives.rmdir()
+    with pytest.raises(gate.GateError):
+        assembly._capture_roster(root, published=False)
+
+
+@pytest.mark.parametrize("kind", ["root_leaf_replace", "nested_leaf_replace", "archive_replace", "archive_add"])
+def test_nested_assembly_observes_changes_in_all_levels(tmp_path, kind):
+    root = tmp_path / "synthetic"
+    synthetic_roster(root, ("3.9",))
+    entries, before, _ = assembly._capture_roster(root, published=False)
+    if kind == "archive_add":
+        (root / "supplemental/archives/pytest-3.12.zip").write_bytes(b"fixture")
+    else:
+        name = {"root_leaf_replace": "combined-plan.json", "nested_leaf_replace": "supplemental/matrix.json",
+                "archive_replace": "supplemental/archives/pytest-3.9.zip"}[kind]
+        victim = root / name
+        replacement = tmp_path / "replacement"
+        replacement.write_bytes(victim.read_bytes())
+        replacement.replace(victim)
+    with pytest.raises(gate.GateError):
+        assembly._confirm_roster(root, entries, before, published=False)
+
+
+def test_native_assembly_read_detects_change_after_last_member(ready, tmp_path, monkeypatch):
+    root = tmp_path / "assembled"
+    value = assembly.prepare(root, *ready, authorized=True)
+    count = 1 + len(value["payload"]["members"])
+    original = bundle._read_regular
+    reads = []
+
+    def interrupted(path, maximum):
+        raw = original(path, maximum)
+        reads.append(path)
+        if len(reads) == count:
+            victim = root / "supplemental" / "matrix.json"
+            replacement = tmp_path / "replacement"
+            replacement.write_bytes(victim.read_bytes())
+            replacement.replace(victim)
+        return raw
+
+    monkeypatch.setattr(bundle, "_read_regular", interrupted)
+    with pytest.raises(gate.GateError):
+        assembly._read(root, value["sha256"])
+    assert len(reads) == count
+
+
+@pytest.mark.parametrize("level", ["supplemental", "archives"])
+def test_nested_assembly_refuses_replaced_directory_before_enumerating_it(tmp_path, monkeypatch, level):
+    root = tmp_path / "synthetic"
+    synthetic_roster(root, ("3.9",))
+    victim = root / ("supplemental" if level == "supplemental" else "supplemental/archives")
+    original = bundle._capture_directory
+    scandir = gate.os.scandir
+    replaced = []
+
+    def interrupted(path, *args, **kwargs):
+        result = original(path, *args, **kwargs)
+        parent_label = "assembly root" if level == "supplemental" else "assembly supplemental"
+        if kwargs["label"] == parent_label:
+            old = tmp_path / "previous"
+            victim.rename(old)
+            shutil.copytree(old, victim)
+            replaced.append(victim)
+        return result
+
+    def guarded_scan(path):
+        assert not replaced or path != victim, "replaced directory was enumerated"
+        return scandir(path)
+
+    monkeypatch.setattr(bundle, "_capture_directory", interrupted)
+    monkeypatch.setattr(gate.os, "scandir", guarded_scan)
+    with pytest.raises(gate.GateError, match="differs from parent observation"):
+        assembly._capture_roster(root, published=False)
+    assert replaced == [victim]
+
+
+@pytest.mark.parametrize("level", ["root", "supplemental"])
+def test_nested_assembly_rechecks_earlier_directories_after_archive_scan(tmp_path, monkeypatch, level):
+    root = tmp_path / "synthetic"
+    synthetic_roster(root, ("3.9",))
+    original = bundle._capture_directory
+
+    def interrupted(path, *args, **kwargs):
+        result = original(path, *args, **kwargs)
+        if kwargs["label"] == "assembly archives":
+            parent = root if level == "root" else root / "supplemental"
+            (parent / "late-extra").write_bytes(b"synthetic")
+        return result
+
+    monkeypatch.setattr(bundle, "_capture_directory", interrupted)
+    with pytest.raises(gate.GateError, match="changed during nested enumeration"):
+        assembly._capture_roster(root, published=False)
+
+
+@pytest.mark.parametrize("published", [False, True])
+def test_nested_assembly_payload_budget_excludes_manifest_allowance(tmp_path, monkeypatch, published):
+    root = tmp_path / "synthetic"
+    synthetic_roster(root, ("3.9",))
+    total = sum((root / name).stat().st_size for name in assembly.FIXED) + len(b"fixture")
+    if published:
+        (root / assembly.MANIFEST).write_bytes(b"small manifest")
+    monkeypatch.setattr(assembly, "MAX_TOTAL", total)
+    entries, before, _ = assembly._capture_roster(root, published=published)
+    assembly._confirm_roster(root, entries, before, published=published)
+    monkeypatch.setattr(assembly, "MAX_TOTAL", total - 1)
+    monkeypatch.setattr(bundle, "_read_regular", lambda *a, **k: pytest.fail("over-budget assembly member read"))
+    with pytest.raises(gate.GateError, match="aggregate"):
+        if published:
+            assembly._read(root, "a"*64)
+        else:
+            assembly._capture_roster(root, published=False)

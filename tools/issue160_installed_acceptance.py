@@ -10,11 +10,8 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import json
 import os
 from pathlib import Path
-import signal
-import stat
 import subprocess
 import sys
 import tempfile
@@ -26,6 +23,9 @@ else:
 
 SCHEMA = "issue160-installed-synthetic-acceptance/1"
 MAX_OUTPUT = 2 * 1024 * 1024
+# File-receipt stages may print synthetic progress, but their logs are not
+# retained or used as evidence. Bound them independently of receipt bytes.
+MAX_STAGE_STDOUT = 8 * 1024 * 1024
 MAX_TIMEOUT = 1800
 PRESETS = ("complete", "missing_and_revoked", "source_discrepancy", "missing_review")
 STAGES = ("hospital-launch", "native-mcp", "protected-handoff", *("federation-" + p for p in PRESETS))
@@ -91,21 +91,13 @@ def _same(value, expected):
 
 
 def _read(path):
-    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
-    with os.fdopen(fd, "rb") as handle:
-        info = os.fstat(handle.fileno())
-        gate.require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and
-                     info.st_size <= MAX_OUTPUT, "invalid stage output")
-        raw = handle.read(MAX_OUTPUT + 1)
-    gate.require(len(raw) <= MAX_OUTPUT, "stage output exceeds limit")
-    return raw
+    return gate._read_regular(path, MAX_OUTPUT, single_link=True, allow_empty=True)
 
 
 def _json(raw):
     try:
-        return json.loads(raw.decode("utf-8"), object_pairs_hook=gate._unique,
-                          parse_constant=gate._constant)
-    except (ValueError, UnicodeError, RecursionError) as exc:
+        return gate.decode_json(raw, MAX_OUTPUT)
+    except gate.GateError as exc:
         raise gate.GateError("invalid stage receipt") from exc
 
 
@@ -212,26 +204,26 @@ def _execute(python, stage, timeout, root, receipt_directory=None):
         args += ["--preset", stage[len("federation-"):]]
     if stage not in ("hospital-launch", "native-mcp"):
         args += ["--output", str(receipt)]
+    stdout_receipt = stage in ("hospital-launch", "native-mcp")
     try:
-        with (work / "stdout").open("xb") as stdout, (work / "stderr").open("xb") as stderr:
-            process = subprocess.Popen(args, cwd=work, env=_environment(work), stdin=subprocess.DEVNULL,
-                                       stdout=stdout, stderr=stderr, start_new_session=True)
-            try:
-                code = process.wait(timeout=timeout)
-            except subprocess.TimeoutExpired:
-                return _row(stage, "timeout")
-            finally:
-                # POSIX-only: stop the disposable process group, including
-                # a leaked local server even if its parent already exited.
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                process.wait()
-        if code:
-            return _row(stage, "nonzero_exit", code=code)
+        # Keep the existing POSIX process-group teardown, even on a
+        # successful stage. No unbounded stdout/stderr files are created.
+        # Direct writes by the approved wheel are not sandboxed.
+        code, stdout = gate._bounded_command(
+            args, cwd=work, env=_environment(work),
+            maximum=MAX_OUTPUT if stdout_receipt else MAX_STAGE_STDOUT,
+            timeout=timeout, terminate_group_on_success=True)
+    except gate.CommandTimeout:
+        return _row(stage, "timeout")
+    except (gate.GateError, OSError):
+        # Overflow or execution/cleanup errors do not establish an observed
+        # zero exit status, so do not label them invalid_receipt.
+        return _row(stage, "execution_error")
+    if code:
+        return _row(stage, "nonzero_exit", code=code)
+    try:
         try:
-            raw = _read(work / "stdout" if stage in ("hospital-launch", "native-mcp") else receipt)
+            raw = stdout if stdout_receipt else _read(receipt)
         except OSError as exc:
             raise gate.GateError("stage receipt unavailable") from exc
         digest = receipt_digest(stage, raw)

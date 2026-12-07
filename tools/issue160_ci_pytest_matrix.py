@@ -265,6 +265,7 @@ def _archive(raw, expected):
                  "bounded pytest matrix archive required")
     same(hashlib.sha256(raw).hexdigest(), gate._digest(expected), "pytest matrix archive digest differs")
     try:
+        gate.preflight_zip(raw, 1)
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
             members = archive.infolist()
             gate.require(len(members) == 1 and members[0].filename == MEMBER,
@@ -275,11 +276,9 @@ def _archive(raw, expected):
                          and member.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
                          and 0 < member.file_size <= MAX_RECEIPT_BYTES,
                          "unsupported minimized pytest archive member")
-            with archive.open(member) as handle:
-                data = handle.read(MAX_RECEIPT_BYTES + 1)
-            same(len(data), member.file_size, "pytest summary member length differs")
+            data = gate.read_zip_member(archive, member, MAX_RECEIPT_BYTES, archive_bytes=raw)
             return bundle._json(data)
-    except (OSError, ValueError, UnicodeError, RuntimeError, EOFError, RecursionError, zipfile.BadZipFile) as exc:
+    except gate.ZIP_READ_ERRORS as exc:
         raise gate.GateError("invalid minimized pytest archive") from exc
 
 
@@ -471,17 +470,21 @@ def verify(report, pin, *inputs, authorized=False):
 
 def _read_archives(directory):
     root = Path(directory)
-    gate.require(root.is_dir() and not root.is_symlink(), "private pytest archive directory required")
     names = {"pytest-" + version + ".zip": version for version in VERSIONS}
+    entries, before = bundle._capture_directory(root, label="pytest archive",
+                                                maximum_members=len(names))
+    gate.require(set(entries) <= set(names), "unexpected private pytest archive file")
+    gate._preflight_directory_bytes(before, dict.fromkeys(entries, MAX_ARCHIVE_BYTES),
+                                    MAX_TOTAL_ARCHIVE_BYTES)
     result = {}
     total = 0
-    for entry in root.iterdir():
-        gate.require(entry.name in names and not entry.is_symlink() and entry.is_file(),
-                     "unexpected private pytest archive file")
-        data = bundle._read_regular(entry, MAX_ARCHIVE_BYTES)
+    # Missing archives remain a legitimate incomplete observation.
+    for name in sorted(entries):
+        data = bundle._read_regular(entries[name], min(MAX_ARCHIVE_BYTES, MAX_TOTAL_ARCHIVE_BYTES - total))
         total += len(data)
         gate.require(total <= MAX_TOTAL_ARCHIVE_BYTES, "pytest matrix archive budget exceeded")
-        result[names[entry.name]] = data
+        result[names[name]] = data
+    bundle._confirm_directory(root, set(entries), before, label="pytest archive")
     return result
 
 

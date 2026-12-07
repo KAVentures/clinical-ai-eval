@@ -546,26 +546,24 @@ def prepare_snapshot(value, pin, *inputs, authorized=False, **kwargs):
 
 def _exact_members(root, names, *, label, regular=True):
     """Bound directory traversal by a declared finite member roster."""
-    directory = Path(root)
-    gate.require(directory.is_dir() and not directory.is_symlink(),
-                 "private " + label + " directory required")
-    expected = set(names)
-    gate.require(len(expected) == len(names), "duplicate declared " + label + " member")
-    found = {}
-    for entry in directory.iterdir():
-        gate.require(entry.name in expected and entry.name not in found
-                     and not entry.is_symlink() and (not regular or entry.is_file()),
-                     "unexpected " + label + " member")
-        found[entry.name] = entry
-    same(sorted(found), sorted(expected), label + " directory incomplete")
-    return found
+    return _capture_members(root, names, label=label, regular=regular)[0]
+
+
+def _capture_members(root, names, *, label, regular=True):
+    """Reuse the shared private input directory identity observation."""
+    return bundle._capture_directory(root, names, label=label, regular=regular)
+
+
+def _confirm_members(root, names, expected, *, label, regular=True):
+    bundle._confirm_directory(root, names, expected, label=label, regular=regular)
 
 
 def _read_items(root, count):
     gate.require(type(count) is int and 1 <= count <= batch.MAX_RESPONSES,
                  "invalid local batch directory item count")
     names = ["response-%03d.json" % index for index in range(1, count + 1)]
-    found = _exact_members(root, names, label="local batch response")
+    found, before = _capture_members(root, names, label="local batch response")
+    gate._preflight_directory_bytes(before, dict.fromkeys(names, MAX_ITEM_BYTES), MAX_INPUT_BYTES)
     total = 0
     values = []
     for name in names:
@@ -577,6 +575,7 @@ def _read_items(root, count):
         total += len(raw)
         gate.require(total <= MAX_INPUT_BYTES, "local batch input budget exceeded")
         values.append(bundle._json(raw))
+    _confirm_members(root, names, before, label="local batch response")
     return values
 
 

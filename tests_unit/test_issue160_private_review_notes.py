@@ -685,3 +685,46 @@ def test_notes_cannot_remove_source_gap(changed_source):
     assert by_id(value, anchor)["active_observation_count"] == 1
     assert by_id(value, anchor)["task_closed"] is False
     assert value["payload"]["closed_requirement_count"] == 0
+
+
+@pytest.mark.parametrize("kind", ["extra", "removed", "identical_replacement"])
+def test_note_directory_detects_post_read_mutation(native, tmp_path, monkeypatch, kind):
+    events = event_chain(native[2])
+    root = tmp_path / "notes"
+    write_events(root, events)
+    pins = [event["sha256"] for event in events]
+    original = notes.bundle._read_regular
+    reads = []
+
+    def mutate(path, maximum):
+        raw = original(path, maximum)
+        reads.append(path)
+        if len(reads) == len(pins):
+            victim = root / "note-00001.json"
+            if kind == "extra":
+                (root / "unexpected.json").write_bytes(b"{}")
+            elif kind == "removed":
+                victim.unlink()
+            else:
+                replacement = tmp_path / "replacement"
+                replacement.write_bytes(victim.read_bytes())
+                replacement.replace(victim)
+        return raw
+
+    monkeypatch.setattr(notes.bundle, "_read_regular", mutate)
+    with pytest.raises(ValueError):
+        notes._read_events(root, pins)
+    assert len(reads) == len(pins)
+
+
+def test_note_directory_enforces_actual_byte_budget(native, tmp_path, monkeypatch):
+    events = event_chain(native[2])
+    root = tmp_path / "notes"
+    write_events(root, events)
+    pins = [event["sha256"] for event in events]
+    total = sum(path.stat().st_size for path in root.iterdir())
+    monkeypatch.setattr(notes, "MAX_EVENT_TOTAL_BYTES", total)
+    assert notes._read_events(root, pins) == events
+    monkeypatch.setattr(notes, "MAX_EVENT_TOTAL_BYTES", total - 1)
+    with pytest.raises(ValueError):
+        notes._read_events(root, pins)

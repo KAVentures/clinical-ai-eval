@@ -194,23 +194,26 @@ def _manifest(value, pin):
 
 def _read(directory, pin):
     root = Path(directory)
-    gate.require(root.is_dir() and not root.is_symlink(), "private review queue directory required")
     expected = sorted((*NAMES, MANIFEST_NAME))
-    same(sorted(x.name for x in root.iterdir()), expected, "private export directory roster differs")
-    raw = bundle._read_regular(root / MANIFEST_NAME, LIMITS[MANIFEST_NAME])
+    entries, before = bundle._capture_directory(root, expected, label="review queue")
+    gate._preflight_directory_bytes(before, LIMITS, MAX_BYTES)
+    raw = bundle._read_regular(entries[MANIFEST_NAME], LIMITS[MANIFEST_NAME])
     manifest = bundle._json(raw)
     p = _manifest(manifest, pin)
     gate.require(raw == _json(manifest), "noncanonical private manifest bytes")
+    sizes = {row["name"]: row["size_bytes"] for row in p["members"]}
+    sizes[MANIFEST_NAME] = len(raw)
+    gate._preflight_directory_bytes(before, LIMITS, MAX_BYTES, exact_sizes=sizes)
     files = {MANIFEST_NAME: raw}
     total = len(raw)
     for row in p["members"]:
         name = row["name"]
-        data = bundle._read_regular(root / name, min(row["size_bytes"], MAX_BYTES-total))
+        data = bundle._read_regular(entries[name], min(row["size_bytes"], MAX_BYTES-total))
         total += len(data)
         same(len(data), row["size_bytes"], "private export member byte size differs")
         same(bundle._sha(data), row["sha256"], "private export member digest differs")
         files[name] = data
-    same(sorted(x.name for x in root.iterdir()), expected, "private export roster changed during read")
+    bundle._confirm_directory(root, expected, before, label="review queue")
     return manifest, files
 
 
@@ -239,10 +242,11 @@ def prepare(directory, value, pin, *inputs, protected=(), authorized=False):
     root.mkdir(mode=0o700)
     for name in NAMES:
         bundle._write_private(root / name, files[name])
+    entries, before = bundle._capture_directory(root, NAMES, label="review queue publication")
     for name in NAMES:
-        gate.require(bundle._read_regular(root / name, LIMITS[name]) == files[name],
+        gate.require(bundle._read_regular(entries[name], len(files[name])) == files[name],
                      "published private export member differs")
-    same(sorted(x.name for x in root.iterdir()), list(NAMES), "unexpected member before manifest publication")
+    bundle._confirm_directory(root, NAMES, before, label="review queue publication")
     bundle._write_private(root / MANIFEST_NAME, files[MANIFEST_NAME])
     retained, checked = _read(root, manifest["sha256"])
     same(retained, manifest, "published private export manifest differs")

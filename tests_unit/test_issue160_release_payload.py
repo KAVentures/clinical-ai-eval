@@ -301,3 +301,244 @@ def test_zip_special_file_refused(tmp_path):
     digest = wheel(path, extras=[(info, b"target")])
     with pytest.raises(payload.PayloadError):
         payload.inspect_wheel(path, digest, DIST)
+
+
+def test_application_wheel_roster_preflight_before_zipfile(approved, monkeypatch):
+    path, digest = approved
+    monkeypatch.setattr(payload, "MAX_FILES", 1)
+    monkeypatch.setattr(zipfile, "ZipFile", lambda *a, **k: pytest.fail("unbounded wheel parsed"))
+    with pytest.raises(payload.PayloadError):
+        payload.inspect_wheel(path, digest, DIST)
+
+
+@pytest.mark.parametrize("kind", ["replace", "rewrite", "unlink", "hardlink"])
+def test_application_wheel_mutation_after_hash_is_refused(approved, tmp_path, monkeypatch, kind):
+    path, digest = approved
+    original = payload.gate.preflight_zip_file
+
+    def interrupted(handle, size, maximum):
+        result = original(handle, size, maximum)
+        if kind == "replace":
+            replacement = tmp_path / "replacement"
+            replacement.write_bytes(path.read_bytes())
+            replacement.replace(path)
+        elif kind == "rewrite":
+            # Preserve exact bytes and size but expose an observed metadata change.
+            before = path.stat()
+            path.write_bytes(path.read_bytes())
+            os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns + 2_000_000_000))
+        elif kind == "unlink":
+            path.unlink()
+        else:
+            os.link(path, tmp_path / "alias")
+        return result
+
+    monkeypatch.setattr(payload.gate, "preflight_zip_file", interrupted)
+    with pytest.raises((payload.PayloadError, OSError)):
+        payload.inspect_wheel(path, digest, DIST)
+
+
+def test_application_regular_open_closes_descriptor_on_stream_failure(tmp_path, monkeypatch):
+    path = tmp_path / "regular"
+    path.write_bytes(b"fixture")
+    descriptors = []
+
+    def interrupted(fd, mode):
+        descriptors.append(fd)
+        raise OSError("synthetic stream creation failure")
+
+    with monkeypatch.context() as m:
+        m.setattr(os, "fdopen", interrupted)
+        with pytest.raises(OSError):
+            payload._regular_open(path)
+    assert len(descriptors) == 1
+    with pytest.raises(OSError):
+        os.fstat(descriptors[0])
+
+
+@pytest.mark.parametrize("kind", ["late_root", "late_alias", "namespace", "missing_metadata", "expanded"])
+def test_complete_application_roster_checked_before_any_decompression(tmp_path, monkeypatch, kind):
+    path = tmp_path / "approved.whl"
+    files = {**APP, **META}
+    extras = []
+    if kind == "late_root":
+        extras = [("foreign/late.py", b"fixture")]
+    elif kind == "late_alias":
+        extras = [("caeval/ANALYSIS.py", b"fixture")]
+    elif kind == "namespace":
+        extras = [("caeval/analysis.py/child.py", b"fixture")]
+    elif kind == "missing_metadata":
+        del files[DIST + "/WHEEL"]
+    elif kind == "expanded":
+        files["caeval/large.py"] = b"x" * 10000
+    digest = wheel(path, files, extras=extras)
+    if kind == "expanded":
+        monkeypatch.setattr(payload, "MAX_TOTAL_BYTES", max(path.stat().st_size, 2000))
+    monkeypatch.setattr(zipfile.ZipFile, "open", lambda *a, **k: pytest.fail("invalid roster decompressed"))
+    with pytest.raises(payload.PayloadError):
+        payload.inspect_wheel(path, digest, DIST)
+
+
+@pytest.mark.parametrize("compression", [zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED])
+def test_wheel_hash_stream_preserves_empty_and_large_git_blob_identity(tmp_path, compression):
+    files = {**APP, **META, "caeval/empty.py": b"", "caeval/large.py": b"x" * 300000}
+    path = tmp_path / "approved.whl"
+    digest = wheel(path, files, compression=compression)
+    result = payload.inspect_wheel(path, digest, DIST)
+    for name in ("caeval/empty.py", "caeval/large.py"):
+        assert result[name] == payload._hashes(files[name])
+
+
+def test_wheel_stream_rejects_declared_prefix_even_under_new_approved_hash(tmp_path):
+    import struct
+    import zlib
+    path = tmp_path / "approved.whl"
+    files = {**APP, **META, "caeval/last.py": b"abcde"}
+    wheel(path, files, compression=zipfile.ZIP_STORED)
+    data = bytearray(path.read_bytes())
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        entry = archive.getinfo("caeval/last.py")
+        offset = entry.header_offset
+        central = archive.start_dir
+        while central < len(data) and data[central:central + 4] == b"PK\x01\x02":
+            name, extra, comment = struct.unpack_from("<HHH", data, central + 28)
+            if data[central + 46:central + 46 + name] == b"caeval/last.py":
+                break
+            central += 46 + name + extra + comment
+    crc = zlib.crc32(b"abc")
+    for pos, value in ((offset + 14, crc), (offset + 22, 3), (central + 16, crc), (central + 24, 3)):
+        struct.pack_into("<L", data, pos, value)
+    path.write_bytes(data)
+    with zipfile.ZipFile(path) as archive:
+        assert archive.read("caeval/last.py") == b"abc"
+    with pytest.raises(payload.PayloadError):
+        payload.inspect_wheel(path, hashlib.sha256(data).hexdigest(), DIST)
+
+
+def test_application_wheel_preflights_late_local_header_before_hashing(tmp_path, monkeypatch):
+    import struct
+    path = tmp_path / "approved.whl"
+    wheel(path, {**APP, **META})
+    raw = bytearray(path.read_bytes())
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        late = archive.infolist()[-1].header_offset
+    struct.pack_into("<L", raw, late + 14, 0)
+    path.write_bytes(raw)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("invalid local layout reached member hashing")
+
+    monkeypatch.setattr(payload, "_wheel_member_hash", forbidden)
+    with pytest.raises(payload.PayloadError):
+        payload.inspect_wheel(path, hashlib.sha256(raw).hexdigest(), DIST)
+
+
+@pytest.mark.parametrize("kind", ["rewrite", "replace", "remove", "extra", "metadata"])
+def test_installed_application_refuses_observed_roster_mutation(tmp_path, approved, monkeypatch, kind):
+    site, observed = installed(tmp_path, approved)
+    original = payload._file_hash
+    calls = []
+
+    def interrupted(path, remaining):
+        result = original(path, remaining)
+        calls.append(path)
+        if len(calls) == 1:
+            raw = path.read_bytes()
+            if kind == "rewrite":
+                path.write_bytes(b"x" * len(raw))
+                os.utime(path, ns=(path.stat().st_atime_ns, path.stat().st_mtime_ns + 2_000_000_000))
+            elif kind == "replace":
+                target = tmp_path / "replacement"
+                target.write_bytes(raw)
+                target.replace(path)
+            elif kind == "remove":
+                path.unlink()
+            elif kind == "extra":
+                (site / "caeval/late-extra.py").write_bytes(b"synthetic")
+            else:
+                (site / DIST / "RECORD").write_bytes(b"changed unverified metadata")
+        return result
+
+    monkeypatch.setattr(payload, "_file_hash", interrupted)
+    with pytest.raises((payload.PayloadError, OSError)):
+        payload.compare_installed(site, observed, DIST)
+    assert calls
+
+
+def test_installed_application_preflights_all_stable_bytes_before_hash(tmp_path, approved, monkeypatch):
+    site, observed = installed(tmp_path, approved)
+    sizes = [meta["bytes"] for name, meta in observed.items() if name != DIST + "/RECORD"]
+    monkeypatch.setattr(payload, "MAX_TOTAL_BYTES", sum(sizes) - 1)
+    monkeypatch.setattr(payload, "_file_hash",
+                        lambda *a, **k: pytest.fail("over-budget installed bytes hashed"))
+    with pytest.raises(payload.PayloadError, match="aggregate byte budget"):
+        payload.compare_installed(site, observed, DIST)
+
+
+def test_installed_application_streaming_hash_matches_original(tmp_path):
+    for size in (0, 1, 65536, 65537, 300000):
+        raw = bytes(range(256)) * (size // 256) + bytes(range(size % 256))
+        path = tmp_path / "member"
+        path.write_bytes(raw)
+        assert payload._file_hash(path, size) == payload._hashes(raw)
+
+
+def test_application_ignores_unrelated_root_contents(tmp_path, approved, monkeypatch):
+    site, observed = installed(tmp_path, approved)
+    unrelated = site / "unrelated"
+    unrelated.mkdir()
+    (unrelated / "private.txt").write_bytes(b"not in scope")
+    real = os.scandir
+
+    def scan(path):
+        assert Path(path) != unrelated, "unrelated root traversed"
+        return real(path)
+
+    monkeypatch.setattr(os, "scandir", scan)
+    assert payload.summarize([], payload.compare_installed(site, observed, DIST))[
+        "installed_stable_payload_matches"]
+
+
+@pytest.mark.parametrize("line_end", ["\n", "\r\n", "\r"])
+@pytest.mark.parametrize("final_terminator", [True, False])
+def test_record_stream_preserves_quoted_paths_and_line_endings(line_end, final_terminator):
+    name = 'caeval/a,"quoted".py'
+    raw = b"fixture"
+    members = {name: payload._hashes(raw), DIST + "/RECORD": payload._hashes(b"")}
+    data = io.StringIO(newline="")
+    writer = csv.writer(data, lineterminator=line_end)
+    checksum = base64.urlsafe_b64encode(hashlib.sha256(raw).digest()).decode().rstrip("=")
+    writer.writerow([name, "sha256=" + checksum, str(len(raw))])
+    writer.writerow([DIST + "/RECORD", "", ""])
+    value = data.getvalue()
+    if not final_terminator:
+        value = value[:-len(line_end)]
+    payload._record(value.encode(), members, DIST + "/RECORD")
+
+
+def test_wide_record_rejected_before_csv_field_allocation(monkeypatch):
+    raw = b"," * (2 * payload.MAX_PATH + 257)
+    monkeypatch.setattr(payload.csv, "reader", lambda *a, **k: pytest.fail("overwide RECORD decoded"))
+    with pytest.raises(payload.PayloadError, match="row exceeds byte limit"):
+        list(payload._record_rows(raw, 1))
+
+
+def test_record_count_precedes_excess_row_decoding(monkeypatch):
+    original = payload.csv.reader
+    observed = []
+
+    def spy(*args, **kwargs):
+        observed.append(True)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(payload.csv, "reader", spy)
+    with pytest.raises(payload.PayloadError, match="row count exceeds"):
+        list(payload._record_rows(b"a,,\nb,,\nc,,\n", 2))
+    assert len(observed) == 2
+
+
+@pytest.mark.parametrize("raw", [b'\n', b'"unterminated,,\n', b'"line\nbreak",,\n',
+                                b'a,,,\n', b'a,\xff,\n', b'a,,\n\n'])
+def test_record_rejects_malformed_or_multiline_physical_rows(raw):
+    with pytest.raises(payload.PayloadError):
+        list(payload._record_rows(raw, 100))

@@ -19,8 +19,10 @@ import zipfile
 
 if __package__:
     from . import issue160_release_payload as app
+    from . import issue160_integration_gate as gate
 else:
     import issue160_release_payload as app
+    import issue160_integration_gate as gate
 
 SCHEMA = "issue160-approved-dependency-payload/1"
 MAX_WHEELS = 150
@@ -59,10 +61,6 @@ def _stream_hash(handle, expected, limit):
     return {"bytes": count, "sha256": digest.hexdigest()}
 
 
-def _unchanged(before, after):
-    return (before.st_size, before.st_mtime_ns, before.st_ino) == (after.st_size, after.st_mtime_ns, after.st_ino)
-
-
 def _register_path(kinds, path, directory):
     parts = app._path(path).split("/")
     for i in range(1, len(parts) + 1):
@@ -99,12 +97,22 @@ def _layout(path, dist_info, data_root, pure):
     return ("purelib" if pure else "platlib"), path
 
 
-def inspect_distribution(path, record):
+def inspect_distribution(path, record, *, remaining_files=None, remaining_bytes=None):
     """Verify approved bytes, archive/RECORD roster, and installation mapping.
 
     This is stricter than the installer: unsupported archive shapes, metadata
     versions, hash algorithms and scheme layouts produce unavailable evidence.
     """
+    # The bundle caller supplies its remaining *expanded* byte and regular
+    # file budgets. Standalone inspection retains the original per-wheel
+    # limits. Compressed archive size is a separate denominator.
+    file_limit = MAX_FILES_PER_WHEEL if remaining_files is None else remaining_files
+    byte_limit = MAX_TOTAL_BYTES if remaining_bytes is None else remaining_bytes
+    require(type(file_limit) is int and file_limit >= 0 and
+            type(byte_limit) is int and byte_limit >= 0, "invalid remaining dependency expansion budget")
+    file_limit = min(file_limit, MAX_FILES_PER_WHEEL)
+    byte_limit = min(byte_limit, MAX_TOTAL_BYTES)
+    require(file_limit >= 3, "remaining dependency file budget excludes required metadata")
     require(isinstance(record, dict) and set(record) == {"name", "version", "sha256", "bytes"},
             "exact approved wheel record required")
     app._digest(record["sha256"])
@@ -130,10 +138,15 @@ def inspect_distribution(path, record):
             require(before.st_size == record["bytes"], "approved wheel byte size differs")
             observed = _stream_hash(handle, before.st_size, MAX_TOTAL_BYTES)
             require(observed["sha256"] == record["sha256"], "approved wheel digest differs")
+            gate.preflight_zip_file(handle, before.st_size, MAX_FILES_PER_WHEEL * 2)
+            require(app._stable_identity(path, before, handle), "approved wheel changed before ZIP parse")
             handle.seek(0)
             with zipfile.ZipFile(handle) as archive:
                 entries = archive.infolist()
                 require(0 < len(entries) <= MAX_FILES_PER_WHEEL * 2, "wheel member roster exceeds limit")
+                index = {}
+                # Validate the entire declared file and directory roster
+                # and aggregate expansion before opening any member.
                 for entry in entries:
                     directory = entry.is_dir()
                     name = app._path(entry.filename[:-1] if directory else entry.filename)
@@ -151,18 +164,31 @@ def inspect_distribution(path, record):
                             "unsupported dependency wheel member type")
                     require(0 <= entry.file_size <= MAX_FILE_BYTES, "dependency wheel member exceeds size limit")
                     expanded += entry.file_size
-                    require(expanded <= MAX_TOTAL_BYTES and len(files) < MAX_FILES_PER_WHEEL,
-                            "expanded dependency wheel exceeds limit")
-                    with archive.open(entry) as stream:
-                        if name in required:
-                            require(entry.file_size <= MAX_METADATA_BYTES, "dependency metadata exceeds limit")
-                            raw = stream.read(entry.file_size + 1)
-                            require(len(raw) == entry.file_size, "dependency metadata length differs")
-                            raw_metadata[name] = raw
-                            files[name] = {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
-                        else:
-                            files[name] = _stream_hash(stream, entry.file_size, MAX_FILE_BYTES)
-                require(required <= set(files), "required dependency wheel metadata missing")
+                    require(expanded <= byte_limit and len(index) < file_limit,
+                            "expanded dependency wheel exceeds remaining aggregate budget")
+                    if name in required:
+                        require(entry.file_size <= MAX_METADATA_BYTES, "dependency metadata exceeds limit")
+                    index[name] = entry
+                require(required <= set(index), "required dependency wheel metadata missing")
+                limits = {entry.filename: (0 if entry.is_dir() else
+                          MAX_METADATA_BYTES if entry.filename in required else MAX_FILE_BYTES)
+                          for entry in entries}
+                ends = gate.preflight_zip_file_layout(archive, limits, handle, before.st_size)
+                # Explicit directory records must also encode empty bytes;
+                # a declared empty directory must not hide a compressed file.
+                for entry in entries:
+                    if entry.is_dir():
+                        for _ in gate.iter_zip_file_member(
+                                archive, entry, 0, handle, before.st_size,
+                                member_end=ends[entry.header_offset]):
+                            raise DependencyError("directory yielded payload")
+                for name, entry in index.items():
+                    retain = name in required
+                    files[name], raw = app._wheel_member_hash(
+                        archive, entry, MAX_METADATA_BYTES if retain else MAX_FILE_BYTES,
+                        handle, before.st_size, ends[entry.header_offset], retain=retain)
+                    if retain:
+                        raw_metadata[name] = raw
                 pure = _wheel_info(raw_metadata[dist_info + "/WHEEL"])
                 metadata = email.parser.BytesParser().parsebytes(raw_metadata[dist_info + "/METADATA"])
                 normalized = lambda name: re.sub(r"[-_.]+", "-", name).lower()
@@ -170,8 +196,10 @@ def inspect_distribution(path, record):
                 require(len(name) == 1 and normalized(name[0]) == record["name"] and
                         metadata.get_all("Version") == [record["version"]], "approved wheel metadata differs")
                 app._record(raw_metadata[dist_info + "/RECORD"], files, dist_info + "/RECORD")
-            require(_unchanged(before, os.fstat(handle.fileno())), "approved wheel changed during read")
-    except (zipfile.BadZipFile, UnicodeError, EOFError, RuntimeError) as exc:
+            require(app._stable_identity(path, before, handle), "approved wheel changed during read")
+    except (DependencyError, app.PayloadError, OSError):
+        raise
+    except gate.ZIP_READ_ERRORS as exc:
         raise DependencyError("invalid dependency wheel archive") from exc
     rows = []
     local = {}
@@ -240,65 +268,30 @@ def _file_hash(path, remaining):
     with app._regular_open(path) as handle:
         before = os.fstat(handle.fileno())
         result = _stream_hash(handle, before.st_size, min(MAX_FILE_BYTES, remaining))
-        require(_unchanged(before, os.fstat(handle.fileno())), "installed dependency changed during read")
+        require(app._stable_identity(path, before, handle), "installed dependency changed during read")
         return result
 
 
-def _installed_inventory(site, expected):
-    """Inventory every approved root, and classify other top-level entries.
-
-    Other roots are not traversed or read. A bootstrap exception is explicit,
-    never considered approved content. Startup hooks are identified by name,
-    including hooks that were part of an approved wheel.
-    """
-    site = app._directory(Path(site))
+def _installed_inventory(site, expected, *, with_snapshot=False):
+    """Inventory approved namespaces; classify but do not traverse other roots."""
     owned = {path.split("/", 1)[0] for path in expected}
-    actual = {}
-    roots = []
-    pending = []
-    folded = set()
-    count = 0
-    with os.scandir(site) as scan:
-        for entry in scan:
-            count += 1
-            require(count <= MAX_FILES * 2, "installed site inventory exceeds limit")
-            name = app._path(entry.name)
-            require(name.casefold() not in folded, "case-colliding site-package roots")
-            folded.add(name.casefold())
-            directory = entry.is_dir(follow_symlinks=False)
-            regular = entry.is_file(follow_symlinks=False)
-            require(directory or regular, "nonregular site-package root")
-            if name in owned:
-                state = "approved_namespace"
-                if directory:
-                    pending.append((Path(entry.path), name))
-                else:
-                    actual[name] = Path(entry.path)
-            else:
-                state = "unverified_bootstrap_root" if _bootstrap(name) else "unexpected_unowned_root"
-            roots.append({"name": name, "state": state, "startup_hook_name": _startup_hook(name)})
-    while pending:
-        directory, prefix = pending.pop()
-        app._directory(directory)
-        with os.scandir(directory) as scan:
-            for entry in scan:
-                count += 1
-                require(count <= MAX_FILES * 2, "installed site inventory exceeds limit")
-                path = app._path(prefix + "/" + entry.name)
-                require(path.casefold() not in folded, "case-colliding installed dependency paths")
-                folded.add(path.casefold())
-                if entry.is_dir(follow_symlinks=False):
-                    pending.append((Path(entry.path), path))
-                else:
-                    require(entry.is_file(follow_symlinks=False), "nonregular installed dependency file")
-                    actual[path] = Path(entry.path)
-                    require(len(actual) <= MAX_FILES, "installed dependency file roster exceeds limit")
-    return actual, sorted(roots, key=lambda x: x["name"])
+    actual, top, identities = app._capture_installed_roster(
+        site, owned, max_files=MAX_FILES, strict_top=True)
+    roots = [{"name": name, "state": "approved_namespace" if name in owned else
+              "unverified_bootstrap_root" if _bootstrap(name) else "unexpected_unowned_root",
+              "startup_hook_name": _startup_hook(name)} for name in sorted(top)]
+    if with_snapshot:
+        return actual, roots, (top, identities)
+    return actual, roots
 
 
-def compare_installed(site, distributions):
+def compare_installed(site, distributions, *, _custody=None):
     expected, metadata_roots, non_site = combine(distributions)
-    actual, roots = _installed_inventory(site, expected)
+    actual, roots, snapshot = _installed_inventory(site, expected, with_snapshot=True)
+    identities = snapshot[1]
+    stable = {path for path in set(expected) & set(actual)
+              if expected[path]["state"] == "stable_site_file"}
+    app._preflight_installed_bytes(stable, identities, MAX_FILE_BYTES, MAX_TOTAL_BYTES)
     rows = []
     total = 0
     for path in sorted(set(expected) | set(actual)):
@@ -308,6 +301,8 @@ def compare_installed(site, distributions):
         if current is None:
             state = "missing_installed_file"
         elif want is not None and want["state"] == "stable_site_file":
+            require(gate._file_identity(current.lstat()) == identities[path],
+                    "installed dependency changed before hashing")
             observed = _file_hash(current, MAX_TOTAL_BYTES - total)
             total += observed["bytes"]
             state = "exact_wheel_bytes" if all(observed[k] == want[k] for k in observed) else "changed_installed_file"
@@ -318,6 +313,12 @@ def compare_installed(site, distributions):
         else:
             state = "unexpected_installed_file"
         rows.append({"path": path, "wheel": want, "installed": observed, "state": state})
+    final_actual, final_roots, final_snapshot = _installed_inventory(site, expected, with_snapshot=True)
+    require(final_actual == actual and final_roots == roots and final_snapshot == snapshot,
+            "installed dependency roster changed during comparison")
+    if _custody is not None:
+        require(type(_custody) is dict and not _custody, "empty private custody observation required")
+        _custody["site"] = final_snapshot
     return rows, roots, non_site
 
 
@@ -336,7 +337,7 @@ def summary(rows, roots, non_site):
             **{name: False for name in FLAGS}}
 
 
-def capture(bundle, release_id, destination=None):
+def capture(bundle, release_id, destination=None, *, _custody=None):
     if __package__:
         from . import offline_release as release, issue160_integration_gate as gate
     else:
@@ -348,20 +349,28 @@ def capture(bundle, release_id, destination=None):
     distributions = []
     total_files = total_bytes = 0
     for name, record in sorted(manifest["wheels"].items()):
-        dist = inspect_distribution(root / name, record)
+        dist = inspect_distribution(root / name, record,
+                                    remaining_files=MAX_FILES - total_files,
+                                    remaining_bytes=MAX_TOTAL_BYTES - total_bytes)
         total_files += len(dist["files"])
         total_bytes += dist["expanded_bytes"]
         require(total_files <= MAX_FILES and total_bytes <= MAX_TOTAL_BYTES, "aggregate approved wheel limits exceeded")
         distributions.append(dist)
     _, _, non_site = combine(distributions)
     rows, roots = None, None
+    require(_custody is None or (type(_custody) is dict and not _custody and destination is not None),
+            "empty private installed custody observation required")
+    observed = {} if _custody is not None else None
     if destination is not None:
-        rows, roots, non_site = compare_installed(app.site_packages(destination), distributions)
+        rows, roots, non_site = compare_installed(app.site_packages(destination), distributions,
+                                                 _custody=observed)
     report = gate.seal(SCHEMA, {"release_id": release_id, "source_commit": manifest["source_commit"],
                                 "target": manifest["target"], "distributions": distributions,
                                 "installed_rows": rows, "installed_roots": roots,
                                 "non_site_scheme_members": non_site, **summary(rows, roots, non_site)})
     require(len(gate.canonical(report)) <= gate.MAX_DOC_BYTES, "dependency report exceeds portable size limit")
+    if _custody is not None:
+        _custody.update(observed)
     return report
 
 

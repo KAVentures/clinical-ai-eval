@@ -477,27 +477,32 @@ def _location(directory, *protected, existing=False):
 
 def _read(directory, pin):
     root = Path(directory)
-    gate.require(root.is_dir() and not root.is_symlink(), "private review directory required")
-    # Read the small roster first, then validate the exact complete member
-    # list and sizes before any expensive evidence replay.
-    manifest_bytes = bundle._read_regular(root / MANIFEST, LIMITS[MANIFEST])
+    # Observe the bounded directory before reading the manifest so even
+    # changes during that first read are checked against the initial roster.
+    entries, before = bundle._capture_directory(
+        root, label="review", maximum_members=len(LIMITS))
+    gate.require(MANIFEST in entries and set(entries) <= set(LIMITS),
+                 "private review directory roster differs")
+    limits = {name: LIMITS[name] for name in entries}
+    gate._preflight_directory_bytes(before, limits, MAX_DIRECTORY_BYTES)
+    manifest_bytes = bundle._read_regular(entries[MANIFEST], LIMITS[MANIFEST])
     value = bundle._json(manifest_bytes)
     p, index = _manifest(value, pin)
     gate.require(manifest_bytes == _json(value), "noncanonical manifest bytes")
-    entries = {}
-    for entry in root.iterdir():
-        gate.require(entry.name in {*index, MANIFEST} and not entry.is_symlink()
-                     and entry.is_file(), "unexpected private review directory member")
-        entries[entry.name] = entry
-    same(sorted(entries), sorted([*index, MANIFEST]), "private review directory incomplete")
+    expected = [*index, MANIFEST]
+    same(sorted(entries), sorted(expected), "private review directory roster differs")
+    sizes = {name: row["size_bytes"] for name, row in index.items()}
+    sizes[MANIFEST] = len(manifest_bytes)
+    gate._preflight_directory_bytes(before, limits, MAX_DIRECTORY_BYTES, exact_sizes=sizes)
     files, total = {MANIFEST: manifest_bytes}, len(manifest_bytes)
     for name, row in index.items():
-        raw = bundle._read_regular(entries[name], LIMITS[name])
+        raw = bundle._read_regular(entries[name], min(row["size_bytes"], MAX_DIRECTORY_BYTES - total))
         same(len(raw), row["size_bytes"], "review member byte size differs")
         same(_sha(raw), row["sha256"], "review member byte digest differs")
         total += len(raw)
         gate.require(total <= MAX_DIRECTORY_BYTES, "review directory byte budget exceeded")
         files[name] = raw
+    bundle._confirm_directory(root, expected, before, label="review")
     return value, files
 
 
@@ -514,11 +519,12 @@ def prepare(directory, repository, raw, manifest_pin, package_pin, archives=None
     for name in sorted(set(files) - {MANIFEST}):
         bundle._write_private(root / name, files[name])
     # Read back every exact member before publishing the completion marker.
-    for name in sorted(set(files) - {MANIFEST}):
-        same(_sha(bundle._read_regular(root / name, LIMITS[name])), _sha(files[name]),
+    expected = sorted(set(files) - {MANIFEST})
+    entries, before = bundle._capture_directory(root, expected, label="review publication")
+    for name in expected:
+        same(_sha(bundle._read_regular(entries[name], len(files[name]))), _sha(files[name]),
              "published review member differs")
-    same(sorted(entry.name for entry in root.iterdir()), sorted(set(files) - {MANIFEST}),
-         "unexpected directory member before publication")
+    bundle._confirm_directory(root, expected, before, label="review publication")
     bundle._write_private(root / MANIFEST, files[MANIFEST])
     retained, checked = _read(root, value["sha256"])
     same(retained, value, "published review manifest differs")
