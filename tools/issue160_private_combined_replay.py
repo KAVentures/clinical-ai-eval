@@ -366,10 +366,13 @@ def open_package(raw, manifest_pin, *, authorized=False):
             manifest = _json(_read_entry(archive, index.pop(MANIFEST_NAME), MAX_MANIFEST, raw))
             p, declared = _manifest_rows(manifest, manifest_pin)
             same(sorted(index), sorted(declared), "archive member roster differs from manifest")
+            # Validate every manifest size before expanding any payload;
+            # a late inconsistent member must not trigger earlier reads.
+            for name, row in declared.items():
+                same(index[name].file_size, row["size_bytes"], "archive member size differs from manifest")
             members = {}
             for name in sorted(index):
                 row = declared[name]
-                same(index[name].file_size, row["size_bytes"], "archive member size differs from manifest")
                 data = _read_entry(archive, index[name], row["size_bytes"], raw)
                 same(_sha(data), row["sha256"], "archive member digest differs from manifest")
                 members[name] = data
@@ -382,6 +385,8 @@ def open_package(raw, manifest_pin, *, authorized=False):
 def replay(repository, raw, manifest_pin, *, authorized=False, expected_package_sha256=None):
     """Run native combined assess or exact native verify on the package's inputs."""
     gate.require(authorized is True, "explicit private package authorization required")
+    gate.require(isinstance(raw, bytes) and 0 < len(raw) <= MAX_PACKAGE,
+                 "bounded private replay package required")
     if expected_package_sha256 is not None:
         same(_sha(raw), gate._digest(expected_package_sha256), "private package byte digest differs")
     manifest, members = open_package(raw, manifest_pin, authorized=True)

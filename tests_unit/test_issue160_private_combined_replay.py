@@ -710,3 +710,35 @@ def test_directory_member_limit_stops_stream_and_closes_iterator(tmp_path, monke
             bundle._capture_directory(tmp_path, label="synthetic", maximum_members=1)
     assert len(visits) == 2
     assert closed == [True]
+
+
+@pytest.mark.parametrize("delta", [-1, 1])
+def test_complete_archive_size_roster_checked_before_any_payload_read(retained, monkeypatch, delta):
+    _, data, _, manifest, _ = retained
+    last = sorted(data)[-1]
+    broken = dict(data)
+    broken[last] = data[last][:-1] if delta < 0 else data[last] + b" "
+    raw = pack([(bundle.MANIFEST_NAME, gate.canonical(manifest)), *sorted(broken.items())])
+    original = bundle._read_entry
+    seen = []
+
+    def spy(archive, entry, maximum, raw):
+        seen.append(entry.filename)
+        assert entry.filename == bundle.MANIFEST_NAME, "inconsistent roster reached a payload read"
+        return original(archive, entry, maximum, raw)
+
+    monkeypatch.setattr(bundle, "_read_entry", spy)
+    with pytest.raises(gate.GateError, match="archive member size differs from manifest"):
+        bundle.open_package(raw, manifest["sha256"], authorized=True)
+    assert seen == [bundle.MANIFEST_NAME]
+
+
+@pytest.mark.parametrize("kind", ["oversized", "empty", "bytearray", "text"])
+def test_replay_bounds_raw_input_before_optional_package_hash(monkeypatch, kind):
+    monkeypatch.setattr(bundle, "MAX_PACKAGE", 4)
+    raw = {"oversized": b"12345", "empty": b"", "bytearray": bytearray(b"1234"),
+           "text": "1234"}[kind]
+    monkeypatch.setattr(bundle, "_sha", lambda *a: pytest.fail("invalid package was hashed"))
+    monkeypatch.setattr(bundle, "open_package", lambda *a, **k: pytest.fail("invalid package opened"))
+    with pytest.raises(gate.GateError, match="bounded private replay package"):
+        bundle.replay("unused", raw, "a"*64, authorized=True, expected_package_sha256="b"*64)

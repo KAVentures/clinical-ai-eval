@@ -417,3 +417,44 @@ def test_history_directory_preflight_enforces_budget_before_any_reads(tmp_path, 
     monkeypatch.setattr(bundle, "_read_regular", lambda *a, **k: pytest.fail("over-budget read"))
     with pytest.raises(gate.GateError, match="aggregate byte budget"):
         native._directory_reader(directory, [{}, {}])
+
+
+@pytest.mark.parametrize("kind", ["larger", "smaller", "empty", "bytearray", "text"])
+def test_history_second_read_type_and_size_checked_before_hash(series, monkeypatch, kind):
+    root, plan, pin, raw = args(series)
+    reads = []
+    hashes = []
+    original = bundle._sha
+
+    def reader(index):
+        reads.append(index)
+        if len(reads) <= len(raw):
+            return raw[index]
+        return {"larger": raw[index] + b"x", "smaller": raw[index][:-1],
+                "empty": b"", "bytearray": bytearray(raw[index]), "text": "x"}[kind]
+
+    def hash_spy(data):
+        hashes.append(data)
+        assert len(hashes) <= len(raw), "changed second read reached hashing"
+        return original(data)
+
+    monkeypatch.setattr(bundle, "_sha", hash_spy)
+    monkeypatch.setattr(bundle, "replay", lambda *a, **k: pytest.fail("changed package replayed"))
+    with pytest.raises(gate.GateError, match="changed after preflight"):
+        native.capture(root, plan, pin, reader, authorized=True)
+    assert reads == [0, 1, 0]
+    assert hashes == raw
+
+
+def test_history_second_read_same_length_change_still_requires_digest(series, monkeypatch):
+    root, plan, pin, raw = args(series)
+    reads = []
+
+    def reader(index):
+        reads.append(index)
+        data = raw[index]
+        return data if len(reads) <= len(raw) else bytes([data[0] ^ 1]) + data[1:]
+
+    monkeypatch.setattr(bundle, "replay", lambda *a, **k: pytest.fail("changed bytes replayed"))
+    with pytest.raises(gate.GateError, match="changed after preflight"):
+        native.capture(root, plan, pin, reader, authorized=True)

@@ -117,6 +117,7 @@ def _preflight(read_package, rows):
     to prevent a changed file being used after preflight.
     """
     total = 0
+    sizes = []
     for index, row in enumerate(rows):
         raw = read_package(index)
         gate.require(isinstance(raw, bytes) and 0 < len(raw) <= bundle.MAX_PACKAGE,
@@ -124,19 +125,24 @@ def _preflight(read_package, rows):
         total += len(raw)
         gate.require(total <= MAX_TOTAL_PACKAGE_BYTES, "aggregate native history package limit exceeded")
         same(bundle._sha(raw), row["package_sha256"], "private history package digest differs")
-    return total
+        sizes.append(len(raw))
+    return total, tuple(sizes)
 
 
 def capture(repository, plan, plan_pin, read_package, *, authorized=False):
     gate.require(authorized is True, "explicit private history replay authorization required")
     p = _plan(plan, plan_pin)
     roster = p["package_roster"]
-    total = _preflight(read_package, roster)
+    total, sizes = _preflight(read_package, roster)
     observations = []
     summaries = []
     total_observation_bytes = 0
     for position, row in enumerate(roster, 1):
         raw = read_package(position - 1)
+        # A caller-supplied reader is invoked twice. Enforce the observed
+        # type and exact per-package length before hashing the second read.
+        gate.require(isinstance(raw, bytes) and len(raw) == sizes[position - 1],
+                     "private history package changed after preflight")
         same(bundle._sha(raw), row["package_sha256"], "private history package changed after preflight")
         receipt = bundle.replay(repository, raw, row["manifest_sha256"], authorized=True,
                                 expected_package_sha256=row["package_sha256"])
