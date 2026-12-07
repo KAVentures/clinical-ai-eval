@@ -343,9 +343,12 @@ def test_loose_read_actual_bytes_respect_aggregate_budget(tmp_path, monkeypatch)
         return original(path, limit)
 
     monkeypatch.setattr(bundle, "_read_regular", counted)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="aggregate byte budget"):
         batch._read_items(root, 2)
-    assert limits == [2*size - 1, size - 1]
+    assert limits == []
+    monkeypatch.setattr(batch, "MAX_INPUT_BYTES", 2*size)
+    assert batch._read_items(root, 2) == [{"content": "x"*100}]*2
+    assert limits == [2*size, size]
 
 
 def test_prepared_read_actual_bytes_respect_aggregate_budget(tmp_path, monkeypatch):
@@ -364,9 +367,12 @@ def test_prepared_read_actual_bytes_respect_aggregate_budget(tmp_path, monkeypat
         return original(path, limit)
 
     monkeypatch.setattr(bundle, "_read_regular", counted)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="aggregate byte budget"):
         assembly._prepared(root, ["a"*64, "b"*64])
-    assert limits == [2*size - 1, size - 1]
+    assert limits == []
+    monkeypatch.setattr(batch, "MAX_INPUT_BYTES", 2*size - 1)
+    assert assembly._prepared(root, ["a"*64, "b"*64]) == [{"content": "x"*100}]*2
+    assert limits == [2*size, size]
 
 
 def test_invalid_directory_member_is_rejected_without_opening_retained_json(tmp_path, monkeypatch):

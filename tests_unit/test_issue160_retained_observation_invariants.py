@@ -533,4 +533,11 @@ def test_workspace_manifest_and_member_budget_checked_before_any_member_read(rea
     monkeypatch.setattr(workspace.bundle, "_read_regular", tracked)
     with pytest.raises(ValueError, match="aggregate"):
         workspace.read(target, manifest["sha256"], authorized=True)
-    assert reads == [workspace.MANIFEST]
+    # The complete observed roster now rejects the over-budget manifest
+    # plus members before reading even the manifest.
+    assert reads == []
+    monkeypatch.setattr(workspace, "MAX_DIRECTORY_BYTES", total + manifest_bytes)
+    actual, files = workspace.read(target, manifest["sha256"], authorized=True)
+    assert actual == manifest
+    assert sum(map(len, files.values())) == total
+    assert reads == [workspace.MANIFEST, *sorted(files)]

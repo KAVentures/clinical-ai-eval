@@ -234,21 +234,29 @@ def test_raw_report_directory_refuses_mutation_after_last_read(retained, tmp_pat
 
 def test_raw_report_directory_rejects_same_size_wrong_digest_before_replay(retained, tmp_path):
     value, pin, plan, plan_pin, raw, _ = retained
+    root = tmp_path / "raw-digest"
+    root.mkdir()
     for version, data in raw.items():
-        (tmp_path / ("pytest-" + version + ".xml")).write_bytes(data)
-    victim = tmp_path / ("pytest-" + sorted(raw)[0] + ".xml")
+        (root / ("pytest-" + version + ".xml")).write_bytes(data)
+    # First prove the isolated exact roster is valid. The fixture's tmp_path
+    # also contains a repository and is intentionally not an input directory.
+    assert raw_replay._read_raw(root, plan, plan_pin, value, pin) == raw
+    victim = root / ("pytest-" + sorted(raw)[0] + ".xml")
     data = victim.read_bytes()
     victim.write_bytes(bytes([data[0] ^ 1]) + data[1:])
     with pytest.raises(gate.GateError, match="digest differs"):
-        raw_replay._read_raw(tmp_path, plan, plan_pin, value, pin)
+        raw_replay._read_raw(root, plan, plan_pin, value, pin)
 
 
 def test_raw_report_preflight_rejects_oversized_aggregate_before_read(retained, tmp_path, monkeypatch):
     value, pin, plan, plan_pin, raw, _ = retained
+    root = tmp_path / "raw-budget"
+    root.mkdir()
     for version, data in raw.items():
-        (tmp_path / ("pytest-" + version + ".xml")).write_bytes(data)
+        (root / ("pytest-" + version + ".xml")).write_bytes(data)
+    assert raw_replay._read_raw(root, plan, plan_pin, value, pin) == raw
     monkeypatch.setattr(raw_replay, "MAX_TOTAL_RAW_BYTES", sum(map(len, raw.values())) - 1)
     monkeypatch.setattr(raw_replay.bundle, "_read_regular",
                         lambda *a, **k: pytest.fail("over-budget directory read"))
     with pytest.raises(gate.GateError, match="aggregate byte budget"):
-        raw_replay._read_raw(tmp_path, plan, plan_pin, value, pin)
+        raw_replay._read_raw(root, plan, plan_pin, value, pin)
