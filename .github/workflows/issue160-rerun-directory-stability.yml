@@ -8,6 +8,8 @@ on:
       - tests_unit/test_issue160_private_combined_replay.py
       - tools/issue160_local_rerun_batch_directory.py
       - tests_unit/test_issue160_local_rerun_batch_directory.py
+      - tests_unit/test_issue160_local_rerun_acceptance.py
+      - tests_unit/test_issue160_retained_observation_invariants.py
       - tools/issue160_private_review_directory.py
       - tools/issue160_private_review_batch.py
       - tests_unit/test_issue160_private_review_directory.py
@@ -79,6 +81,14 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python -m pip install -e ".[dev]"
+      - name: Check exact-roster and zero-read budget regressions
+        run: |
+          python -m pytest -q \
+            tests_unit/test_issue160_ci_pytest_raw_replay.py::test_raw_report_directory_rejects_same_size_wrong_digest_before_replay \
+            tests_unit/test_issue160_ci_pytest_raw_replay.py::test_raw_report_preflight_rejects_oversized_aggregate_before_read \
+            tests_unit/test_issue160_local_rerun_acceptance.py::test_loose_read_actual_bytes_respect_aggregate_budget \
+            tests_unit/test_issue160_local_rerun_acceptance.py::test_prepared_read_actual_bytes_respect_aggregate_budget \
+            tests_unit/test_issue160_retained_observation_invariants.py::test_workspace_manifest_and_member_budget_checked_before_any_member_read
       - name: Replay private rerun directory custody
         run: |
           python -m pytest -q \
