@@ -78,6 +78,27 @@ def byte_record(value):
     return None if value is None else {k: value[k] for k in ("bytes", "sha256")}
 
 
+def _observed_file_budget(rows, maximum_files, maximum_bytes):
+    """Match native limits on observed files, excluding missing-file rows.
+
+    Receipt rows can name both absent approved paths and unexpected observed
+    paths. Only the latter and other observed files occupy the installed
+    namespace. A valid missing path can be a prefix of a different observed
+    path; do not merge expected and observed namespaces for this check.
+    """
+    observed = {}
+    total = 0
+    for path, row in rows.items():
+        if row["state"] == "missing_installed_file":
+            continue
+        observed[path] = None
+        require(len(observed) <= maximum_files, "observed installed file roster exceeds limit")
+        if row["installed"] is not None:
+            total += row["installed"]["bytes"]
+            require(total <= maximum_bytes, "observed installed aggregate byte budget exceeded")
+    app._check_namespace(observed)
+
+
 def validate_application(report, source, release_id):
     p = gate.open_envelope(report, app.SCHEMA, report.get("sha256"))
     gate.fields(p, ("release_id", "source_commit", "source_tree_sha256", "wheel_filename", "wheel_sha256",
@@ -97,7 +118,8 @@ def validate_application(report, source, release_id):
     source_rows = rows_by_path(p["source_rows"], app.MAX_FILES * 2)
     for path, row in source_rows.items():
         gate.fields(row, ("path", "source", "wheel", "state"))
-        require(path.split("/", 1)[0] in app.PACKAGE_ROOTS, "unexpected application source namespace")
+        require("/" in path and path.split("/", 1)[0] in app.PACKAGE_ROOTS,
+                "unexpected application source namespace")
         if row["source"] is not None:
             record = gate.fields(row["source"], ("source_path", "git_blob_sha1"))
             source_path = app._path(record["source_path"])
@@ -109,19 +131,32 @@ def validate_application(report, source, release_id):
         require(path in expected or path in wheel, "empty source comparison row")
     require({"caeval/__init__.py", "targets/__init__.py", "caeval/_data/selection_rules.yaml"} <= set(expected),
             "mandatory source rows omitted")
+    require(len(expected) <= app.MAX_FILES and len({path.casefold() for path in expected}) == len(expected),
+            "application source roster exceeds limit or contains aliases")
+    # Three metadata members are mandatory even when the wheel metadata is
+    # not retained in an installed observation.
+    require(len(wheel) + 3 <= app.MAX_FILES, "application wheel file roster exceeds limit")
+    wheel_total = sum(record["bytes"] for record in wheel.values())
+    require(wheel_total <= app.MAX_TOTAL_BYTES, "application wheel aggregate byte budget exceeded")
+    app._check_namespace(wheel)
     same(app.compare_source(expected, wheel, dist), p["source_rows"], "application source comparison differs")
     installed = p["installed_rows"]
     if installed is not None:
         by_path = rows_by_path(installed, app.MAX_FILES * 2)
         require(set(wheel) <= set(by_path) and dist + "/RECORD" in by_path, "installed application rows omitted")
+        metadata = {}
         for path, row in by_path.items():
             gate.fields(row, ("path", "wheel", "installed", "state"))
             root, _, suffix = path.partition("/")
-            require(root in (*app.PACKAGE_ROOTS, dist), "unexpected installed application namespace")
+            require(bool(suffix) and root in (*app.PACKAGE_ROOTS, dist), "unexpected installed application namespace")
             want = hash_record(row["wheel"], git=True, maximum=app.MAX_FILE_BYTES)
             got = hash_record(row["installed"], git=True, maximum=app.MAX_FILE_BYTES)
             if root in app.PACKAGE_ROOTS:
                 same(want, wheel.get(path), "installed row differs from source wheel row")
+            elif suffix == "RECORD":
+                require(want is None, "installer-rewritten RECORD claims stable wheel bytes")
+            elif want is not None:
+                metadata[path] = want
             if want is not None:
                 state = "missing_installed_file" if got is None else (
                     "exact_wheel_bytes" if want == got else "changed_installed_file")
@@ -138,7 +173,12 @@ def validate_application(report, source, release_id):
                 state = row["state"]
             same(row["state"], state, "installed application comparison differs")
         for name in ("METADATA", "WHEEL"):
-            require(by_path.get(dist + "/" + name, {}).get("wheel") is not None, "application wheel metadata omitted")
+            require(dist + "/" + name in metadata, "application wheel metadata omitted")
+        require(len(wheel) + len(metadata) + 1 <= app.MAX_FILES, "application wheel file roster exceeds limit")
+        require(wheel_total + sum(record["bytes"] for record in metadata.values()) <= app.MAX_TOTAL_BYTES,
+                "application wheel aggregate byte budget exceeded")
+        app._check_namespace({**wheel, **metadata, dist + "/RECORD": None})
+        _observed_file_budget(by_path, app.MAX_FILES, app.MAX_TOTAL_BYTES)
     summary = app.summarize(p["source_rows"], installed)
     same({k: p[k] for k in summary}, summary, "application receipt summary differs")
     return p
@@ -165,7 +205,9 @@ def _distribution(row):
         require(path not in seen, "duplicate dependency wheel row")
         seen.add(path)
         dep._register_path(namespace, path, False)
-        hash_record(byte_record(item))
+        required_metadata = path in {dist + "/" + key for key in ("METADATA", "WHEEL", "RECORD")}
+        hash_record(byte_record(item), maximum=min(dep.MAX_FILE_BYTES, dep.MAX_METADATA_BYTES)
+                    if required_metadata else dep.MAX_FILE_BYTES)
         total += item["bytes"]
         require(total <= dep.MAX_TOTAL_BYTES, "dependency expansion exceeds limit")
         if path.split("/", 1)[0] != data:
@@ -199,7 +241,17 @@ def validate_dependencies(report, source, release_id):
             all(type(n) is int and 0 <= n <= 999 for n in target["python"]), "invalid target Python")
     require(isinstance(target["libc"], list) and len(target["libc"]) == 2 and
             all(isinstance(s, str) and len(s) <= 256 for s in target["libc"]), "invalid target libc")
-    distributions = [_distribution(r) for r in array(p["distributions"], dep.MAX_WHEELS)]
+    # Preflight the complete declared bundle count and expanded byte
+    # denominator before traversing any individual wheel's file roster.
+    distributions = array(p["distributions"], dep.MAX_WHEELS)
+    total_files = total_bytes = 0
+    for row in distributions:
+        require(isinstance(row, dict), "dependency distribution object required")
+        total_files += len(array(row.get("files"), dep.MAX_FILES_PER_WHEEL))
+        total_bytes += integer(row.get("expanded_bytes"), dep.MAX_TOTAL_BYTES)
+        require(total_files <= dep.MAX_FILES and total_bytes <= dep.MAX_TOTAL_BYTES,
+                "aggregate declared dependency wheel budget exceeded")
+    distributions = [_distribution(r) for r in distributions]
     same([r["wheel_filename"] for r in distributions], sorted(r["wheel_filename"] for r in distributions),
          "dependency wheel order differs")
     expected, metadata, non_site = dep.combine(distributions)
@@ -228,7 +280,7 @@ def validate_dependencies(report, source, release_id):
             require(root in owned, "installed row outside approved namespace")
             want = expected.get(path)
             same(row["wheel"], want, "installed dependency ownership differs")
-            got = hash_record(row["installed"])
+            got = hash_record(row["installed"], maximum=dep.MAX_FILE_BYTES)
             state = row["state"]
             if want is not None and want["state"] == "stable_site_file":
                 predicted = "missing_installed_file" if got is None else (
@@ -246,6 +298,7 @@ def validate_dependencies(report, source, release_id):
                 require(state in allowed, "unverified dependency state differs")
             if state != "missing_installed_file":
                 require(root in root_map, "observed file missing from root inventory")
+        _observed_file_budget(by_path, dep.MAX_FILES, dep.MAX_TOTAL_BYTES)
     summary = dep.summary(installed, roots, non_site)
     same({k: p[k] for k in summary}, summary, "dependency receipt summary differs")
     return p

@@ -274,3 +274,82 @@ def test_missing_or_unexpected_identity(reports):
     reports["unexpected.json"] = reports[review.REPORT_NAMES[0]]
     with pytest.raises(ValueError):
         assess(reports)
+
+
+@pytest.mark.parametrize("kind", ["app", "dep"])
+@pytest.mark.parametrize("conflict", ["case", "prefix", "directory_alias"])
+def test_partial_receipt_refuses_impossible_observed_namespace(reports, kind, conflict):
+    name = "core-application.json" if kind == "app" else "core-dependencies.json"
+    p = reports[name]["payload"]
+    paths = {r["path"] for r in p["installed_rows"]}
+    target = next(path for path in paths if path == "caeval/analysis.py")
+    extra = {"case": "caeval/ANALYSIS.py", "prefix": target + "/child",
+             "directory_alias": "caeval/_DATA/extra.py"}[conflict]
+    assert extra not in paths
+    p["installed_rows"].append({"path": extra, "wheel": None, "installed": None,
+                                "state": "unexpected_installed_file"})
+    p["installed_rows"].sort(key=lambda row: row["path"])
+    if kind == "app":
+        p.update(app.summarize(p["source_rows"], p["installed_rows"]))
+    else:
+        p.update(dep.summary(p["installed_rows"], p["installed_roots"], p["non_site_scheme_members"]))
+    reseal(reports, name)
+    # A missing counterpart must not hide an impossible native roster.
+    with pytest.raises(ERRORS, match="colliding wheel namespace"):
+        assess({name: reports[name]})
+
+
+def test_application_rewritten_record_cannot_claim_stable_bytes_in_partial_receipt(reports):
+    name = "core-application.json"
+    p = reports[name]["payload"]
+    row = next(r for r in p["installed_rows"] if r["path"] == DIST + "/RECORD")
+    row["wheel"] = row["installed"] = app._hashes(b"synthetic")
+    row["state"] = "exact_wheel_bytes"
+    p.update(app.summarize(p["source_rows"], p["installed_rows"]))
+    reseal(reports, name)
+    with pytest.raises(ERRORS, match="installer-rewritten RECORD"):
+        assess({name: reports[name]})
+
+
+@pytest.mark.parametrize("kind", ["app", "dep"])
+def test_installed_hash_denominator_is_bounded_even_for_resealed_changed_rows(reports, monkeypatch, kind):
+    name = "core-application.json" if kind == "app" else "core-dependencies.json"
+    p = reports[name]["payload"]
+    rows = p["installed_rows"]
+    limit = (sum(r["wheel"]["bytes"] for r in rows if r["wheel"] is not None)
+             if kind == "app" else sum(d["expanded_bytes"] for d in p["distributions"]))
+    # Keep approved wheel sizes within budget; only installed bytes exceed it.
+    row = next(r for r in rows if r["path"] == "caeval/analysis.py")
+    row["installed"]["bytes"] = limit
+    row["state"] = "changed_installed_file"
+    if kind == "app":
+        monkeypatch.setattr(app, "MAX_TOTAL_BYTES", limit)
+        p.update(app.summarize(p["source_rows"], rows))
+    else:
+        monkeypatch.setattr(dep, "MAX_TOTAL_BYTES", limit)
+        p.update(dep.summary(rows, p["installed_roots"], p["non_site_scheme_members"]))
+    reseal(reports, name)
+    with pytest.raises(ERRORS, match="observed installed aggregate byte budget"):
+        assess({name: reports[name]})
+
+
+@pytest.mark.parametrize("dimension", ["bytes", "files"])
+def test_dependency_declared_bundle_budget_precedes_individual_validation(reports, monkeypatch, dimension):
+    name = "core-dependencies.json"
+    p = reports[name]["payload"]
+    if dimension == "bytes":
+        monkeypatch.setattr(dep, "MAX_TOTAL_BYTES", sum(d["expanded_bytes"] for d in p["distributions"]) - 1)
+    else:
+        monkeypatch.setattr(dep, "MAX_FILES", sum(len(d["files"]) for d in p["distributions"]) - 1)
+    monkeypatch.setattr(review, "_distribution",
+                        lambda *a: pytest.fail("over-budget wheel details validated"))
+    with pytest.raises(ERRORS, match="aggregate declared dependency wheel budget"):
+        assess({name: reports[name]})
+
+
+def test_missing_expected_path_not_counted_as_observed_prefix_conflict():
+    rows = {"foo/bar": {"state": "missing_installed_file", "installed": None},
+            "foo/bar/extra": {"state": "unexpected_installed_file", "installed": None}}
+    review._observed_file_budget(rows, 1, 0)
+    with pytest.raises(ERRORS, match="file roster"):
+        review._observed_file_budget(rows, 0, 0)
