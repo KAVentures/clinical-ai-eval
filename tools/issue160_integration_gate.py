@@ -141,12 +141,15 @@ def _read_regular(path, maximum, *, single_link=False, allow_empty=False):
         raise GateError("private replay member unavailable") from exc
 
 
-def _capture_directory(root, names=None, *, label, regular=True, maximum_members=None):
+def _capture_directory(root, names=None, *, label, regular=True, maximum_members=None,
+                       expected_root=None):
     """Observe bounded directory and member identities without following symlinks.
 
     With declared names, the exact roster is required. Discovery mode requires
     an explicit finite limit and leaves schema-specific name validation to the
-    caller. The observation is not an atomic filesystem snapshot.
+    caller. A nested caller may also supply the parent's previously
+    observed identity for this directory; refuse a different directory
+    before enumerating its members. The observation is not atomic.
     """
     if names is not None:
         expected = set(names)
@@ -162,6 +165,9 @@ def _capture_directory(root, names=None, *, label, regular=True, maximum_members
         initial = root.lstat()
         require(stat.S_ISDIR(initial.st_mode),
                      "private " + label + " directory required")
+        root_identity = _file_identity(initial)
+        require(expected_root is None or root_identity == expected_root,
+                label + " directory differs from parent observation")
         found = {}
         members = []
         # Path.iterdir() may materialize the full listing on supported
@@ -181,7 +187,6 @@ def _capture_directory(root, names=None, *, label, regular=True, maximum_members
                 members.append((name, _file_identity(info)))
         require(expected is None or set(found) == expected,
                      label + " directory incomplete")
-        root_identity = _file_identity(initial)
         require(_file_identity(root.lstat()) == root_identity,
                      label + " directory changed during enumeration")
         return found, (root_identity, tuple(sorted(members)))

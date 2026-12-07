@@ -1,5 +1,6 @@
 """Native assembly reuses the established source, CI and test verifiers."""
 import copy
+import shutil
 
 import pytest
 
@@ -225,3 +226,70 @@ def test_native_assembly_read_detects_change_after_last_member(ready, tmp_path, 
     with pytest.raises(gate.GateError):
         assembly._read(root, value["sha256"])
     assert len(reads) == count
+
+
+@pytest.mark.parametrize("level", ["supplemental", "archives"])
+def test_nested_assembly_refuses_replaced_directory_before_enumerating_it(tmp_path, monkeypatch, level):
+    root = tmp_path / "synthetic"
+    synthetic_roster(root, ("3.9",))
+    victim = root / ("supplemental" if level == "supplemental" else "supplemental/archives")
+    original = bundle._capture_directory
+    scandir = gate.os.scandir
+    replaced = []
+
+    def interrupted(path, *args, **kwargs):
+        result = original(path, *args, **kwargs)
+        parent_label = "assembly root" if level == "supplemental" else "assembly supplemental"
+        if kwargs["label"] == parent_label:
+            old = tmp_path / "previous"
+            victim.rename(old)
+            shutil.copytree(old, victim)
+            replaced.append(victim)
+        return result
+
+    def guarded_scan(path):
+        assert not replaced or path != victim, "replaced directory was enumerated"
+        return scandir(path)
+
+    monkeypatch.setattr(bundle, "_capture_directory", interrupted)
+    monkeypatch.setattr(gate.os, "scandir", guarded_scan)
+    with pytest.raises(gate.GateError, match="differs from parent observation"):
+        assembly._capture_roster(root, published=False)
+    assert replaced == [victim]
+
+
+@pytest.mark.parametrize("level", ["root", "supplemental"])
+def test_nested_assembly_rechecks_earlier_directories_after_archive_scan(tmp_path, monkeypatch, level):
+    root = tmp_path / "synthetic"
+    synthetic_roster(root, ("3.9",))
+    original = bundle._capture_directory
+
+    def interrupted(path, *args, **kwargs):
+        result = original(path, *args, **kwargs)
+        if kwargs["label"] == "assembly archives":
+            parent = root if level == "root" else root / "supplemental"
+            (parent / "late-extra").write_bytes(b"synthetic")
+        return result
+
+    monkeypatch.setattr(bundle, "_capture_directory", interrupted)
+    with pytest.raises(gate.GateError, match="changed during nested enumeration"):
+        assembly._capture_roster(root, published=False)
+
+
+@pytest.mark.parametrize("published", [False, True])
+def test_nested_assembly_payload_budget_excludes_manifest_allowance(tmp_path, monkeypatch, published):
+    root = tmp_path / "synthetic"
+    synthetic_roster(root, ("3.9",))
+    total = sum((root / name).stat().st_size for name in assembly.FIXED) + len(b"fixture")
+    if published:
+        (root / assembly.MANIFEST).write_bytes(b"small manifest")
+    monkeypatch.setattr(assembly, "MAX_TOTAL", total)
+    entries, before, _ = assembly._capture_roster(root, published=published)
+    assembly._confirm_roster(root, entries, before, published=published)
+    monkeypatch.setattr(assembly, "MAX_TOTAL", total - 1)
+    monkeypatch.setattr(bundle, "_read_regular", lambda *a, **k: pytest.fail("over-budget assembly member read"))
+    with pytest.raises(gate.GateError, match="aggregate"):
+        if published:
+            assembly._read(root, "a"*64)
+        else:
+            assembly._capture_roster(root, published=False)

@@ -167,10 +167,12 @@ def _capture_roster(root, *, published):
     first, a = bundle._capture_directory(root, top, label="assembly root", regular=False)
     middle_names = {"archives", "matrix.json", "observation.json"}
     middle, b = bundle._capture_directory(first["supplemental"], middle_names,
-                                          label="assembly supplemental", regular=False)
+                                          label="assembly supplemental", regular=False,
+                                          expected_root=dict(a[1])["supplemental"])
     archive_names = {Path(name).name for name in OPTIONAL}
     archives, d = bundle._capture_directory(middle["archives"], label="assembly archives",
-                                            maximum_members=len(archive_names))
+                                            maximum_members=len(archive_names),
+                                            expected_root=dict(b[1])["archives"])
     gate.require(set(archives) <= archive_names, "unexpected assembled supplemental archive")
     entries, identities = {}, {}
     for prefix, paths, snapshot, directory_name in (
@@ -189,6 +191,19 @@ def _capture_roster(root, *, published):
     leaf_snapshot = (a[0], tuple(sorted(identities.items())))
     gate._preflight_directory_bytes(leaf_snapshot, limits,
                                     MAX_TOTAL + (MAX_MANIFEST if published else 0))
+    # The allowance for the manifest cannot be spent on payload bytes,
+    # even when the manifest itself is smaller than its maximum.
+    gate.require(sum(info[4] for name, info in identities.items() if name != MANIFEST) <= MAX_TOTAL,
+                 "native assembly aggregate budget exceeded")
+    # Refuse observed changes to an earlier directory while the deeper
+    # roster was being scanned, before any member content is read.
+    try:
+        for directory, snapshot in ((Path(root), a), (first["supplemental"], b),
+                                    (middle["archives"], d)):
+            gate.require(gate._file_identity(directory.lstat()) == snapshot[0],
+                         "assembly directory changed during nested enumeration")
+    except OSError as exc:
+        raise gate.GateError("assembly directory unavailable during nested enumeration") from exc
     return entries, (a, b, d), leaf_snapshot
 
 
