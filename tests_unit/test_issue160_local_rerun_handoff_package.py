@@ -364,6 +364,8 @@ def test_handoff_manifest_size_roster_checked_before_any_payload_read(bound, mon
         return original(archive, entry, maximum, raw)
 
     monkeypatch.setattr(bundle, "_read_entry", spy)
-    with pytest.raises(gate.GateError, match="handoff member size differs"):
+    with pytest.raises(gate.GateError, match="invalid private handoff package") as error:
         opened(manifest, broken)
+    assert isinstance(error.value.__cause__, gate.GateError)
+    assert str(error.value.__cause__) == "handoff member size differs"
     assert seen == [transport.MANIFEST]

@@ -728,8 +728,12 @@ def test_complete_archive_size_roster_checked_before_any_payload_read(retained, 
         return original(archive, entry, maximum, raw)
 
     monkeypatch.setattr(bundle, "_read_entry", spy)
-    with pytest.raises(gate.GateError, match="archive member size differs from manifest"):
+    with pytest.raises(gate.GateError, match="invalid private replay package") as error:
         bundle.open_package(raw, manifest["sha256"], authorized=True)
+    # ZIP consumers deliberately wrap native validation errors. Check the
+    # specific underlying refusal rather than accepting any archive failure.
+    assert isinstance(error.value.__cause__, gate.GateError)
+    assert str(error.value.__cause__) == "archive member size differs from manifest"
     assert seen == [bundle.MANIFEST_NAME]
 
 
