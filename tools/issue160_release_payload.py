@@ -312,8 +312,11 @@ def inspect_wheel(path, expected_sha, dist_info):
     return members
 
 
-def _check_namespace(members):
-    """Reject case-folded directory aliases and file/directory conflicts."""
+def _check_namespace(members, *, maximum_entries=None):
+    """Reject aliases/conflicts and optionally bound the implied namespace."""
+    require(maximum_entries is None or
+            (type(maximum_entries) is int and maximum_entries >= 0),
+            "invalid wheel namespace entry budget")
     kinds = {}
     for path in members:
         parts = path.split("/")
@@ -321,8 +324,12 @@ def _check_namespace(members):
             prefix = "/".join(parts[:index])
             key = prefix.casefold()
             entry = (prefix, index == len(parts))
-            require(key not in kinds or kinds[key] == entry, "colliding wheel namespace")
-            kinds[key] = entry
+            if key in kinds:
+                require(kinds[key] == entry, "colliding wheel namespace")
+            else:
+                require(maximum_entries is None or len(kinds) < maximum_entries,
+                        "implied installed namespace exceeds inventory limit")
+                kinds[key] = entry
 
 
 def compare_source(expected, wheel, dist_info):

@@ -78,7 +78,7 @@ def byte_record(value):
     return None if value is None else {k: value[k] for k in ("bytes", "sha256")}
 
 
-def _observed_file_budget(rows, maximum_files, maximum_bytes):
+def _observed_file_budget(rows, maximum_files, maximum_bytes, *, roots=()):
     """Match native limits on observed files, excluding missing-file rows.
 
     Receipt rows can name both absent approved paths and unexpected observed
@@ -96,7 +96,15 @@ def _observed_file_budget(rows, maximum_files, maximum_bytes):
         if row["installed"] is not None:
             total += row["installed"]["bytes"]
             require(total <= maximum_bytes, "observed installed aggregate byte budget exceeded")
-    app._check_namespace(observed)
+    # A native inventory also counts implicit parent directories and
+    # top-level entries not represented by observed files. The receipt
+    # lacks empty nested directories, so enforce only the provable lower
+    # bound, rather than inventing a complete directory observation.
+    observed_roots = {path.split("/", 1)[0] for path in observed}
+    additional_roots = len(set(roots) - observed_roots)
+    require(additional_roots <= maximum_files * 2,
+            "implied installed namespace exceeds inventory limit")
+    app._check_namespace(observed, maximum_entries=maximum_files * 2 - additional_roots)
 
 
 def validate_application(report, source, release_id):
@@ -199,15 +207,15 @@ def _distribution(row):
     data = dist[:-len(".dist-info")] + ".data"
     files = array(row["files"], dep.MAX_FILES_PER_WHEEL)
     seen, namespace, total, root_schemes = set(), {}, 0, set()
+    required_metadata = {dist + "/" + key for key in ("METADATA", "WHEEL", "RECORD")}
     for item in files:
         gate.fields(item, ("wheel_path", "scheme", "installed_path", "state", "bytes", "sha256"))
         path = app._path(item["wheel_path"])
         require(path not in seen, "duplicate dependency wheel row")
         seen.add(path)
         dep._register_path(namespace, path, False)
-        required_metadata = path in {dist + "/" + key for key in ("METADATA", "WHEEL", "RECORD")}
         hash_record(byte_record(item), maximum=min(dep.MAX_FILE_BYTES, dep.MAX_METADATA_BYTES)
-                    if required_metadata else dep.MAX_FILE_BYTES)
+                    if path in required_metadata else dep.MAX_FILE_BYTES)
         total += item["bytes"]
         require(total <= dep.MAX_TOTAL_BYTES, "dependency expansion exceeds limit")
         if path.split("/", 1)[0] != data:
@@ -220,7 +228,7 @@ def _distribution(row):
                  "unverified_non_site_scheme" if installed is None else "stable_site_file")
         same(item["state"], state, "dependency wheel row state differs")
     require(len(root_schemes) == 1, "inconsistent wheel root scheme")
-    require({dist + "/" + k for k in ("METADATA", "WHEEL", "RECORD")} <= seen, "wheel metadata omitted")
+    require(required_metadata <= seen, "wheel metadata omitted")
     same([r["wheel_path"] for r in files], sorted(seen), "dependency wheel file order differs")
     same(row["expanded_bytes"], total, "dependency expansion count differs")
     return row
@@ -298,7 +306,7 @@ def validate_dependencies(report, source, release_id):
                 require(state in allowed, "unverified dependency state differs")
             if state != "missing_installed_file":
                 require(root in root_map, "observed file missing from root inventory")
-        _observed_file_budget(by_path, dep.MAX_FILES, dep.MAX_TOTAL_BYTES)
+        _observed_file_budget(by_path, dep.MAX_FILES, dep.MAX_TOTAL_BYTES, roots=root_map)
     summary = dep.summary(installed, roots, non_site)
     same({k: p[k] for k in summary}, summary, "dependency receipt summary differs")
     return p

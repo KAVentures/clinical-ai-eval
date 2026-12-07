@@ -350,6 +350,65 @@ def test_dependency_declared_bundle_budget_precedes_individual_validation(report
 def test_missing_expected_path_not_counted_as_observed_prefix_conflict():
     rows = {"foo/bar": {"state": "missing_installed_file", "installed": None},
             "foo/bar/extra": {"state": "unexpected_installed_file", "installed": None}}
-    review._observed_file_budget(rows, 1, 0)
+    review._observed_file_budget(rows, 2, 0)
     with pytest.raises(ERRORS, match="file roster"):
         review._observed_file_budget(rows, 0, 0)
+
+
+@pytest.mark.parametrize("kind", ["app", "dep"])
+def test_missing_expected_file_with_observed_child_is_valid_adverse_receipt(reports, kind):
+    name = "core-application.json" if kind == "app" else "core-dependencies.json"
+    p = reports[name]["payload"]
+    row = next(r for r in p["installed_rows"] if r["path"] == "caeval/analysis.py")
+    row["installed"] = None
+    row["state"] = "missing_installed_file"
+    p["installed_rows"].append({"path": "caeval/analysis.py/child", "wheel": None,
+                                "installed": None, "state": "unexpected_installed_file"})
+    p["installed_rows"].sort(key=lambda row: row["path"])
+    if kind == "app":
+        p.update(app.summarize(p["source_rows"], p["installed_rows"]))
+        validator = review.validate_application
+    else:
+        p.update(dep.summary(p["installed_rows"], p["installed_roots"], p["non_site_scheme_members"]))
+        validator = review.validate_dependencies
+    reseal(reports, name)
+    # A physically possible adverse report is still evidence, not success.
+    assert validator(reports[name], SOURCE, RELEASES["core"]) == p
+    assert assess({name: reports[name]})["required_payload_receipts_consistent"] is False
+
+
+def test_dependency_retained_metadata_limit_matches_native_inspector(reports, monkeypatch):
+    name = "core-dependencies.json"
+    p = reports[name]["payload"]
+    metadata = next(r for r in p["distributions"][0]["files"] if r["wheel_path"].endswith("/RECORD"))
+    monkeypatch.setattr(dep, "MAX_METADATA_BYTES", metadata["bytes"] - 1)
+    with pytest.raises(ERRORS, match="bounded nonnegative integer"):
+        review.validate_dependencies(reports[name], SOURCE, RELEASES["core"])
+
+
+def test_observed_namespace_counts_shared_prefixes_and_additional_roots():
+    row = {"state": "unexpected_installed_file", "installed": None}
+    rows = {"one/shared/a": row, "one/shared/b": row}
+    # Four implied entries: one, one/shared, and the two files.
+    review._observed_file_budget(rows, 2, 0, roots=["one"])
+    with pytest.raises(ERRORS, match="implied installed namespace"):
+        review._observed_file_budget(rows, 2, 0, roots=["one", "unowned"])
+    review._observed_file_budget(rows, 3, 0, roots=["one", "unowned", "empty"])
+    with pytest.raises(ERRORS, match="implied installed namespace"):
+        review._observed_file_budget(rows, 3, 0, roots=["one", "unowned", "empty", "third"])
+
+
+def test_namespace_budget_refuses_deep_implicit_paths_before_later_entries():
+    def paths():
+        yield "root/a/b/c/d/file"
+        pytest.fail("over-budget namespace reached another entry")
+    with pytest.raises(app.PayloadError, match="implied installed namespace"):
+        app._check_namespace(paths(), maximum_entries=5)
+
+
+def test_missing_rows_do_not_spend_namespace_or_hash_budget():
+    rows = {"absent/very/deep/file": {"state": "missing_installed_file", "installed": None},
+            "present": {"state": "unexpected_installed_file", "installed": None}}
+    review._observed_file_budget(rows, 1, 0, roots=["present", "empty"])
+    with pytest.raises(ERRORS, match="implied installed namespace"):
+        review._observed_file_budget(rows, 1, 0, roots=["present", "empty", "extra"])
