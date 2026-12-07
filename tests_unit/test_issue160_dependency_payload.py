@@ -395,3 +395,65 @@ def test_installed_dependency_preflights_all_stable_bytes_before_hash(tmp_path, 
                         lambda *a, **k: pytest.fail("over-budget installed bytes hashed"))
     with pytest.raises(ERRORS, match="aggregate byte budget"):
         dep.compare_installed(site, dists)
+
+
+@pytest.mark.parametrize("dimension", ["files", "bytes"])
+def test_remaining_bundle_budget_rejected_before_member_expansion(tmp_path, monkeypatch, dimension):
+    path, record, files = make_wheel(tmp_path, "fixture", {
+        "one.py": b"x" * 10000, "two.py": b"y" * 10000,
+    })
+    kwargs = ({"remaining_files": len(files) - 1} if dimension == "files" else
+              {"remaining_bytes": sum(map(len, files.values())) - 1})
+    monkeypatch.setattr(app, "_wheel_member_hash",
+                        lambda *a, **k: pytest.fail("over-budget wheel expanded"))
+    with pytest.raises(dep.DependencyError, match="remaining aggregate budget"):
+        dep.inspect_distribution(path, record, **kwargs)
+
+
+def test_exact_remaining_bundle_budget_preserves_wheel_receipt(tmp_path):
+    path, record, files = make_wheel(tmp_path, "fixture", {"x.py": b"x" * 10000},
+                                    extras=[("empty/", b"")])
+    expected = dep.inspect_distribution(path, record)
+    assert dep.inspect_distribution(path, record, remaining_files=len(files),
+                                    remaining_bytes=sum(map(len, files.values()))) == expected
+
+
+@pytest.mark.parametrize("kwargs", [{"remaining_files": True}, {"remaining_bytes": -1},
+                                    {"remaining_files": 2}, {"remaining_bytes": 1.5}])
+def test_invalid_or_impossible_remaining_budget_rejected_before_archive_open(monkeypatch, kwargs):
+    monkeypatch.setattr(app, "_regular_open", lambda *a: pytest.fail("invalid budget opened archive"))
+    with pytest.raises(dep.DependencyError, match="budget"):
+        dep.inspect_distribution("unused.whl", {}, **kwargs)
+
+
+@pytest.mark.parametrize("dimension", ["files", "bytes", "exact"])
+def test_capture_passes_remaining_limits_to_every_wheel(tmp_path, monkeypatch, dimension):
+    from tools import offline_release
+
+    a = make_wheel(tmp_path, "first", {"a.py": b"x" * 10000})
+    b = make_wheel(tmp_path, "second", {"b.py": b"y" * 20000, "c.py": b"z"})
+    total_files = len(a[2]) + len(b[2])
+    total_bytes = sum(len(raw) for wheel in (a, b) for raw in wheel[2].values())
+    manifest = {"wheels": {wheel[0].name: wheel[1] for wheel in (a, b)},
+                "source_commit": "a" * 40, "target": {}}
+    monkeypatch.setattr(offline_release, "verify", lambda *a: manifest)
+    monkeypatch.setattr(offline_release, "root", lambda *a: tmp_path)
+    monkeypatch.setattr(dep, "MAX_FILES", total_files - (dimension == "files"))
+    monkeypatch.setattr(dep, "MAX_TOTAL_BYTES", total_bytes - (dimension == "bytes"))
+    original = app._wheel_member_hash
+    seen = []
+
+    def spy(archive, entry, *args, **kwargs):
+        seen.append(entry.filename)
+        return original(archive, entry, *args, **kwargs)
+
+    monkeypatch.setattr(app, "_wheel_member_hash", spy)
+    if dimension == "exact":
+        result = dep.capture(tmp_path, "b" * 64)["payload"]
+        assert sum(len(dist["files"]) for dist in result["distributions"]) == total_files
+        assert sum(dist["expanded_bytes"] for dist in result["distributions"]) == total_bytes
+        assert len(seen) == total_files
+    else:
+        with pytest.raises(dep.DependencyError, match="remaining aggregate budget"):
+            dep.capture(tmp_path, "b" * 64)
+        assert set(seen) == set(a[2])

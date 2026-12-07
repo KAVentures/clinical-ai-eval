@@ -97,12 +97,22 @@ def _layout(path, dist_info, data_root, pure):
     return ("purelib" if pure else "platlib"), path
 
 
-def inspect_distribution(path, record):
+def inspect_distribution(path, record, *, remaining_files=None, remaining_bytes=None):
     """Verify approved bytes, archive/RECORD roster, and installation mapping.
 
     This is stricter than the installer: unsupported archive shapes, metadata
     versions, hash algorithms and scheme layouts produce unavailable evidence.
     """
+    # The bundle caller supplies its remaining *expanded* byte and regular
+    # file budgets. Standalone inspection retains the original per-wheel
+    # limits. Compressed archive size is a separate denominator.
+    file_limit = MAX_FILES_PER_WHEEL if remaining_files is None else remaining_files
+    byte_limit = MAX_TOTAL_BYTES if remaining_bytes is None else remaining_bytes
+    require(type(file_limit) is int and file_limit >= 0 and
+            type(byte_limit) is int and byte_limit >= 0, "invalid remaining dependency expansion budget")
+    file_limit = min(file_limit, MAX_FILES_PER_WHEEL)
+    byte_limit = min(byte_limit, MAX_TOTAL_BYTES)
+    require(file_limit >= 3, "remaining dependency file budget excludes required metadata")
     require(isinstance(record, dict) and set(record) == {"name", "version", "sha256", "bytes"},
             "exact approved wheel record required")
     app._digest(record["sha256"])
@@ -154,8 +164,8 @@ def inspect_distribution(path, record):
                             "unsupported dependency wheel member type")
                     require(0 <= entry.file_size <= MAX_FILE_BYTES, "dependency wheel member exceeds size limit")
                     expanded += entry.file_size
-                    require(expanded <= MAX_TOTAL_BYTES and len(index) < MAX_FILES_PER_WHEEL,
-                            "expanded dependency wheel exceeds limit")
+                    require(expanded <= byte_limit and len(index) < file_limit,
+                            "expanded dependency wheel exceeds remaining aggregate budget")
                     if name in required:
                         require(entry.file_size <= MAX_METADATA_BYTES, "dependency metadata exceeds limit")
                     index[name] = entry
@@ -339,7 +349,9 @@ def capture(bundle, release_id, destination=None, *, _custody=None):
     distributions = []
     total_files = total_bytes = 0
     for name, record in sorted(manifest["wheels"].items()):
-        dist = inspect_distribution(root / name, record)
+        dist = inspect_distribution(root / name, record,
+                                    remaining_files=MAX_FILES - total_files,
+                                    remaining_bytes=MAX_TOTAL_BYTES - total_bytes)
         total_files += len(dist["files"])
         total_bytes += dist["expanded_bytes"]
         require(total_files <= MAX_FILES and total_bytes <= MAX_TOTAL_BYTES, "aggregate approved wheel limits exceeded")
