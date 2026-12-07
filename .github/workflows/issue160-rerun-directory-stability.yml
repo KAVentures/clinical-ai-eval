@@ -88,6 +88,7 @@ jobs:
             tests_unit/test_issue160_ci_pytest_raw_replay.py::test_raw_report_preflight_rejects_oversized_aggregate_before_read \
             tests_unit/test_issue160_local_rerun_acceptance.py::test_loose_read_actual_bytes_respect_aggregate_budget \
             tests_unit/test_issue160_local_rerun_acceptance.py::test_prepared_read_actual_bytes_respect_aggregate_budget \
+            tests_unit/test_issue160_local_rerun_acceptance.py::test_loose_and_prepared_budget_rechecked_after_metadata_preflight \
             tests_unit/test_issue160_retained_observation_invariants.py::test_workspace_manifest_and_member_budget_checked_before_any_member_read
       - name: Replay private rerun directory custody
         run: |

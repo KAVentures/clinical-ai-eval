@@ -375,6 +375,54 @@ def test_prepared_read_actual_bytes_respect_aggregate_budget(tmp_path, monkeypat
     assert limits == [2*size, size]
 
 
+
+@pytest.mark.parametrize("kind", ["loose", "prepared"])
+@pytest.mark.parametrize("mutation", ["grow", "shrink", "replace"])
+def test_loose_and_prepared_budget_rechecked_after_metadata_preflight(tmp_path, monkeypatch, kind, mutation):
+    # The complete initial metadata roster fits exactly. Change the second
+    # member only after the first actual bounded read has succeeded.
+    root = tmp_path / "input"
+    root.mkdir()
+    prefix = "response" if kind == "loose" else "prepared"
+    value = {"content": "x"*100}
+    for i in (1, 2):
+        gate.write_json(root / ("%s-%03d.json" % (prefix, i)), value)
+    victim = root / ("%s-002.json" % prefix)
+    before = victim.read_bytes()
+    size = len(before)
+    assert (root / ("%s-001.json" % prefix)).stat().st_size == size
+    if kind == "loose":
+        monkeypatch.setattr(batch, "MAX_INPUT_BYTES", 2*size)
+        read = lambda: batch._read_items(root, 2)
+    else:
+        monkeypatch.setattr(assembly, "MAX_PLAN_BYTES", 1)
+        monkeypatch.setattr(batch, "MAX_INPUT_BYTES", 2*size - 1)
+        read = lambda: assembly._prepared(root, ["a"*64, "b"*64])
+    assert read() == [value, value]
+    original = bundle._read_regular
+    limits = []
+
+    def interrupted(path, limit):
+        limits.append(limit)
+        data = original(path, limit)
+        if len(limits) == 1:
+            if mutation == "grow":
+                victim.write_bytes(before + b" ")
+            elif mutation == "shrink":
+                victim.write_bytes(before.replace(b"x"*100, b"x"*99))
+            else:
+                replacement = tmp_path / "replacement"
+                replacement.write_bytes(before)
+                replacement.replace(victim)
+        return data
+
+    monkeypatch.setattr(bundle, "_read_regular", interrupted)
+    diagnostic = "member size or type refused" if mutation == "grow" else "directory changed during read"
+    with pytest.raises(gate.GateError, match=diagnostic):
+        read()
+    assert limits == [2*size, size]
+
+
 def test_invalid_directory_member_is_rejected_without_opening_retained_json(tmp_path, monkeypatch):
     root = tmp_path / "batch"
     root.mkdir()
