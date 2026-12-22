@@ -92,7 +92,9 @@ class PdfReviewTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name=="posix" and shutil.which("pdftotext"),"approved local Poppler executable not installed")
     def test_real_local_parser_on_tiny_synthetic_pdf(self):
-        record=self.fixture(synthetic_pdf())
+        self.fixture(synthetic_pdf())
+        # Use the stored evidence row, as production callers do.
+        record=review._record(self.root,self.eid)[1]
         result=pdf.stage(self.root,self.eid,services_stopped=True,confirmed=True)
         self.assertEqual(result["pages"],2)
         self.assertTrue(all("Repeated fictional statement." in p["text"] for p in pdf.load(self.root,record)["pages"]))
