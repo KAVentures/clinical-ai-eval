@@ -193,6 +193,68 @@ class UnifiedAssessmentTests(unittest.TestCase):
                     conn.execute("UPDATE "+table+" SET payload=? WHERE id=?",(original.decode("utf-8"),ident))
                 self.assertEqual(u.status(self.root,observer,programme),good)
 
+    def test_programme_and_source_lock_write_failures_are_atomic(self):
+        admin=self.actors["admin"]
+        pid=self.plan()
+        spec=self.spec(pid)
+        p=u.preview(self.root,admin,spec)
+        for clause in (
+            "BEFORE INSERT ON unified_assessment_programmes BEGIN SELECT RAISE(IGNORE);",
+            "BEFORE INSERT ON audit WHEN NEW.action='"+u.FREEZE+"' BEGIN SELECT RAISE(IGNORE);",
+        ):
+            with self.subTest(clause=clause):
+                with access.db(self.root) as db:
+                    db.execute("CREATE TRIGGER fixture_fault "+clause+" END")
+                with self.assertRaises(access.AccessDenied):
+                    u.freeze(self.root,admin,spec,p["digest"],confirmed=True)
+                with access.db(self.root) as db:
+                    self.assertEqual(db.execute("SELECT count(*) FROM unified_assessment_programmes").fetchone()[0],0)
+                    self.assertEqual(db.execute("SELECT count(*) FROM audit WHERE action=?",(u.FREEZE,)).fetchone()[0],0)
+                    db.execute("DROP TRIGGER fixture_fault")
+        ident=u.freeze(self.root,admin,spec,p["digest"],confirmed=True)
+        source=self.fhir_source(pid)
+        link=u.link_preview(self.root,admin,ident,"fhir-a",source)
+        for clause in (
+            "BEFORE INSERT ON unified_assessment_links BEGIN SELECT RAISE(IGNORE);",
+            "AFTER INSERT ON unified_assessment_links BEGIN UPDATE unified_assessment_links SET actor='changed' WHERE programme=NEW.programme;",
+            "BEFORE INSERT ON audit WHEN NEW.action='"+u.LINK+"' BEGIN SELECT RAISE(IGNORE);",
+        ):
+            with self.subTest(clause=clause):
+                with access.db(self.root) as db:
+                    db.execute("CREATE TRIGGER fixture_fault "+clause+" END")
+                with self.assertRaises(access.AccessDenied):
+                    u.lock(self.root,admin,ident,"fhir-a",source,link["approval_digest"],confirmed=True)
+                with access.db(self.root) as db:
+                    self.assertEqual(db.execute("SELECT count(*) FROM unified_assessment_links").fetchone()[0],0)
+                    self.assertEqual(db.execute("SELECT count(*) FROM audit WHERE action=?",(u.LINK,)).fetchone()[0],0)
+                    db.execute("DROP TRIGGER fixture_fault")
+        u.lock(self.root,admin,ident,"fhir-a",source,link["approval_digest"],confirmed=True)
+        self.assertEqual(next(row for row in u.status(self.root,admin,ident)["requirements"]
+                              if row["requirement"]["id"]=="fhir-a")["state"],"source_available")
+
+    def test_programme_native_link_and_export_authority_are_verified(self):
+        admin=self.actors["admin"]
+        pid=self.plan()
+        ident=self.freeze(self.spec(pid))
+        self.lock(ident,"fhir-a",self.fhir_source(pid))
+        ex=u.export_preview(self.root,admin,ident)
+        with access.db(self.root) as db:
+            db.execute("""CREATE TRIGGER fixture_fault BEFORE INSERT ON audit
+               WHEN NEW.action='unified-assessment-coverage-exported' BEGIN SELECT RAISE(IGNORE); END""")
+        with self.assertRaises(access.AccessDenied):
+            u.export(self.root,admin,ident,ex["digest"],confirmed=True)
+        with access.db(self.root) as db:
+            db.execute("DROP TRIGGER fixture_fault")
+            original=db.execute("SELECT payload FROM unified_assessment_links WHERE programme=?",(ident,)).fetchone()[0]
+            modified=original[:-1]+',"decision_grade":false}'
+            self.assertEqual(json.loads(original),json.loads(modified))
+            db.execute("UPDATE unified_assessment_links SET payload=? WHERE programme=?",(modified,ident))
+        with self.assertRaises(access.AccessDenied):
+            u.status(self.root,admin,ident)
+        with access.db(self.root) as db:
+            db.execute("UPDATE unified_assessment_links SET payload=? WHERE programme=?",(original,ident))
+        self.assertEqual(u.export(self.root,admin,ident,ex["digest"],confirmed=True),ex)
+
     def test_audit_deletion_and_export_tampering(self):
         pid=self.plan()
         ident=self.freeze(self.spec(pid))

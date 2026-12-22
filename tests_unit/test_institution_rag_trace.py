@@ -54,6 +54,26 @@ class TraceReplayTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 trace.package(p,changed)
 
+    def test_native_replay_rejects_numeric_flags_and_metric_substitution(self):
+        p=self.plan()
+        bad=copy.deepcopy(p)
+        bad["decision_grade"]=0
+        self.assertEqual(bad,p)
+        with self.assertRaises(ValueError):
+            trace.verify_plan(bad)
+        ev=trace.package(p,complete(p))
+        for field in ("decision_grade","canonical_requirements_satisfied"):
+            bad=copy.deepcopy(ev)
+            bad[field]=0
+            self.assertEqual(bad,ev)
+            with self.assertRaises(ValueError):
+                trace.verify(bad,ev["digest"])
+        bad=copy.deepcopy(ev)
+        bad["native_run"]["summary"]["n_traces"]=4.0
+        self.assertEqual(bad,ev)
+        with self.assertRaises(ValueError):
+            trace.verify(bad,ev["digest"])
+
     def test_changed_native_trace_even_resealed_refused(self):
         p=self.plan()
         ev=trace.package(p,complete(p))

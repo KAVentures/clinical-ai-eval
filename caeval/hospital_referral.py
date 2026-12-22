@@ -55,7 +55,7 @@ def policy(programme,spec):
 
 def snapshot(p,status):
     doc=status["programme"]
-    d._require(policy(doc,p["spec"])==p,"policy/programme scope changed")
+    d._require(d._digest(policy(doc,p["spec"]))==d._digest(p),"policy/programme scope changed")
     rows=[r for r in status["requirements"] if r["requirement"]["plan_id"] in p["plan_ids"]]
     d._require([r["requirement"] for r in rows]==p["requirements"],"policy requirement inventory mismatch")
     conditions=[]
@@ -97,7 +97,7 @@ def evaluate(p,snap,ratings):
     d._require(snap["policy_digest"]==p["digest"],"snapshot policy mismatch")
     by={}
     for r in ratings:
-        d._require(rating(p,snap,r["reviewer"],r["rating"])==r,"gate rating differs from replay")
+        d._require(d._digest(rating(p,snap,r["reviewer"],r["rating"]))==d._digest(r),"gate rating differs from replay")
         gid=r["rating"]["gate_id"]
         d._require(gid not in by,"duplicate gate review")
         by[gid]=r
@@ -122,9 +122,10 @@ def disposition(p,snap,ratings,kind,rationale):
 
 
 def package(programme,status,p,snap,ratings,decision):
-    d._require(status["programme"]==programme and policy(programme,p["spec"])==p
-               and snapshot(p,status)==snap,"exact reviewed programme snapshot required")
-    d._require(disposition(p,snap,ratings,decision["disposition"],decision["rationale"])==decision,
+    d._require(d._digest(status["programme"])==d._digest(programme)
+               and d._digest(policy(programme,p["spec"]))==d._digest(p)
+               and d._digest(snapshot(p,status))==d._digest(snap),"exact reviewed programme snapshot required")
+    d._require(d._digest(disposition(p,snap,ratings,decision["disposition"],decision["rationale"]))==d._digest(decision),
                "disposition differs from replay")
     return d._sealed({"schema":"hospital-referral-evidence/1","programme_coverage":status,
                       "policy":p,"snapshot":snap,"ratings":sorted(ratings,key=lambda r:r["rating"]["gate_id"]),
@@ -138,7 +139,7 @@ def verify(doc,expected_digest=None):
     coverage=doc["programme_coverage"]
     u.verify_export(u._package(coverage))
     rebuilt=package(coverage["programme"],coverage,doc["policy"],doc["snapshot"],doc["ratings"],doc["disposition"])
-    d._require(rebuilt==doc and (expected_digest is None or expected_digest==doc["digest"]),"referral replay mismatch")
+    d._require(d._digest(rebuilt)==d._digest(doc) and (expected_digest is None or expected_digest==doc["digest"]),"referral replay mismatch")
     return {"status":"STRUCTURE_REPLAY_VERIFIED","digest":doc["digest"],
             "expected_digest_matched":expected_digest is not None,"source_records_reverified":False,
             "external_artifacts_verified":False,"decision_grade":False,"deployment_authorized":False}

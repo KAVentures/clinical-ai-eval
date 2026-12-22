@@ -101,7 +101,7 @@ def freeze(spec,*,nonce=None,confirmed=False):
 
 def verify_plan(plan):
     d._keys(plan,"schema spec private_nonce decision_grade limitations digest")
-    d._require(freeze(plan["spec"],nonce=plan["private_nonce"],confirmed=True)==plan,"study or reference digest mismatch")
+    d._require(d._digest(freeze(plan["spec"],nonce=plan["private_nonce"],confirmed=True))==d._digest(plan),"study or reference digest mismatch")
 
 
 def _candidate(plan,cid):
@@ -343,7 +343,7 @@ def package(plan,documents,reviews):
 def verify(evidence,expected_digest=None):
     d._keys(evidence,"schema plan traces reviews results n_clusters decision_grade limitations digest")
     rebuilt=package(evidence["plan"],evidence["traces"],evidence["reviews"])
-    d._require(rebuilt==evidence and (expected_digest is None or expected_digest==rebuilt["digest"]),
+    d._require(d._digest(rebuilt)==d._digest(evidence) and (expected_digest is None or expected_digest==rebuilt["digest"]),
                "RAG grounding evidence replay mismatch")
     return {"status":"REPLAY_VERIFIED","digest":rebuilt["digest"],"expected_digest_matched":expected_digest is not None,
             "decision_grade":False}

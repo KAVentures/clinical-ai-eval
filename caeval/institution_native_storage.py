@@ -76,7 +76,7 @@ class Ledger:
         writes.one(conn,"INSERT INTO "+table+"("+",".join(cols)+") VALUES("+",".join("?" for _ in cols)+")",
                    expected,verify,label=self.label+" record "+table)
 
-    def rows(self,conn,table,maximum,*,value=_ALL):
+    def rows(self,conn,table,maximum,*,value=_ALL,secondary=None):
         cols=self._columns(table)
         if "payload" not in cols or type(maximum) is not int or maximum<1:
             raise access.AccessDenied(self.label+" invalid storage projection")
@@ -89,6 +89,15 @@ class Ledger:
                 raise access.AccessDenied(self.label+" invalid record lookup")
             query+=" WHERE "+cols[0]+"=?"
             args+=(value,)
+        if secondary is not None:
+            if value is _ALL or not isinstance(secondary,tuple) or len(secondary)!=2:
+                raise access.AccessDenied(self.label+" invalid secondary lookup")
+            key,selected=secondary
+            if (not isinstance(key,str) or key not in cols[1:] or key in ("payload","audit_seq")
+                    or not isinstance(selected,str) or not 1<=len(selected.encode("utf-8"))<=MAX_METADATA_BYTES):
+                raise access.AccessDenied(self.label+" invalid secondary lookup")
+            query+=" AND "+key+"=?"
+            args+=(selected,)
         result=[]
         total=0
         for row in conn.execute(query+" ORDER BY audit_seq LIMIT ?",args+(maximum+1,)):
@@ -102,8 +111,8 @@ class Ledger:
             result.append(_metadata(row,cols,self.label))
         return result
 
-    def single(self,conn,table,value):
-        rows=self.rows(conn,table,1,value=value)
+    def single(self,conn,table,value,*,secondary=None):
+        rows=self.rows(conn,table,1,value=value,secondary=secondary)
         return rows[0] if rows else None
 
     def payload(self,raw):
