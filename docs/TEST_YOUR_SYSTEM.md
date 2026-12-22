@@ -261,6 +261,67 @@ That reports inter-rater agreement and the judge's sensitivity and specificity
 against your clinicians, which is what turns an automated screen into evidence
 within the audited scope.
 
+## 9. Check citations and rule-bound decisions
+
+`run` does not cover two things a guideline assistant or decision-support tool
+should be tested on: whether its citations really support its claims, and whether it
+clears an action when a required fact is missing or a contraindication is present.
+Those have their own commands, because the first needs clinicians to judge and the
+second needs rules you write. `medical_scribe` profiles get omission and
+fabrication checks the same way. Nothing here makes a network call.
+
+```bash
+P="--project ./acme-assessment"
+clinical-ai-eval experimental-project starter-specs $P --out specs.json
+```
+
+`specs.json` holds a small **fictional** example for each module your profile
+selects. Replace its sources, cases and rules with your own, set `"synthetic": false`,
+and delete the modules you do not want. Then freeze it **before** you collect answers:
+
+```bash
+clinical-ai-eval experimental-project freeze $P --specs specs.json --out frozen.json
+B="$P --plan frozen.json --approve-plan <digest printed by freeze>"
+clinical-ai-eval experimental-project exchange $B --kind citation --out to-product.json
+clinical-ai-eval experimental-project response-template $B --kind citation --out answers.json
+```
+
+Send only `to-product.json` to the product. `answers.json` can contain the expected
+answers: fill in the product's real replies there, and never send it.
+
+**Citations** (also `scribe` and `robustness`) go to independent reviewers:
+
+```bash
+clinical-ai-eval experimental-project prepare-review $B --kind citation --responses answers.json \
+    --workspace ./citation-review --reviewer doctor-a --reviewer doctor-b --operator coordinator --confirm
+R="--kind citation --workspace ./citation-review --reviewer doctor-a"
+clinical-ai-eval experimental-project review-export $B $R --out doctor-a.json
+# doctor-a completes the "submission" block; repeat both commands for doctor-b
+clinical-ai-eval experimental-project review-submit $B $R --file doctor-a.json --operator coordinator --confirm
+clinical-ai-eval experimental-project complete-module $B --kind citation --source ./citation-review \
+    --confirm --out citation.json
+```
+
+`robustness` also needs `--validity-reviewer`. **Decisions** are scored against your
+rules, with no reviewers:
+
+```bash
+clinical-ai-eval experimental-project complete-module $B --kind decision \
+    --source decision-answers.json --confirm --out decision.json
+```
+
+Combine and verify. `verify` recomputes every score from the stored answers:
+
+```bash
+clinical-ai-eval experimental-project assemble $B --package citation=citation.json \
+    --package decision=decision.json --out result.json
+clinical-ai-eval experimental-project verify $B --result result.json --expected-digest <digest from assemble>
+```
+
+These results stay separate from `run`: they do not change a run's claim or satisfy a
+required suite. A decision result is only as good as the rules you wrote, so have a
+clinician check them first. Details: [PROJECT_EXPERIMENTAL_EXECUTION.md](PROJECT_EXPERIMENTAL_EXECUTION.md).
+
 ## Cost
 
 Each case is sent to your system twice (original and perturbed) for each

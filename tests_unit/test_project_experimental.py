@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 import yaml
 from caeval import (buyer_agent as buyer, buyer_plan, cli, decision_assessment as decision,
@@ -147,6 +148,68 @@ class ProjectExperimentalTests(unittest.TestCase):
         self.assertEqual(self.call("verify",*bound,"--result",str(result),
                                   "--expected-digest",assembled["digest"])["status"],"REPLAY_VERIFIED")
 
+
+    def test_starter_specs_are_fictional_and_freeze_unchanged(self):
+        for profile,kinds in (("clinician_rag",{"citation","robustness"}),
+                              ("clinician_decision_support",{"decision","robustness"}),
+                              ("medical_scribe",{"scribe"})):
+            with self.subTest(profile=profile):
+                self.config["target_profile"]["types"]=[profile]
+                self.write_config()
+                specs=self.root/(profile+"-specs.json")
+                self.call("starter-specs","--project",str(self.root),"--out",str(specs))
+                doc=json.loads(specs.read_text())
+                self.assertEqual(set(doc),kinds)
+                target={k:self.config["target"][k] for k in ("name","version")}
+                self.assertTrue(all(s["synthetic"] is True and s["target"]==target for s in doc.values()))
+                frozen=self.freeze(doc)
+                self.assertEqual(frozen["unplanned_related_modules"],[])
+
+    def test_refusal_states_the_reason_only_for_operator_errors(self):
+        buf=io.StringIO()
+        frozen=self.freeze()
+        plan=self.root/"reason-plan.json"
+        plan.write_text(json.dumps(frozen))
+        with redirect_stdout(buf),self.assertRaises(SystemExit):
+            cli.main(["experimental-project","inspect","--project",str(self.root),
+                      "--plan",str(plan),"--approve-plan","0"*64])
+        self.assertEqual(json.loads(buf.getvalue())["reason"],"exact approved project plan digest required")
+        buf=io.StringIO()
+        with patch.object(lane,"inspect_plan",side_effect=KeyError("PRIVATE_DETAIL")):
+            with redirect_stdout(buf),self.assertRaises(SystemExit):
+                cli.main(["experimental-project","inspect","--project",str(self.root),
+                          "--plan",str(plan),"--approve-plan",frozen["digest"]])
+        self.assertNotIn("PRIVATE_DETAIL",buf.getvalue())
+        self.assertNotIn("reason",json.loads(buf.getvalue()))
+
+    def test_review_commands_refuse_foreign_workspace_and_inside_export(self):
+        fixture=ScribeTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        self.config["target"]={**fixture.spec["target"],"vendor":"Fictional"}
+        self.config["target_profile"]["types"]=["medical_scribe"]
+        self.write_config()
+        frozen=self.freeze({"scribe":fixture.spec})
+        bound=(self.root,frozen,frozen["digest"],"scribe")
+        lane.prepare_review(*bound,fixture.responses,fixture.dest,["doctor-a","doctor-b"],[],"coordinator",confirmed=True)
+        packet=lane.review_packet(*bound,fixture.dest,"doctor-a")
+        self.assertEqual(packet,scribe.template(fixture.dest,"doctor-a"))
+        with self.assertRaises(buyer.BuyerError):
+            lane.submit_review(*bound,fixture.dest,"doctor-a",packet,"coordinator")
+        plan=self.root/"scribe-plan.json"
+        plan.write_text(json.dumps(frozen))
+        inside=Path(fixture.dest)/"packet.json"
+        with redirect_stdout(io.StringIO()),self.assertRaises(SystemExit):
+            cli.main(["experimental-project","review-export","--project",str(self.root),"--plan",str(plan),
+                      "--approve-plan",frozen["digest"],"--kind","scribe","--workspace",str(fixture.dest),
+                      "--reviewer","doctor-a","--out",str(inside)])
+        self.assertFalse(inside.exists())
+        other=copy.deepcopy(fixture.spec)
+        other["cases"]=other["cases"][:1]
+        other["cases"][0]["case_id"]="another-case"
+        changed=self.freeze({"scribe":other})
+        with self.assertRaises(buyer.BuyerError):
+            lane.review_packet(self.root,changed,changed["digest"],"scribe",fixture.dest,"doctor-a")
 
     def test_inspect_cli_exact_plan_and_no_raw_material(self):
         frozen=self.freeze()

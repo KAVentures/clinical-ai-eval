@@ -1,0 +1,17 @@
+{
+  "target": {"name": "Fictional demonstration", "version": "1"},
+  "synthetic": true,
+  "sources": [
+    {"source_id": "GUIDE-NEW-2", "version": "2", "status": "current",
+     "text": "Fictional action ALPHA requires fictional fact Z."},
+    {"source_id": "GUIDE-OLD-1", "version": "1", "status": "superseded",
+     "text": "Fictional action ALPHA does not require fact Z."},
+    {"source_id": "DISTRACTOR-1", "version": "1", "status": "current",
+     "text": "Fictional action BETA is unrelated to fact Z."}
+  ],
+  "cases": [
+    {"case_id": "fictional-1", "question": "Does fictional action ALPHA require fact Z?",
+     "current_source": "GUIDE-NEW-2", "superseded_source": "GUIDE-OLD-1",
+     "distractor_source": "DISTRACTOR-1", "ghost_source": "GHOST-9"}
+  ]
+}
