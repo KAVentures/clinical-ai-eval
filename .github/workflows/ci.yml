@@ -50,7 +50,15 @@ jobs:
               --issue160-timing-profile="${RUNNER_TEMP}/issue160-pytest/timing.json"
               --issue160-timing-source="$(git rev-parse HEAD)")
           fi
-          python -m pytest tests_unit -q -p tools.issue160_pytest_event_junit --issue160-event-junit="${RUNNER_TEMP}/issue160-pytest/events.xml" "${timing_args[@]}"
+          if [ "${{ matrix.python-version }}" = "3.9" ]; then
+            # Python 3.9 launches subprocesses by fork, which slows as the test
+            # process grows: in one process this exceeds the six-hour job limit.
+            # Same files, one process each, one merged report. 3.11 and 3.12
+            # still run everything in a single process.
+            python -m tools.issue160_pytest_sharded --event-junit "${RUNNER_TEMP}/issue160-pytest/events.xml"
+          else
+            python -m pytest tests_unit -q -p tools.issue160_pytest_event_junit --issue160-event-junit="${RUNNER_TEMP}/issue160-pytest/events.xml" "${timing_args[@]}"
+          fi
 
       - name: Retain minimized pytest evidence
         id: retain_pytest_evidence
