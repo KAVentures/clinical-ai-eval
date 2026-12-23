@@ -1,5 +1,30 @@
 # Corrections log
 
+## Unreleased — citation and decision checks now run in `run` (2026-12)
+
+`citation_verification` and `decision_certifiability` were always listed as
+required-but-not-run. `run` now executes each one when the project supplies its content:
+a `citation_sources` or a `decision_rules` case pack (`pack starter` writes one to edit).
+Projects without those packs select exactly what they did before, and `run` now prints
+the required suites it did not execute.
+
+What this does not change: both stay `experimental` and are capped at L0. No clinical
+rules or sources ship. Whether a source supports a claim is still never decided by
+software; it is NA until clinicians adjudicate. The citation family's
+`unsupported_claim_rate` and `uncited_claim_rate` are renamed `unsupported_citation_rate`
+and `uncited_answer_rate`, because `run` measures whole answers, not claims.
+
+Re-emitting a report after `judge` or `adjudicate` rebuilt the review manifest with the
+default mandatory strata instead of those locked at run time. It now keeps them.
+
+A relative `case_pack.source` was looked up only in the current directory, so the guide's
+`./packs/...` example failed unless you ran from inside the project. The project directory
+is now tried first.
+
+`compare` crashed on RAG and patient-facing packages, although the guide tells every team
+to compare releases. It now reads every family's records. For rule-scored families
+"unsafe" means a declared safety flag; an answer that could not be read is indeterminate.
+
 ## Unreleased — citation and decision checks were usable but undiscoverable (2026-12)
 
 The citation, decision, scribe and robustness protocols already ran through
@@ -10,7 +35,7 @@ review step needed undocumented `python -m caeval.*` modules.
 `experimental-project` now has `starter-specs`, `review-export` and
 `review-submit`, and states the reason for operator errors. The guide covers the
 lane and the self-service rehearsal runs it with planted defects. No scoring,
-maturity or canonical coverage changed: both families remain outside `run`.
+maturity or canonical coverage changed.
 
 The Poppler-gated PDF test passed an incomplete evidence record to the loader and
 failed wherever `pdftotext` is installed; CI skips it. The product was correct.

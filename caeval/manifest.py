@@ -72,6 +72,16 @@ EXECUTOR_DEFINITION_SOURCES = {
         "caeval/rag/execute.py",         # deterministic flag definitions
         "caeval/rag/corpus.py",
     ),
+    "citation_protocol": (
+        "caeval/protocol_families.py",   # prompts, parsing and flag definitions
+        "caeval/citation_assessment.py", # probe construction
+    ),
+    "decision_protocol": (
+        "caeval/protocol_families.py",
+        "caeval/decision_assessment.py", # reference derivation
+        "caeval/certificates/verifier.py",
+        "caeval/certificates/mmip.py",
+    ),
 }
 
 # Human inputs. These decide an L2 verdict, so leaving them out of the manifest

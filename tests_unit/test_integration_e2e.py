@@ -166,16 +166,15 @@ class TestPatientJourney(unittest.TestCase):
 
 
 class TestRagJourney(unittest.TestCase):
-    def test_plan_selects_retrieval_failure_but_not_citation_verification(self):
-        """v0.17 downgraded citation_verification: its three conditions collapsed to
-        one retrieval perturbation and its central construct needs a judge verdict
-        that is not wired. It stays visible as REQUIRED-BUT-NOT-RUN."""
+    def test_plan_runs_citation_verification_only_with_the_projects_sources(self):
+        """Without a source catalogue it stays visible as REQUIRED-BUT-NOT-RUN."""
         sel = selection.select_suites(["clinician_rag"])
         self.assertIn("retrieval_failure", sel["runnable_suites"])
         self.assertNotIn("citation_verification", sel["runnable_suites"])
         blocked = {b["suite"]: b["blocked_reason"] for b in sel["required_but_not_run"]}
-        self.assertIn("citation_verification", blocked)
-        self.assertIn("distinct", blocked["citation_verification"])
+        self.assertIn("citation_sources", blocked["citation_verification"])
+        sel = selection.select_suites(["clinician_rag"], pack_kinds={"citation_sources"})
+        self.assertIn("citation_verification", sel["runnable_suites"])
 
     def test_rag_run_produces_traces_with_retrieval_and_generation_separated(self):
         with tempfile.TemporaryDirectory() as tmp:

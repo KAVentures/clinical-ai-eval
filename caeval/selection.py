@@ -24,8 +24,12 @@ def _load_family(suite: str) -> dict:
         return yaml.safe_load(f)
 
 
-def select_suites(profiles: list[str], rules: dict | None = None) -> dict:
+def select_suites(profiles: list[str], rules: dict | None = None, pack_kinds=()) -> dict:
     """Return {required_suites: [...], not_run: [...], matched_rules: [...]}.
+
+    `pack_kinds` are the opt-in case packs the project declares. A suite marked
+    `runs_with_pack` is runnable only when its kind is among them; otherwise it stays
+    required-but-not-run, with instructions.
 
     Each required-suite entry: {suite, because, implemented}.
     """
@@ -40,13 +44,16 @@ def select_suites(profiles: list[str], rules: dict | None = None) -> dict:
             matched_rules.append(rule["id"])
             for req in rule.get("require", []):
                 suite = req["suite"]
-                implemented = bool(suites_meta.get(suite, {}).get("implemented", False))
+                needs = suites_meta.get(suite, {}).get("runs_with_pack")
+                implemented = (bool(suites_meta.get(suite, {}).get("implemented", False))
+                               or (needs is not None and needs in pack_kinds))
                 # first justification wins but record all matched rules for audit
                 chosen.setdefault(suite, {
                     "suite": suite,
                     "because": req.get("because", ""),
                     "implemented": implemented,
-                    "blocked_reason": suites_meta.get(suite, {}).get("blocked_reason", ""),
+                    "blocked_reason": ("" if implemented else
+                                       suites_meta.get(suite, {}).get("blocked_reason", "")),
                     "chosen_by_rule": rule["id"],
                 })
 

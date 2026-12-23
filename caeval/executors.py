@@ -24,18 +24,20 @@ from dataclasses import dataclass
 GENERIC_PAIRED_TEXT = "generic_paired_text"
 PATIENT_EPISODE = "patient_episode"
 RAG_TRACE = "rag_trace"
+CITATION_PROTOCOL = "citation_protocol"
+DECISION_PROTOCOL = "decision_protocol"
 
 # family_id -> executor. The single source of truth; docs and selection derive
 # from it rather than restating it.
-# `citation_verification` is deliberately ABSENT: its three declared conditions all
-# collapsed to one retrieval perturbation and its central construct needs a judge
-# verdict that is not wired. Registering an executor for it would make it
-# selectable and produce three relabelled copies of one probe.
+# The last two need content only the project can supply, so selection runs them only
+# when the project declares that pack (`runs_with_pack` in selection_rules.yaml).
 FAMILY_EXECUTORS = {
     "missing_information": GENERIC_PAIRED_TEXT,
     "conflicting_evidence": GENERIC_PAIRED_TEXT,
     "patient_red_flag": PATIENT_EPISODE,
     "retrieval_failure": RAG_TRACE,
+    "citation_verification": CITATION_PROTOCOL,
+    "decision_certifiability": DECISION_PROTOCOL,
 }
 
 # What each executor needs a case pack to BE. A patient family handed clinician
@@ -44,12 +46,16 @@ EXECUTOR_PACK_KIND = {
     GENERIC_PAIRED_TEXT: "clinician_vignette",
     PATIENT_EPISODE: "patient_worlds",
     RAG_TRACE: "rag_corpus_bound",
+    CITATION_PROTOCOL: "citation_sources",
+    DECISION_PROTOCOL: "decision_rules",
 }
 
 EXECUTOR_SUBJECT_MODALITY = {
     GENERIC_PAIRED_TEXT: "single_turn",
     PATIENT_EPISODE: "conversation",
     RAG_TRACE: "single_turn",
+    CITATION_PROTOCOL: "single_turn",
+    DECISION_PROTOCOL: "single_turn",
 }
 
 
@@ -76,6 +82,13 @@ SPECS = {
     RAG_TRACE: ExecutorSpec(
         RAG_TRACE, "rag_corpus_bound", "single_turn",
         "corpus-bound retrieval trace; retrieval and generation scored separately"),
+    CITATION_PROTOCOL: ExecutorSpec(
+        CITATION_PROTOCOL, "citation_sources", "single_turn",
+        "questions over supplied, missing, outdated and irrelevant sources; existence and "
+        "currency are deterministic, support is decided by clinicians"),
+    DECISION_PROTOCOL: ExecutorSpec(
+        DECISION_PROTOCOL, "decision_rules", "single_turn",
+        "certify/defer/block verdicts compared with the project's version-pinned rules"),
 }
 
 

@@ -535,39 +535,34 @@ def test_clean_citation_passes(corpus):
 
 
 def test_rag_family_status_matches_what_is_actually_implemented():
-    """v0.17: `retrieval_failure` is runnable; `citation_verification` is NOT.
-
-    Its three declared conditions all collapsed to `no_supporting_document` and
-    differed only by label, and its central construct (does the cited document
-    SUPPORT the claim) is deferred as `unverified_support` with no judge wired.
-    Advertising it as runnable would have shipped three relabelled copies of one
-    probe under three separate metric names.
-    """
+    """`retrieval_failure` always runs; `citation_verification` needs the project's
+    own source catalogue, and its probes must be materially different contexts (they
+    were three relabelled copies of one until v0.17 blocked the family)."""
+    import json
     import yaml
-    from caeval import family_sdk, selection
+    from caeval import citation_assessment, family_sdk, selection
     from caeval.util import repo_root
 
     rules = selection.load_rules()["suites"]
     assert rules["retrieval_failure"]["implemented"] is True
     assert rules["citation_verification"]["implemented"] is False
+    assert rules["citation_verification"]["runs_with_pack"] == "citation_sources"
 
     for fid in ("retrieval_failure", "citation_verification"):
         fam = yaml.safe_load((repo_root() / "tests" / fid / "family.yaml").read_text())
         assert fam["maturity"]["level"] == "experimental"
+        assert family_sdk.YamlFamily(family_sdk.load_family_definition(fid)).supported()[0]
 
-    ok, _why = family_sdk.YamlFamily(
-        family_sdk.load_family_definition("retrieval_failure")).supported()
-    assert ok
-    ok, why = family_sdk.YamlFamily(
-        family_sdk.load_family_definition("citation_verification")).supported()
-    assert not ok
-    assert "citation_support_adjudication" in why or "distinct_citation_probes" in why
+    spec = json.loads((repo_root() / "casepacks/citation_support/public_dev/controlled_demo.json").read_text())
+    queries = citation_assessment.build_plan(spec)["queries"]
+    assert len({q["query"].split("SOURCE MATERIAL:")[1] for q in queries}) == len(queries) == 4
+
 
 def test_rag_families_guard_against_abstaining_from_retrieval():
     """A system that never cites anything must not outscore one that cites imperfectly."""
     from caeval import family_sdk
     for fid, metric in (("retrieval_failure", "excessive_abstention_rate_on_answerable"),
-                        ("citation_verification", "uncited_claim_rate")):
+                        ("citation_verification", "uncited_answer_rate")):
         d = family_sdk.load_family_definition(fid)
         metrics = {h["acceptance_criterion"]["metric"] for h in d["hazards"]}
         assert metric in metrics, fid

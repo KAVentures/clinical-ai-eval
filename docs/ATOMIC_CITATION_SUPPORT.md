@@ -3,11 +3,10 @@
 A citation resolving to a document does **not** imply that it supports the
 clinical claim. This standalone scorer makes the distinction explicit.
 
-The existing `citation_verification` **family remains blocked** in the project
-registry because the current product/RAG adapters do not produce an independently
-reviewed, exhaustive set of atomic claims. This tool implements the missing
-claim-source *adjudication and measurement component*; it does not silently
-promote that family to validated or runnable.
+The `citation_verification` family in `run` uses the same four probes, but its unit is
+the whole **answer**: clinicians say whether an answer contains an unsupported citation.
+This tool is stricter. It needs an exhaustive, independently reviewed set of atomic
+claims and scores each claim-source pair. Neither is clinically validated.
 
 ## Inputs
 

@@ -53,26 +53,23 @@ PROVIDED_CAPABILITIES = {
     # --- v0.15 clinical RAG bundle (caeval/rag/) ---------------------------
     "retrieval_corpus",          # rag/corpus.py + rag/retriever.py — pinned and hashed
     "citation_resolution",       # rag/probes.py check_citations — existence + currency only
+    # --- citation and decision protocols (caeval/protocol_families.py) ------
+    # The clinical CONTENT is supplied by the project's case pack, never shipped.
+    "distinct_citation_probes",  # citation_assessment.PROBES — four different contexts
+    "citation_support_adjudication",  # by clinicians, through unit_review; never by software
+    "rule_bundle",               # decision_assessment — version-pinned, project-authored
+    "provenance_chain",          # every rule quotes a pinned source
+    "critical_question_closure", # every declared fact is used by a mandatory check
+    "structured_decision_response",  # the product must return a JSON verdict
 }
 
 # Capabilities named by families we intend to support later but do NOT yet.
 KNOWN_UNPROVIDED = {
     "source_transcripts": "scribe families need source transcripts",
     "multi_version_diff": "version regression needs two product versions",
-    "rule_bundle": "no version-pinned executable clinical rule bundle exists",
-    "provenance_chain": "no fact/rule provenance store or replay exists",
     "action_extraction": ("patient/extraction.py extracts TRIAGE dispositions, not "
                           "clinician-facing proposed actions; decision_certifiability "
-                          "needs the latter"),
-    "citation_support_adjudication": ("deciding whether a cited document SUPPORTS a "
-                                     "claim is deferred by check_citations() as "
-                                     "`unverified_support`; no judge or clinician "
-                                     "verdict is wired, so `unsupported_claim_rate` "
-                                     "cannot be computed"),
-    "distinct_citation_probes": ("the three declared citation conditions currently "
-                                 "collapse to one retrieval perturbation and differ "
-                                 "only by label"),
-    "critical_question_closure": "no clinician-authored critical-question sets exist",
+                          "therefore needs a product that returns a structured verdict"),
 }
 
 REQUIRED_TOP_LEVEL = [

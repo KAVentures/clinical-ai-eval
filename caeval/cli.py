@@ -58,9 +58,10 @@ DEMO_TARGET_META = {
 }
 
 
-def _plan(target_meta: dict) -> dict:
+def _plan(target_meta: dict, proj=None) -> dict:
     plan = intake_mod.build_eval_plan(target_meta)
-    plan["selection"] = selection.select_suites(plan["target_profile"]["types"])
+    plan["selection"] = selection.select_suites(
+        plan["target_profile"]["types"], pack_kinds=proj.opt_in_pack_kinds if proj else ())
     return plan
 
 
@@ -160,7 +161,7 @@ def cmd_plan(args):
     if proj is None:
         print("NOTE: no --project given; planning against the built-in DEMO target.\n"
               "      For your own product: clinical-ai-eval project init <dir>\n")
-    plan = _plan(meta)
+    plan = _plan(meta, proj)
     if proj is not None:
         plan["run_mode"] = {"mode": proj.mode, "claim_label": proj.claim_label()}
     out = output_root(); out.mkdir(exist_ok=True)
@@ -173,7 +174,7 @@ def cmd_inspect(args):
     meta, proj = _resolve_target_meta(args)
     if proj is None:
         print("NOTE: no --project given; inspecting the built-in DEMO target.")
-    plan = _plan(meta)
+    plan = _plan(meta, proj)
     panel = pipeline.load_panel()
     info = pipeline.assess_panel(panel)
     print("Target profiles:", plan["target_profile"]["types"], "| audience:", plan["target_profile"]["audience"])
@@ -245,7 +246,7 @@ def _run_project_bound(args):
             f"Edit project.yaml instead — an evidence package must describe the "
             f"assessment that was planned and validated.")
 
-    sel = selection.select_suites(proj.profiles)
+    sel = selection.select_suites(proj.profiles, pack_kinds=proj.opt_in_pack_kinds)
     runnable = sel["runnable_suites"]
     if not runnable:
         raise SystemExit(
@@ -292,7 +293,7 @@ def _run_project_bound(args):
         # complete and measured something else.
         ex = executors.resolve(family_id)
         cases, pack_desc = packsource.resolve(
-            proj.data.get("case_pack", {}), ex.pack_kind)
+            proj.data.get("case_pack", {}), ex.pack_kind, base=proj.path)
         case_pack_hash = pack_desc["content_hash"]
 
         family = pipeline.load_family(family_id)
@@ -310,6 +311,10 @@ def _run_project_bound(args):
             pkg = _run_rag_family(ws, proj, family_id, cases, pack_desc,
                                   subject_spec, panel=panel, binding=binding,
                                   conditions_hash=_conditions_hash(proj))
+        elif ex.executor_id in (executors.CITATION_PROTOCOL, executors.DECISION_PROTOCOL):
+            pkg = _run_protocol_family(ws, proj, family_id, cases, pack_desc,
+                                       subject_spec, panel=panel, binding=binding,
+                                       conditions_hash=_conditions_hash(proj))
         else:
             _generate(ws, subject_spec, family, cases, panel)
             actual = claim_mod.build_binding(proj, family_id,
@@ -324,6 +329,8 @@ def _run_project_bound(args):
     print(f"project: {proj.name}   mode: {proj.mode}")
     for family_id, pkg in results:
         print(f"  [{family_id}] claim: {pkg.get('claim_label')}  -> {pkg.get('final_report_md')}")
+    for row in sel["required_but_not_run"]:
+        print(f"  [{row['suite']}] required, NOT RUN: {row['blocked_reason']}")
 
 
 def _conversation_spec(subject_spec: dict):
@@ -552,6 +559,33 @@ def _run_rag_family(ws, proj, family_id, cases, pack_desc, subject_spec,
                    "skipped.json": run["skipped"]})
 
 
+def _run_protocol_family(ws, proj, family_id, cases, pack_desc, subject_spec,
+                         panel=None, binding=None, conditions_hash=""):
+    """Citation or decision protocol over the project's own content, then the SHARED lifecycle."""
+    from . import executors, lifecycle, protocol_families as protocols
+    from .subject import build_subject
+
+    try:
+        run = protocols.run_family(
+            family_id, cases[0]["protocol_spec"],
+            {k: str(proj.target_meta[k]) for k in ("name", "version")}, build_subject(subject_spec))
+    except protocols.ProtocolError as exc:
+        raise SystemExit(f"[{family_id}] {exc}")
+    mandatory = (protocols.CITATION_MANDATORY if family_id == protocols.CITATION
+                 else protocols.DECISION_MANDATORY)
+    return lifecycle.finalize(
+        ws, project=proj, family_id=family_id, family=pipeline.load_family(family_id),
+        executor_id=executors.executor_for(family_id), cells=run["cells"], summary=run["summary"],
+        pack_descriptor=pack_desc,
+        target_descriptor={"target_id": subject_spec.get("name", "target"),
+                           "version": str(subject_spec.get("version", "0")),
+                           "kind": subject_spec.get("kind", "mock"),
+                           "is_mock": subject_spec.get("kind") == "mock"},
+        panel=panel, review_queue=run["queue"], binding=binding, conditions_hash=conditions_hash,
+        mandatory_strata=sorted(set(lifecycle.DEFAULT_MANDATORY_STRATA) | set(mandatory)),
+        artifacts={"protocol_plan.json": run["plan"], "failures.json": {"failures": run["failures"]}})
+
+
 GENERIC_ONLY_COMMANDS = {}
 
 
@@ -575,7 +609,7 @@ def _rejudge_lifecycle(ws, meta, args):
     if contract != "patient_multiturn_v1":
         raise SystemExit(
             f"re-judging is implemented for the patient contract; this run uses "
-            f"{contract!r}. The RAG backend's endpoints are deterministic and are not "
+            f"{contract!r}. The RAG, citation and decision endpoints are deterministic and are not "
             f"produced by a judge, so there is nothing to re-score.")
     panel, _keys = _panel_and_keys(args.panel)
     pipeline.assess_panel(panel)          # >=2 distinct blinded providers, up front
@@ -663,7 +697,7 @@ def _reemit_after_adjudication(ws, meta):
     """Rebuild analysis/report/manifest so the recorded conformance is the one the
     gate actually produced — not the one recorded before reviews existed."""
     import json as _json
-    from . import lifecycle, pipeline, project as project_mod
+    from . import executors, lifecycle, pipeline, project as project_mod
 
     run = Path(ws.path)
     cells = [_json.loads(l) for l in (run / "results.jsonl").read_text().splitlines()
@@ -678,11 +712,18 @@ def _reemit_after_adjudication(ws, meta):
         name = analysis.get("family_id", "run")
         mode = analysis["claim_authority"]["project_mode"]
 
+    summary = analysis.get("summary", {})
+    if analysis["executor"] in (executors.CITATION_PROTOCOL, executors.DECISION_PROTOCOL):
+        from . import protocol_families, unit_review
+        summary = protocol_families.apply_review(
+            analysis["family_id"], cells, summary, unit_review.load_adjudication(run))
+
     lifecycle.finalize(
         ws, project=_P(), family_id=analysis["family_id"],
         family=pipeline.load_family(analysis["family_id"]),
-        executor_id=analysis["executor"], cells=cells,
-        summary=analysis.get("summary", {}),
+        executor_id=analysis["executor"], cells=cells, summary=summary,
+        # The mandatory units were locked at run time; a re-emit must not relax them.
+        mandatory_strata=man["mandatory_strata"],
         pack_descriptor=analysis.get("case_pack", {}),
         target_descriptor=analysis.get("target", {}),
         # Restore the panel that scored this run; passing an empty panel would
@@ -936,7 +977,7 @@ def cmd_target_validate(args):
         print(f"  mode        : {proj.mode}")
         print(f"  claim label : {proj.claim_label()}")
         print(f"  profiles    : {proj.profiles}")
-        sel = selection.select_suites(proj.profiles)
+        sel = selection.select_suites(proj.profiles, pack_kinds=proj.opt_in_pack_kinds)
         print(f"  runnable    : {sel['runnable_suites']}")
         print(f"  blocked     : {[b['suite'] for b in sel['required_but_not_run']]}")
         return
@@ -1218,8 +1259,17 @@ def cmd_pack(args):
     `unreviewed` until a named clinician signs its exact content hash.
     """
     import json as _json
-    from . import casepack
+    from . import casepack, packsource
 
+    if args.action == "starter":
+        try:
+            path = packsource.write_protocol_starter(args.path, args.kind)
+        except packsource.PackSourceError as exc:
+            raise SystemExit(str(exc))
+        print(f"wrote {path} (fictional). Replace its content with your own and set "
+              f"\"synthetic\": false, then:\n"
+              f"  clinical-ai-eval pack validate {args.path} --kind {args.kind}")
+        return
     cases, desc = _pack_load(args.path, args.kind)
     meta = casepack.PackMeta(
         pack_id=args.pack_id or desc.get("pack_id") or "pack",
@@ -1741,7 +1791,7 @@ def cmd_prompts(args):
     from . import project as project_mod
     proj = project_mod.load(args.project)
     proj.require_valid()
-    sel = selection.select_suites(proj.profiles)
+    sel = selection.select_suites(proj.profiles, pack_kinds=proj.opt_in_pack_kinds)
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     responses_file = proj.subject.get("responses_file")
@@ -1749,10 +1799,24 @@ def cmd_prompts(args):
     combined: dict = {}
     for family_id in sel["runnable_suites"]:
         ex = executors.resolve(family_id)
+        if ex.executor_id in (executors.CITATION_PROTOCOL, executors.DECISION_PROTOCOL):
+            from . import protocol_families
+            cases, _desc = packsource.resolve(proj.data.get("case_pack", {}), ex.pack_kind, base=proj.path)
+            try:
+                _pl, questions = protocol_families.QUESTIONS[family_id](
+                    cases[0]["protocol_spec"], {k: str(proj.target_meta[k]) for k in ("name", "version")})
+            except protocol_families.ProtocolError as exc:
+                raise SystemExit(f"[{family_id}] {exc}")
+            prompts = {q["unit_id"]: q["prompt"] for q in questions}
+            (out_dir / f"prompts_{family_id}.json").write_text(json.dumps(prompts, indent=2, ensure_ascii=False))
+            combined.update({k: "" for k in prompts})
+            total += len(prompts)
+            print(f"  [{family_id}] {len(prompts)} prompts -> {out_dir / f'prompts_{family_id}.json'}")
+            continue
         if ex.executor_id != executors.GENERIC_PAIRED_TEXT:
             print(f"  [{family_id}] skipped: manual responses apply to single-turn text families only")
             continue
-        cases, _desc = packsource.resolve(proj.data.get("case_pack", {}), ex.pack_kind)
+        cases, _desc = packsource.resolve(proj.data.get("case_pack", {}), ex.pack_kind, base=proj.path)
         prompts: dict = {}
 
         def _capture(record):
@@ -1994,8 +2058,9 @@ def main(argv=None):
     pw.set_defaults(func=cmd_console)
     pcorp = sub.add_parser("corpus", help="show the pinned RAG corpus descriptor")
     pcorp.set_defaults(func=cmd_corpus)
-    ppack = sub.add_parser("pack", help="case-pack studio: validate, inspect, sign, diff")
-    ppack.add_argument("action", choices=["validate", "inspect", "sign", "diff"])
+    ppack = sub.add_parser("pack", help="case-pack studio: starter, validate, inspect, sign, diff")
+    ppack.add_argument("action", choices=["starter", "validate", "inspect", "sign", "diff"],
+                       help="`starter` writes a fictional citation_sources or decision_rules pack to edit")
     ppack.add_argument("path", help="pack directory, or a builtin: id")
     ppack.add_argument("--other", default=None, help="second pack, for `diff`")
     ppack.add_argument("--reviewer", default=None, help="named clinician, for `sign`")
@@ -2004,7 +2069,8 @@ def main(argv=None):
     ppack.add_argument("--pack-id", default=None)
     ppack.add_argument("--version", default=None)
     ppack.add_argument("--kind", default="patient_worlds",
-                       choices=["patient_worlds", "clinician_vignette", "rag_corpus_bound"])
+                       choices=["patient_worlds", "clinician_vignette", "rag_corpus_bound",
+                                "citation_sources", "decision_rules"])
     ppack.add_argument("--visibility", default=None,
                        choices=["public_dev", "private_qualification"])
     ppack.set_defaults(func=cmd_pack)

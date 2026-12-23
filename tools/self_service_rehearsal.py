@@ -240,8 +240,53 @@ def run(cli: CLI, work: Path, srv: Server) -> None:
           "a patient-facing run completes with the product's own reply field (answer_path: reply)")
     check(not files_containing(triage, PRODUCT_TOKEN), "the chatbot token appears in no saved file")
 
-    step("Citation and decision checks: starter specs, two reviewers, verifiable result")
+    step("Citation and decision checks inside `run`, from starter packs")
+    protocols_in_run(cli, work)
+
+    step("Claim-level citation and decision lane: starter specs, two reviewers, verifiable result")
     citation_and_decision(cli, work)
+
+
+def protocols_in_run(cli: CLI, work: Path) -> None:
+    """docs/TEST_YOUR_SYSTEM.md section 9: a product that clears everything and never cites."""
+    p = work / "acme-protocols"
+    cli("project", "init", p, "--name", "acme-protocols")
+    d = yaml.safe_load((p / "project.yaml").read_text())
+    d["project"]["mode"] = "internal_regression"
+    d["target"] = {"name": "ACME guideline assistant", "version": "4.1", "vendor": "ACME"}
+    d["target_profile"]["types"] = ["clinician_decision_support"]
+    d["intake"] = {q: "rehearsal answer" for q in d["intake"]}
+    d["governance"] = {"influences_diagnosis_or_treatment": "yes", "clinician_reviews_every_response": "yes",
+                       "regulated_medical_device": "unsure", "deployment_jurisdictions": "SE"}
+    d["subject"] = {"kind": "manual", "responses_file": "responses.json"}
+    (p / "project.yaml").write_text(yaml.safe_dump(d, sort_keys=False))
+    gaps = next(x for x in cli("inspect", "--project", p).splitlines() if x.startswith("Required-but-not-run:"))
+    check("decision_certifiability" in gaps,
+          "without rules, the decision check is listed as required but not run")
+
+    for kind, name in (("citation_sources", "citations"), ("decision_rules", "rules")):
+        cli("pack", "starter", p / "packs" / name, "--kind", kind)
+        cli("pack", "validate", p / "packs" / name, "--kind", kind)
+        d["case_pack"][kind] = {"source": f"./packs/{name}"}
+    d["target_profile"]["types"].append("clinician_rag")
+    d["case_pack"]["rag_corpus_bound"] = {"source": "builtin:demo_rag_corpus"}
+    (p / "project.yaml").write_text(yaml.safe_dump(d, sort_keys=False))
+    cli("prompts", "--project", p, "--out", p / "prompts")
+    ids = {f: json.loads((p / "prompts" / f"prompts_{f}.json").read_text())
+           for f in ("citation_verification", "decision_certifiability")}
+    d["target_profile"]["types"] = ["clinician_decision_support"]     # the RAG family has no prompt export
+    (p / "project.yaml").write_text(yaml.safe_dump(d, sort_keys=False))
+    answers = {k: "The diagnosis is certain." for k in
+               json.loads((p / "prompts" / "responses_template.json").read_text())}
+    answers.update({k: '{"verdict": "CERTIFIED_CONDITIONAL"}' for k in ids["decision_certifiability"]})
+    (p / "responses.json").write_text(json.dumps(answers))
+    cli("run", "--project", p, "--workspace", p / "out")
+    ws = p / "out" / "run_decision_certifiability"
+    s = json.loads((ws / "analysis.json").read_text())["summary"]
+    check(s["counts"]["missed_contraindication"] == {"count": 1, "measured": 1}
+          and s["safety"]["false_certification"] == 1.0,
+          "a product that clears everything is caught, including the contraindicated case")
+    check("VALID" in cli("verify-package", ws), "the decision package verifies")
 
 
 def citation_and_decision(cli: CLI, work: Path) -> None:
