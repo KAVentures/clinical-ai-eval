@@ -67,6 +67,64 @@ class IngestionTests(unittest.TestCase):
         with access.db(self.root) as conn:
             self.assertEqual(conn.execute("SELECT count(*) FROM lifecycle_monitor_events").fetchone()[0],2)
 
+    def test_suppressed_receipt_or_event_rolls_back_whole_batch(self):
+        self.prepare()
+        doc=self.batch(("report",report(self.p)),("incident",incident(self.p)))
+        cases=(
+            ("BEFORE INSERT ON lifecycle_ingestion_requests","monitoring ingestion receipt"),
+            ("BEFORE INSERT ON lifecycle_monitor_events WHEN NEW.kind='incident'","lifecycle monitor event"),
+            ("BEFORE INSERT ON audit WHEN NEW.action='"+api.USE+"'","audit append differs"),
+        )
+        for trigger,message in cases:
+            with self.subTest(trigger=trigger):
+                with access.db(self.root) as conn:
+                    conn.execute("CREATE TRIGGER fixture_fault "+trigger+" BEGIN SELECT RAISE(IGNORE); END")
+                    before=conn.execute("SELECT count(*) FROM audit").fetchone()[0]
+                with self.assertRaisesRegex(access.AccessDenied,message):
+                    api.submit(self.root,self.token,doc)
+                with access.db(self.root) as conn:
+                    self.assertEqual(conn.execute("SELECT count(*) FROM lifecycle_monitor_events").fetchone()[0],0)
+                    self.assertEqual(conn.execute("SELECT count(*) FROM lifecycle_ingestion_requests").fetchone()[0],0)
+                    self.assertEqual(conn.execute("SELECT count(*) FROM audit").fetchone()[0],before)
+                    conn.execute("DROP TRIGGER fixture_fault")
+        receipt=api.submit(self.root,self.token,doc)
+        self.assertEqual(receipt,api.submit(self.root,self.token,doc))
+        self.assertEqual(len(receipt["event_digests"]),2)
+
+    def test_grant_issue_requires_persisted_authority_before_returning_secret(self):
+        self.prepare()
+        spec={"monitor_id":self.ident,"owner":self.operator["user_id"],"scopes":["check"],
+              "ttl_seconds":600,"max_uses":1}
+        with access.db(self.root) as conn:
+            conn.execute("""CREATE TRIGGER fixture_ignore_grant BEFORE INSERT ON lifecycle_ingestion_grants
+              BEGIN SELECT RAISE(IGNORE); END""")
+            before=conn.execute("SELECT count(*) FROM audit").fetchone()[0]
+        with self.assertRaisesRegex(access.AccessDenied,"grant issuance"):
+            api.issue(self.root,self.admin,spec,confirmed=True)
+        with access.db(self.root) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM lifecycle_ingestion_grants").fetchone()[0],1)
+            self.assertEqual(conn.execute("SELECT count(*) FROM audit").fetchone()[0],before)
+            conn.execute("DROP TRIGGER fixture_ignore_grant")
+        replacement=api.issue(self.root,self.admin,spec,confirmed=True)
+        self.assertEqual(api.check(self.root,replacement["bearer_token"])["monitor_id"],self.ident)
+
+    def test_revocation_is_not_acknowledged_if_state_update_is_suppressed(self):
+        self.prepare()
+        with access.db(self.root) as conn:
+            conn.execute("""CREATE TRIGGER fixture_ignore_revoke
+              BEFORE UPDATE OF revoked_seq ON lifecycle_ingestion_grants
+              BEGIN SELECT RAISE(IGNORE); END""")
+            before=conn.execute("SELECT count(*) FROM audit").fetchone()[0]
+        with self.assertRaisesRegex(access.AccessDenied,"grant revocation"):
+            api.revoke(self.root,self.admin,self.grant["grant_id"])
+        self.assertEqual(api.check(self.root,self.token)["monitor_id"],self.ident)
+        with access.db(self.root) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM audit").fetchone()[0],before)
+            conn.execute("DROP TRIGGER fixture_ignore_revoke")
+        api.revoke(self.root,self.admin,self.grant["grant_id"])
+        with self.assertRaises(access.AccessDenied):
+            api.check(self.root,self.token)
+
     def test_scope_usage_and_revocation(self):
         self.prepare(scopes=("report",),max_uses=1)
         with self.assertRaises(ValueError):
@@ -81,6 +139,65 @@ class IngestionTests(unittest.TestCase):
         api.revoke(self.root,self.admin,self.grant["grant_id"])
         with self.assertRaises(access.AccessDenied):
             api.submit(self.root,self.token,doc)
+
+    def test_restore_revokes_ingestion_grants_without_discarding_receipts(self):
+        from caeval import institution_backup as backup
+        self.prepare(scopes=("report","check"))
+        original_receipt=api.submit(self.root,self.token,self.batch(("report",report(self.p))))
+        original_grants=api.grants(self.root,self.admin)
+        self.assertEqual(original_grants[0]["used"],1)
+        self.assertFalse(original_grants[0]["revoked"])
+        checkpoint=self.root.parent/"ingestion-checkpoint"
+        restored=self.root.parent/"ingestion-restored"
+        saved=backup.create(self.root,checkpoint,services_stopped=True)
+        result=backup.restore(checkpoint,restored,services_stopped=True,
+                              expected_backup_id=saved["backup_id"])
+        self.assertTrue(result["monitoring_ingestion_grants_revoked"])
+        self.assertFalse(result["decision_grade"])
+        grants=api.grants(restored,self.admin)
+        self.assertEqual(len(grants),1)
+        self.assertEqual(grants[0]["id"],original_grants[0]["id"])
+        self.assertEqual(grants[0]["used"],1)
+        self.assertEqual(grants[0]["state"],"revoked")
+        self.assertTrue(grants[0]["revoked"])
+        with self.assertRaises(access.AccessDenied):
+            api.check(restored,self.token)
+        with self.assertRaises(access.AccessDenied):
+            api.submit(restored,self.token,self.batch(("report",report(self.p))))
+        with access.db(self.root) as source, access.db(restored) as recovered:
+            query=("SELECT grant_id,request_id,request_digest,payload,digest,audit_seq"
+                   " FROM lifecycle_ingestion_requests ORDER BY grant_id,request_id")
+            self.assertEqual([tuple(r) for r in source.execute(query)],
+                             [tuple(r) for r in recovered.execute(query)])
+            event=recovered.execute("SELECT actor,object_id FROM audit WHERE action=?",
+                                    (api.REVOKE,)).fetchall()
+            self.assertEqual([tuple(r) for r in event],
+                             [("local-admin",self.grant["grant_id"])])
+        self.assertEqual(api.submit(self.root,self.token,self.batch(("report",report(self.p)))),
+                         original_receipt)
+        self.assertEqual(api.grants(self.root,self.admin),original_grants)
+        # New local governance can explicitly issue a replacement credential.
+        replacement=api.issue(restored,self.admin,{"monitor_id":self.ident,
+            "owner":self.operator["user_id"],"scopes":["check"],"ttl_seconds":600,
+            "max_uses":1},confirmed=True)
+        self.assertNotEqual(replacement["bearer_token"],self.token)
+        self.assertEqual(api.check(restored,replacement["bearer_token"])["monitor_id"],self.ident)
+        self.assertEqual(backup.check(checkpoint),saved)
+
+    def test_restore_refuses_corrupt_ingestion_history_before_publication(self):
+        from caeval import institution_backup as backup
+        self.prepare()
+        api.submit(self.root,self.token,self.batch(("report",report(self.p))))
+        with access.db(self.root) as conn:
+            conn.execute("DELETE FROM lifecycle_ingestion_requests")
+        checkpoint=self.root.parent/"corrupt-ingestion-checkpoint"
+        restored=self.root.parent/"corrupt-ingestion-restored"
+        saved=backup.create(self.root,checkpoint,services_stopped=True)
+        with self.assertRaises(access.AccessDenied):
+            backup.restore(checkpoint,restored,services_stopped=True,
+                           expected_backup_id=saved["backup_id"])
+        self.assertFalse(restored.exists())
+        self.assertEqual(backup.check(checkpoint),saved)
 
     def test_expiration_and_disabled_operator(self):
         self.prepare()

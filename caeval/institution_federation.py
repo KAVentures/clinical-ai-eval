@@ -9,16 +9,14 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import os
 import re
 import secrets
 import sqlite3
-import stat
 import time
 import urllib.parse
-from pathlib import Path
 
 from . import institution_access as access, buyer_manual as manual
+from . import institution_worker_write as writes, agent_grants
 
 SECRET = re.compile(r"[0-9a-f]{64}")
 SUBJECT = re.compile(r"[\x21-\x7e]{1,255}")
@@ -48,23 +46,8 @@ def subject_hash(issuer,subject):
 
 
 def read_secret(path):
-    p=Path(path)
-    flags=os.O_RDONLY|getattr(os,"O_NOFOLLOW",0)|getattr(os,"O_BINARY",0)
-    if p.is_symlink() or not p.is_file():
-        raise access.AccessDenied("protected gateway secret file required")
-    fd=os.open(str(p),flags)
-    with os.fdopen(fd,"rb") as f:
-        info=os.fstat(f.fileno())
-        if not stat.S_ISREG(info.st_mode) or (os.name=="posix" and stat.S_IMODE(info.st_mode)&0o077):
-            raise access.AccessDenied("gateway secret must be a private regular file")
-        raw=f.read(128)
-    try:
-        value=raw.decode("ascii").strip()
-    except UnicodeError:
-        raise access.AccessDenied("invalid gateway secret") from None
-    if not SECRET.fullmatch(value):
-        raise access.AccessDenied("gateway secret must contain 32 random bytes as lowercase hex")
-    return value
+    """Use the same bounded credential boundary as the local agent broker."""
+    return agent_grants.read_private(path,SECRET)
 
 
 def provision(directory,user_id,role,issuer,subject):
@@ -83,11 +66,23 @@ def provision(directory,user_id,role,issuer,subject):
     with access.db(directory) as conn:
         conn.execute("BEGIN IMMEDIATE")
         try:
-            conn.execute("INSERT INTO users(id,role,salt,password_hash) VALUES(?,?,?,?)",(user_id,role,salt,digest))
-            conn.execute("INSERT INTO federated_identities VALUES(?,?,?)",(issuer,key,user_id))
+            expected=(user_id,role,salt,digest,1)
+            def verify_user():
+                saved=conn.execute("SELECT id,role,salt,password_hash,enabled FROM users WHERE id=?",
+                                   (user_id,)).fetchone()
+                return saved is not None and tuple(saved)==expected
+            writes.one(conn,"INSERT INTO users(id,role,salt,password_hash) VALUES(?,?,?,?)",
+                       expected[:4],verify_user,label="federated account creation")
+            identity=(issuer,key,user_id)
+            def verify_identity():
+                saved=conn.execute("SELECT issuer,subject_hash,user_id FROM federated_identities"
+                                   " WHERE issuer=? AND subject_hash=?",identity[:2]).fetchone()
+                return saved is not None and tuple(saved)==identity
+            writes.one(conn,"INSERT INTO federated_identities VALUES(?,?,?)",
+                       identity,verify_identity,label="federated identity binding")
         except sqlite3.IntegrityError:
             raise access.AccessDenied("account or upstream subject already assigned") from None
-        access._audit(conn,"local-admin","federated-account-created",user_id)
+        writes.audit(conn,"local-admin","federated-account-created",user_id)
     return {"user_id":user_id,"role":role,"login":"federated_only"}
 
 
@@ -126,34 +121,52 @@ class GatewayIdentity:
         with access.db(directory) as conn:
             conn.execute("BEGIN IMMEDIATE")
             actor=self._account(conn,key)
-            conn.execute("DELETE FROM sessions WHERE expires<=?",(now,))
+            access._delete_sessions(conn,"expires<=?",(now,))
             # Rotate only an earlier session belonging to this same principal.
             if isinstance(previous,str) and len(previous)==43 and previous.isascii():
-                conn.execute("""DELETE FROM sessions WHERE digest=? AND digest IN
-                    (SELECT digest FROM federated_sessions WHERE issuer=? AND subject_hash=?)""",
-                    (access._digest(previous),self.issuer,key))
-            conn.execute("INSERT INTO sessions VALUES(?,?,?,?)",
-                         (digest,actor["user_id"],secrets.token_urlsafe(32),now+MAX_SESSION))
-            conn.execute("INSERT INTO federated_sessions VALUES(?,?,?)",(digest,self.issuer,key))
-            access._audit(conn,actor["user_id"],"federated-login")
+                prior=access._digest(previous)
+                if conn.execute("SELECT 1 FROM federated_sessions WHERE digest=? AND issuer=? AND subject_hash=?",
+                                (prior,self.issuer,key)).fetchone():
+                    access._delete_sessions(conn,"digest=?",(prior,))
+            expected=(digest,actor["user_id"],secrets.token_urlsafe(32),now+MAX_SESSION)
+            def verify_session():
+                saved=conn.execute("SELECT digest,user_id,csrf,expires FROM sessions WHERE digest=?",
+                                   (digest,)).fetchone()
+                return saved is not None and tuple(saved)==expected
+            writes.one(conn,"INSERT INTO sessions VALUES(?,?,?,?)",expected,verify_session,
+                       label="federated session creation")
+            identity=(digest,self.issuer,key)
+            def verify_binding():
+                saved=conn.execute("SELECT digest,issuer,subject_hash FROM federated_sessions WHERE digest=?",
+                                   (digest,)).fetchone()
+                return saved is not None and tuple(saved)==identity
+            writes.one(conn,"INSERT INTO federated_sessions VALUES(?,?,?)",identity,verify_binding,
+                       label="federated session binding")
+            writes.audit(conn,actor["user_id"],"federated-login","")
         return token
 
-    def session(self,directory,env,token):
-        key=self.principal(env)
+    def _session(self,conn,key,token):
         if not isinstance(token,str) or len(token)!=43 or not token.isascii():
             raise access.AccessDenied("authentication required")
-        with access.db(directory) as conn:
-            actor=self._account(conn,key)
-            row=conn.execute("""SELECT s.csrf FROM sessions s JOIN federated_sessions f
-              ON s.digest=f.digest WHERE s.digest=? AND s.expires>? AND s.user_id=?
-              AND f.issuer=? AND f.subject_hash=?""",
-              (access._digest(token),int(time.time()),actor["user_id"],self.issuer,key)).fetchone()
+        actor=self._account(conn,key)
+        row=conn.execute("""SELECT s.csrf FROM sessions s JOIN federated_sessions f
+          ON s.digest=f.digest WHERE s.digest=? AND s.expires>? AND s.user_id=?
+          AND f.issuer=? AND f.subject_hash=?""",
+          (access._digest(token),int(time.time()),actor["user_id"],self.issuer,key)).fetchone()
         if not row:
             raise access.AccessDenied("authentication required")
         return {**actor,"csrf":row["csrf"]}
 
-    def logout(self,directory,env,token):
-        actor=self.session(directory,env,token)
+    def session(self,directory,env,token):
+        key=self.principal(env)
         with access.db(directory) as conn:
-            conn.execute("DELETE FROM sessions WHERE digest=?",(access._digest(token),))
-            access._audit(conn,actor["user_id"],"federated-logout")
+            conn.execute("BEGIN")
+            return self._session(conn,key,token)
+
+    def logout(self,directory,env,token):
+        key=self.principal(env)
+        with access.db(directory) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            actor=self._session(conn,key,token)
+            access._delete_sessions(conn,"digest=?",(access._digest(token),))
+            writes.audit(conn,actor["user_id"],"federated-logout","")

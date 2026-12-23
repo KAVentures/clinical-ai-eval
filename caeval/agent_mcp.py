@@ -14,11 +14,14 @@ from . import agent_snapshot
 PROTOCOLS = ("2025-03-26", "2024-11-05")
 MAX_LINE = 65536
 
+PROTECTED_LIVE_TOOL = "clinical_eval_protected_replay_summary"
+
 TOOLS = {
     "clinical_eval_capabilities": ("List supported scientific test families and their maturity.", "capabilities"),
     "clinical_eval_job_summary": ("Inspect anonymized evaluation job states and verified package counts.", "candidate_evaluation_jobs"),
     "clinical_eval_research_summary": ("Inspect aggregate research package integrity and recorded claim ceilings.", "research_runs"),
     "clinical_eval_procurement_inventory": ("Inspect aggregate procurement evidence inventory and missing-document counts.", "procurement_inventory"),
+    PROTECTED_LIVE_TOOL: ("Inspect scoped counts of protected research replay associations and computation states; not clinical findings.", None),
 }
 
 
@@ -72,11 +75,14 @@ class Session:
                  "inputSchema":{"type":"object","properties":{},"additionalProperties":False},
                  "annotations":{"readOnlyHint":True,"destructiveHint":False,
                                 "idempotentHint":True,"openWorldHint":False}}
-                for name,(description,_) in TOOLS.items()]})
+                for name,(description,key) in TOOLS.items()
+                if key is not None and key in self.envelope["payload"]]})
         if method=="tools/call":
             name=params.get("name")
             if (set(params)-{"name","arguments"} or not isinstance(name,str)
-                    or name not in TOOLS or params.get("arguments",{})!={}):
+                    or name not in TOOLS or TOOLS[name][1] is None
+                    or TOOLS[name][1] not in self.envelope["payload"]
+                    or params.get("arguments",{})!={}):
                 return self._error(identifier,-32602,"Unknown tool or invalid arguments")
             key=TOOLS[name][1]
             payload={"snapshot_digest":self.envelope["digest"],"live":False,"decision_grade":False,

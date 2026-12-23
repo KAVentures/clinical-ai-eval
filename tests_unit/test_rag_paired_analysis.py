@@ -96,6 +96,29 @@ class PairedAnalysisTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             a.verify(e,bad)
 
+    def test_replay_does_not_accept_type_substitutions_under_original_digest(self):
+        e=evidence(12)
+        plan=a.protocol(e["plan"],params())
+        result=a.analyse(e,plan)
+        altered=copy.deepcopy(plan)
+        altered["decision_grade"]=0
+        self.assertEqual(altered,plan)
+        with self.assertRaises(ValueError):
+            a.analyse(e,altered)
+        for key in ("decision_grade",):
+            changed=copy.deepcopy(result)
+            changed[key]=0
+            self.assertEqual(changed,result)
+            with self.assertRaises(ValueError):
+                a.verify(e,changed,result["digest"])
+        changed=copy.deepcopy(result)
+        row=changed["endpoints"][0]
+        row["n_clusters_with_known_pairs"]=float(row["n_clusters_with_known_pairs"])
+        self.assertEqual(changed,result)
+        with self.assertRaises(ValueError):
+            a.verify(e,changed,result["digest"])
+        self.assertTrue(a.verify(e,result,result["digest"])["expected_digest_matched"])
+
     def test_protocol_refuses_invalid_pair_and_numeric_parameters(self):
         e=evidence()
         for change in ({"candidate":"a"},{"candidate":"unknown"},{"alpha_bp":0},

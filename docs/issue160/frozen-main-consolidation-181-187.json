@@ -1,0 +1,395 @@
+{
+  "schema": "issue160-main-consolidation-scope/1",
+  "repository": "KAVentures/clinical-ai-eval",
+  "issue": 160,
+  "repository_id": 1308943900,
+  "prior_candidate": {
+    "target": {
+      "pr_number": 181,
+      "base_ref": "main",
+      "head_ref": "integration/issue-160-source-blob-review",
+      "base_sha": "ddeef492d45fbdde9c625ad803105db2854bedf5",
+      "head_sha": "64fb0bf04351b2866a38e3362308f2abb1ba50a8",
+      "checkout_sha": "953cf69b7b109a80747b7bf9040bab9f0120851e",
+      "checkout_tree_sha": "732d68197b2e6740b716a4acb63844b30553f598"
+    },
+    "roster": {
+      "schema": "issue160-dependency-branch-roster/1",
+      "repository": "KAVentures/clinical-ai-eval",
+      "issue": 160,
+      "candidate_pr": 181,
+      "object_format": "sha1",
+      "main_commit": "ddeef492d45fbdde9c625ad803105db2854bedf5",
+      "candidate_commit": "953cf69b7b109a80747b7bf9040bab9f0120851e",
+      "scope_note": "Historical frozen preceding issue 160 PR boundaries for candidate #181; current provider metadata not inferred.",
+      "branches": [
+        {
+          "number": 162,
+          "title": "Issue #160: protected probability physician audit, exact finite-frame evidence and evaluator research",
+          "draft": true,
+          "base_ref": "main",
+          "base_commit": "ddeef492d45fbdde9c625ad803105db2854bedf5",
+          "head_commit": "8827f77ca68a592370c3eceab3e13b225f178949"
+        },
+        {
+          "number": 163,
+          "title": "Issue #160: independent citation applicability qualification and matched cohort replay",
+          "draft": true,
+          "base_ref": "main",
+          "base_commit": "ddeef492d45fbdde9c625ad803105db2854bedf5",
+          "head_commit": "725ea51c927553f276b85cf06873209d6265783f"
+        },
+        {
+          "number": 164,
+          "title": "Refs #160: historical detached index preflight before member reads",
+          "draft": true,
+          "base_ref": "feature/issue-160-citation-applicability-qualification",
+          "base_commit": "6ad17d11f58b7a8b7089df6c910bf5cdfd8becf7",
+          "head_commit": "2daba5902600ff99f79ccfd9876442565193aae9"
+        },
+        {
+          "number": 165,
+          "title": "Refs #160: integrated independently replayable detached research dossier",
+          "draft": true,
+          "base_ref": "integration/issue-160-citation-pair-header-preflight",
+          "base_commit": "2daba5902600ff99f79ccfd9876442565193aae9",
+          "head_commit": "c16e761090985002cf39fffad4f8adfdaf6b000c"
+        },
+        {
+          "number": 166,
+          "title": "Refs #160: verified dossier review, interface inventory and end-to-end acceptance",
+          "draft": true,
+          "base_ref": "integration/issue-160-detached-workflow-dossier",
+          "base_commit": "c16e761090985002cf39fffad4f8adfdaf6b000c",
+          "head_commit": "4b5bd99e60aaf32ecf5c32770178c9caae83138a"
+        },
+        {
+          "number": 168,
+          "title": "Refs #160: combined protected audit and citation assurance integration candidate",
+          "draft": true,
+          "base_ref": "main",
+          "base_commit": "ddeef492d45fbdde9c625ad803105db2854bedf5",
+          "head_commit": "fe23ef5892b2886feb5cd1a2b347cacb7015e592"
+        },
+        {
+          "number": 170,
+          "title": "Refs #160: frozen consolidated successor for full integration verification",
+          "draft": true,
+          "base_ref": "main",
+          "base_commit": "ddeef492d45fbdde9c625ad803105db2854bedf5",
+          "head_commit": "7d79b541b9ee9dad39aad1e217ddf6df4e680218"
+        },
+        {
+          "number": 171,
+          "title": "Refs #160: independently replayable cross-PR candidate source handoff",
+          "draft": true,
+          "base_ref": "integration/issue-160-local-rehearsal",
+          "base_commit": "7d79b541b9ee9dad39aad1e217ddf6df4e680218",
+          "head_commit": "473528e6f1ad53fd4402f70d1fa026458371ebf3"
+        },
+        {
+          "number": 172,
+          "title": "Refs #160: distinct-candidate native acceptance, provider scope and private dossier replay",
+          "draft": true,
+          "base_ref": "integration/issue-160-cross-pr-source-handoff",
+          "base_commit": "473528e6f1ad53fd4402f70d1fa026458371ebf3",
+          "head_commit": "c4fbc3d14a02adc3a9b914984802093ecc28871d"
+        },
+        {
+          "number": 173,
+          "title": "Refs #160: cross-candidate supplemental test assurance and capability deltas",
+          "draft": true,
+          "base_ref": "integration/issue-160-cross-pr-native-acceptance",
+          "base_commit": "c4fbc3d14a02adc3a9b914984802093ecc28871d",
+          "head_commit": "4c2eb27f5d7e1ce4846863c0b7d989e4f1360a34"
+        },
+        {
+          "number": 174,
+          "title": "Refs #160: private cross-candidate review queue and exact navigation exports",
+          "draft": true,
+          "base_ref": "integration/issue-160-cross-pr-test-assurance",
+          "base_commit": "4c2eb27f5d7e1ce4846863c0b7d989e4f1360a34",
+          "head_commit": "356c409d544ed8ae43a171a0ef98a793575c0c9b"
+        },
+        {
+          "number": 175,
+          "title": "Refs #160: native provider/source review scope bridge and explicit review packets",
+          "draft": true,
+          "base_ref": "integration/issue-160-cross-pr-review-queue",
+          "base_commit": "356c409d544ed8ae43a171a0ef98a793575c0c9b",
+          "head_commit": "c88767f49d59a626093bca3100bebab0052d6101"
+        },
+        {
+          "number": 176,
+          "title": "Refs #160: frozen-stack main-target consolidation candidate with exact source/native/provider review",
+          "draft": true,
+          "base_ref": "main",
+          "base_commit": "ddeef492d45fbdde9c625ad803105db2854bedf5",
+          "head_commit": "29aca3555d0dd33bbcb2be62e4f62a87be417532"
+        },
+        {
+          "number": 177,
+          "title": "Refs #160: private exact-attempt GitHub evidence collection and native package assembly",
+          "draft": true,
+          "base_ref": "integration/issue-160-stack-consolidation",
+          "base_commit": "29aca3555d0dd33bbcb2be62e4f62a87be417532",
+          "head_commit": "f633893409d5fbcdf93ca3a04fc048cea538277d"
+        },
+        {
+          "number": 178,
+          "title": "Refs #160: exact candidate bootstrap, provider acquisition and private native plan handoff",
+          "draft": true,
+          "base_ref": "integration/issue-160-evidence-collection",
+          "base_commit": "f633893409d5fbcdf93ca3a04fc048cea538277d",
+          "head_commit": "4260a9ae7c7758633f41bc1b587f943afcaebdf6"
+        },
+        {
+          "number": 179,
+          "title": "Refs #160: independent release identity reconciliation and original wheelhouse replay",
+          "draft": true,
+          "base_ref": "integration/issue-160-candidate-bootstrap",
+          "base_commit": "4260a9ae7c7758633f41bc1b587f943afcaebdf6",
+          "head_commit": "05551a5905f391ae0ceefb73e75ff706ec5bb666"
+        },
+        {
+          "number": 180,
+          "title": "Refs #160: cryptographic Git tree proof and clone-free native receipt/source review",
+          "draft": true,
+          "base_ref": "integration/issue-160-release-pin-reconciliation",
+          "base_commit": "05551a5905f391ae0ceefb73e75ff706ec5bb666",
+          "head_commit": "4319f7be13530ba5e464e7722e8d8e3d63c8c243"
+        }
+      ]
+    }
+  },
+  "prior_roster_sha256": "5a2f4fc5c4369762d2771d97332780ce24260abb4e62ce2355c3e7dd077aa7ff",
+  "prior_audit_sha256": "354ca4e316173c1834644560c4d8b7e8c5c3e16f04620e078c4fe8786f0d2f53",
+  "new_head_ref": "integration/issue-160-main-consolidation-187",
+  "observed_open_prs": [
+    {
+      "number": 162,
+      "title": "Issue #160: protected probability physician audit, exact finite-frame evidence and evaluator research",
+      "draft": true,
+      "base_ref": "main",
+      "base_commit": "ddeef492d45fbdde9c625ad803105db2854bedf5",
+      "head_ref": "feature/issue-160-protected-physician-audit-research",
+      "head_commit": "8827f77ca68a592370c3eceab3e13b225f178949"
+    },
+    {
+      "number": 163,
+      "title": "Issue #160: independent citation applicability qualification and matched cohort replay",
+      "draft": true,
+      "base_ref": "main",
+      "base_commit": "ddeef492d45fbdde9c625ad803105db2854bedf5",
+      "head_ref": "feature/issue-160-citation-applicability-qualification",
+      "head_commit": "725ea51c927553f276b85cf06873209d6265783f"
+    },
+    {
+      "number": 164,
+      "title": "Refs #160: historical detached index preflight before member reads",
+      "draft": true,
+      "base_ref": "feature/issue-160-citation-applicability-qualification",
+      "base_commit": "6ad17d11f58b7a8b7089df6c910bf5cdfd8becf7",
+      "head_ref": "integration/issue-160-citation-pair-header-preflight",
+      "head_commit": "2daba5902600ff99f79ccfd9876442565193aae9"
+    },
+    {
+      "number": 165,
+      "title": "Refs #160: integrated independently replayable detached research dossier",
+      "draft": true,
+      "base_ref": "integration/issue-160-citation-pair-header-preflight",
+      "base_commit": "2daba5902600ff99f79ccfd9876442565193aae9",
+      "head_ref": "integration/issue-160-detached-workflow-dossier",
+      "head_commit": "c16e761090985002cf39fffad4f8adfdaf6b000c"
+    },
+    {
+      "number": 166,
+      "title": "Refs #160: verified dossier review, interface inventory and end-to-end acceptance",
+      "draft": true,
+      "base_ref": "integration/issue-160-detached-workflow-dossier",
+      "base_commit": "c16e761090985002cf39fffad4f8adfdaf6b000c",
+      "head_ref": "integration/issue-160-detached-review-acceptance",
+      "head_commit": "4b5bd99e60aaf32ecf5c32770178c9caae83138a"
+    },
+    {
+      "number": 168,
+      "title": "Refs #160: combined protected audit and citation assurance integration candidate",
+      "draft": true,
+      "base_ref": "main",
+      "base_commit": "ddeef492d45fbdde9c625ad803105db2854bedf5",
+      "head_ref": "integration/issue-160-combined-assurance-candidate",
+      "head_commit": "fe23ef5892b2886feb5cd1a2b347cacb7015e592"
+    },
+    {
+      "number": 170,
+      "title": "Refs #160: frozen consolidated successor for full integration verification",
+      "draft": true,
+      "base_ref": "main",
+      "base_commit": "ddeef492d45fbdde9c625ad803105db2854bedf5",
+      "head_ref": "integration/issue-160-local-rehearsal",
+      "head_commit": "7d79b541b9ee9dad39aad1e217ddf6df4e680218"
+    },
+    {
+      "number": 171,
+      "title": "Refs #160: independently replayable cross-PR candidate source handoff",
+      "draft": true,
+      "base_ref": "integration/issue-160-local-rehearsal",
+      "base_commit": "7d79b541b9ee9dad39aad1e217ddf6df4e680218",
+      "head_ref": "integration/issue-160-cross-pr-source-handoff",
+      "head_commit": "473528e6f1ad53fd4402f70d1fa026458371ebf3"
+    },
+    {
+      "number": 172,
+      "title": "Refs #160: distinct-candidate native acceptance, provider scope and private dossier replay",
+      "draft": true,
+      "base_ref": "integration/issue-160-cross-pr-source-handoff",
+      "base_commit": "473528e6f1ad53fd4402f70d1fa026458371ebf3",
+      "head_ref": "integration/issue-160-cross-pr-native-acceptance",
+      "head_commit": "c4fbc3d14a02adc3a9b914984802093ecc28871d"
+    },
+    {
+      "number": 173,
+      "title": "Refs #160: cross-candidate supplemental test assurance and capability deltas",
+      "draft": true,
+      "base_ref": "integration/issue-160-cross-pr-native-acceptance",
+      "base_commit": "c4fbc3d14a02adc3a9b914984802093ecc28871d",
+      "head_ref": "integration/issue-160-cross-pr-test-assurance",
+      "head_commit": "4c2eb27f5d7e1ce4846863c0b7d989e4f1360a34"
+    },
+    {
+      "number": 174,
+      "title": "Refs #160: private cross-candidate review queue and exact navigation exports",
+      "draft": true,
+      "base_ref": "integration/issue-160-cross-pr-test-assurance",
+      "base_commit": "4c2eb27f5d7e1ce4846863c0b7d989e4f1360a34",
+      "head_ref": "integration/issue-160-cross-pr-review-queue",
+      "head_commit": "356c409d544ed8ae43a171a0ef98a793575c0c9b"
+    },
+    {
+      "number": 175,
+      "title": "Refs #160: native provider/source review scope bridge and explicit review packets",
+      "draft": true,
+      "base_ref": "integration/issue-160-cross-pr-review-queue",
+      "base_commit": "356c409d544ed8ae43a171a0ef98a793575c0c9b",
+      "head_ref": "integration/issue-160-cross-pr-scope-bridge",
+      "head_commit": "c88767f49d59a626093bca3100bebab0052d6101"
+    },
+    {
+      "number": 176,
+      "title": "Refs #160: frozen-stack main-target consolidation candidate with exact source/native/provider review",
+      "draft": true,
+      "base_ref": "main",
+      "base_commit": "ddeef492d45fbdde9c625ad803105db2854bedf5",
+      "head_ref": "integration/issue-160-stack-consolidation",
+      "head_commit": "29aca3555d0dd33bbcb2be62e4f62a87be417532"
+    },
+    {
+      "number": 177,
+      "title": "Refs #160: private exact-attempt GitHub evidence collection and native package assembly",
+      "draft": true,
+      "base_ref": "integration/issue-160-stack-consolidation",
+      "base_commit": "29aca3555d0dd33bbcb2be62e4f62a87be417532",
+      "head_ref": "integration/issue-160-evidence-collection",
+      "head_commit": "f633893409d5fbcdf93ca3a04fc048cea538277d"
+    },
+    {
+      "number": 178,
+      "title": "Refs #160: exact candidate bootstrap, provider acquisition and private native plan handoff",
+      "draft": true,
+      "base_ref": "integration/issue-160-evidence-collection",
+      "base_commit": "f633893409d5fbcdf93ca3a04fc048cea538277d",
+      "head_ref": "integration/issue-160-candidate-bootstrap",
+      "head_commit": "4260a9ae7c7758633f41bc1b587f943afcaebdf6"
+    },
+    {
+      "number": 179,
+      "title": "Refs #160: independent release identity reconciliation and original wheelhouse replay",
+      "draft": true,
+      "base_ref": "integration/issue-160-candidate-bootstrap",
+      "base_commit": "4260a9ae7c7758633f41bc1b587f943afcaebdf6",
+      "head_ref": "integration/issue-160-release-pin-reconciliation",
+      "head_commit": "05551a5905f391ae0ceefb73e75ff706ec5bb666"
+    },
+    {
+      "number": 180,
+      "title": "Refs #160: cryptographic Git tree proof and clone-free native receipt/source review",
+      "draft": true,
+      "base_ref": "integration/issue-160-release-pin-reconciliation",
+      "base_commit": "05551a5905f391ae0ceefb73e75ff706ec5bb666",
+      "head_ref": "integration/issue-160-source-tree-proof",
+      "head_commit": "4319f7be13530ba5e464e7722e8d8e3d63c8c243"
+    },
+    {
+      "number": 181,
+      "title": "Refs #160: main-target consolidated successor with exact source blob and commit proofs",
+      "draft": true,
+      "base_ref": "main",
+      "base_commit": "ddeef492d45fbdde9c625ad803105db2854bedf5",
+      "head_ref": "integration/issue-160-source-blob-review",
+      "head_commit": "64fb0bf04351b2866a38e3362308f2abb1ba50a8"
+    },
+    {
+      "number": 182,
+      "title": "Refs #160: actual native source, master traceability and historical CI receipt campaign",
+      "draft": true,
+      "base_ref": "integration/issue-160-source-blob-review",
+      "base_commit": "64fb0bf04351b2866a38e3362308f2abb1ba50a8",
+      "head_ref": "integration/issue-160-native-source-campaign",
+      "head_commit": "0e5076d4836aa37e17047eb7398c83221c9f94e1"
+    },
+    {
+      "number": 183,
+      "title": "Issue #160: actual wheelhouse recovery, historical contracts and reproducible application builds",
+      "draft": true,
+      "base_ref": "integration/issue-160-native-source-campaign",
+      "base_commit": "0e5076d4836aa37e17047eb7398c83221c9f94e1",
+      "head_ref": "integration/issue-160-fresh-release-rehearsal",
+      "head_commit": "2f04e843c6ff362dc2e27ab1203281fd9268c1e2"
+    },
+    {
+      "number": 184,
+      "title": "Refs #160: pinned build toolchain, distinct-run reproduction and original partial receipt reconciliation",
+      "draft": true,
+      "base_ref": "integration/issue-160-fresh-release-rehearsal",
+      "base_commit": "2f04e843c6ff362dc2e27ab1203281fd9268c1e2",
+      "head_ref": "integration/issue-160-pinned-build-toolchain",
+      "head_commit": "519bd45c39559144f70450736f095faffd078ede"
+    },
+    {
+      "number": 185,
+      "title": "Refs #160: complete original 181 receipt transition and native supplemental source preservation",
+      "draft": true,
+      "base_ref": "integration/issue-160-pinned-build-toolchain",
+      "base_commit": "519bd45c39559144f70450736f095faffd078ede",
+      "head_ref": "integration/issue-160-full-receipt-reconciliation",
+      "head_commit": "501b832e2177601439fb8f94aabd25ada1292d8f"
+    },
+    {
+      "number": 186,
+      "title": "Refs #160: native commit-level supplemental source review and transient-change detection",
+      "draft": true,
+      "base_ref": "integration/issue-160-full-receipt-reconciliation",
+      "base_commit": "501b832e2177601439fb8f94aabd25ada1292d8f",
+      "head_ref": "integration/issue-160-commit-scope-replay",
+      "head_commit": "305297d48e7f52c4c0d0e6caf9577c07216542b4"
+    },
+    {
+      "number": 187,
+      "title": "Refs #160: historical supplemental blob inventory and exact static review routing",
+      "draft": true,
+      "base_ref": "integration/issue-160-commit-scope-replay",
+      "base_commit": "305297d48e7f52c4c0d0e6caf9577c07216542b4",
+      "head_ref": "integration/issue-160-supplement-review-inventory",
+      "head_commit": "f028a2fc59bbd8b4e082bb975f409147548b4fab"
+    }
+  ],
+  "stack_prs": [
+    181,
+    182,
+    183,
+    184,
+    185,
+    186,
+    187
+  ]
+}

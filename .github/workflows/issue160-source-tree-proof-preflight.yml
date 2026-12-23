@@ -1,0 +1,44 @@
+name: Issue 160 provider tree proof preflight
+on:
+  push:
+    branches:
+      - integration/issue-160-source-tree-proof
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: issue160-source-tree-proof-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  focused:
+    if: github.ref == 'refs/heads/integration/issue-160-source-tree-proof'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install existing development dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+      - name: Compile clone-free source review tools
+        run: |
+          python -m compileall -q \
+            tools/issue160_provider_tree_proof.py \
+            tools/issue160_checkout_tree_receipts.py \
+            tools/issue160_provider_source_tree_review.py
+      - name: Compare exact Git object proofs, CI receipts and dependency path deltas
+        run: |
+          python -m pytest -q \
+            tests_unit/test_issue160_provider_tree_proof.py \
+            tests_unit/test_issue160_checkout_tree_receipts.py \
+            tests_unit/test_issue160_provider_source_tree_review.py
+      # Real synthetic Git objects only. No live requests or private uploads.

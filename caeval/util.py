@@ -44,6 +44,23 @@ def repo_root() -> Path:
         "with MANIFEST.in, or set CAEVAL_HOME to the directory containing them.")
 
 
+def output_root() -> Path:
+    """Default writable output location, separate from installed package data.
+
+    Preserve the historic checkout and explicit CAEVAL_HOME output layout.
+    When using bundled wheel data, default to the caller's working directory
+    instead of modifying site-packages. Do not initialize directories here.
+    """
+    data = repo_root()
+    package = Path(__file__).resolve().parent
+    if data == package / "_data":
+        destination = (Path.cwd() / "out").resolve()
+        if destination == package or package in destination.parents:
+            raise RuntimeError("choose a working directory outside the installed package")
+        return destination
+    return data / "out"
+
+
 # --------------------------------------------------------------------------
 # Minimal TOML reader: bare key=value, quoted strings, ints, floats, bools,
 # inline nothing fancy, and [[array.of.tables]]. Enough for judge_panel.toml.

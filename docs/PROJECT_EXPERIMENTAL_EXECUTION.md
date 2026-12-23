@@ -8,7 +8,8 @@ It is a secondary execution lane, not a replacement for run --project.
 1. Complete and validate project.yaml using the existing project workflow.
 2. Create specs.json, a mapping of selected module identifiers (citation,
    scribe, decision, robustness) to their complete native specifications.
-   Example specifications and schemas are in the existing module documentation.
+   starter-specs --project ./my-project --out specs.json writes a fictional,
+   editable example of every module the project's profiles select.
 3. Freeze the exact experimental plan before distributing candidate material.
 
     clinical-ai-eval experimental-project freeze --project ./my-project --specs specs.json --out frozen.json
@@ -38,8 +39,9 @@ scorer from the exact response JSON:
 For citation, scribe and robustness, prepare-review takes --kind MODULE,
 --responses FILE, --workspace DIRECTORY, --reviewer ID (repeated), --operator ID
 and --confirm. Robustness additionally needs --validity-reviewer ID (repeated).
-The native offline module CLI can then export individual packets and ingest
-independent signed review submissions. After all reviewers submit, run
+Use review-export (--kind, --workspace, --reviewer, --out) to issue each packet
+and review-submit (--kind, --workspace, --reviewer, --file, --operator,
+--confirm) to record each completed one. After all reviewers submit, run
 complete-module with --source DIRECTORY and --confirm to regenerate the
 native report and export its replayable evidence. An incomplete or wrong
 review workspace fails closed. Existing reviewer credential and independence

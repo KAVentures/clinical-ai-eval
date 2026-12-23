@@ -1,0 +1,43 @@
+name: Issue 160 private evidence collection preflight
+on:
+  push:
+    branches:
+      - integration/issue-160-evidence-collection
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: issue160-evidence-collection-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  focused:
+    if: github.ref == 'refs/heads/integration/issue-160-evidence-collection'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install existing development dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+      - name: Compile private collection and native assembly
+        run: |
+          python -m compileall -q \
+            tools/issue160_private_provider_collection.py \
+            tools/issue160_native_collection_assembly.py
+      - name: Synthetic exact-attempt collection and offline native replay
+        run: |
+          python -m pytest -q \
+            tests_unit/test_issue160_private_provider_collection.py \
+            tests_unit/test_issue160_native_collection_assembly.py \
+            tests_unit/test_issue160_ci_provider_export.py
+      # No live provider requests, credentials or private artifacts in CI.

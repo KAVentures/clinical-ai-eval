@@ -77,6 +77,63 @@ class CommitteeTests(unittest.TestCase):
         with self.assertRaises(access.AccessDenied):
             committee.disposition(self.root,self.admin,identifier,"defer","")
 
+    def test_snapshot_write_and_audit_are_one_transaction(self):
+        for clause in (
+            "BEFORE INSERT ON committee_snapshots BEGIN SELECT RAISE(IGNORE);",
+            "AFTER INSERT ON committee_snapshots BEGIN UPDATE committee_snapshots SET created_by='changed' WHERE id=NEW.id;",
+            "BEFORE INSERT ON audit WHEN NEW.action='committee-snapshot-frozen' BEGIN SELECT RAISE(IGNORE);",
+        ):
+            with self.subTest(clause=clause):
+                with access.db(self.root) as db:
+                    committee._schema(db)
+                    db.execute("CREATE TRIGGER fixture_fault "+clause+" END")
+                with self.assertRaises(access.AccessDenied):
+                    committee.freeze(self.root,self.admin)
+                with access.db(self.root) as db:
+                    self.assertEqual(db.execute("SELECT count(*) FROM committee_snapshots").fetchone()[0],0)
+                    db.execute("DROP TRIGGER fixture_fault")
+        ident=committee.freeze(self.root,self.admin)["snapshot_id"]
+        self.assertTrue(committee.snapshot(self.root,self.observer,ident)["current"])
+
+    def test_snapshot_rejects_malformed_storage_and_changed_inventory_before_release(self):
+        ident=committee.freeze(self.root,self.admin)["snapshot_id"]
+        with access.db(self.root) as db:
+            original=db.execute("SELECT payload FROM committee_snapshots WHERE id=?",(ident,)).fetchone()[0]
+        for raw in (b"\xff", "x"*(committee.MAX_SNAPSHOT_BYTES+1), '[]',
+                    original.replace('"decision_grade": false','"decision_grade": false,"decision_grade": false')):
+            with self.subTest(length=len(raw)):
+                with access.db(self.root) as db:
+                    db.execute("UPDATE committee_snapshots SET payload=? WHERE id=?",(raw,ident))
+                with self.assertRaises(access.AccessDenied):
+                    committee.snapshot(self.root,self.observer,ident)
+        with access.db(self.root) as db:
+            db.execute("UPDATE committee_snapshots SET payload=? WHERE id=?",(original,ident))
+        def change(*args):
+            with access.db(self.root) as db:
+                db.execute("UPDATE committee_snapshots SET payload='{}' WHERE id=?",(ident,))
+            return json.loads(original)
+        with patch.object(committee,"overview",side_effect=change):
+            with self.assertRaises(access.AccessDenied):
+                committee.snapshot(self.root,self.observer,ident)
+
+    def test_disposition_insert_and_audit_faults_rollback(self):
+        ident=committee.freeze(self.root,self.admin)["snapshot_id"]
+        for clause in (
+            "BEFORE INSERT ON committee_dispositions BEGIN SELECT RAISE(IGNORE);",
+            "AFTER INSERT ON committee_dispositions BEGIN UPDATE committee_dispositions SET rationale='changed' WHERE id=NEW.id;",
+            "BEFORE INSERT ON audit WHEN NEW.action='committee-disposition-recorded' BEGIN SELECT RAISE(IGNORE);",
+        ):
+            with self.subTest(clause=clause):
+                with access.db(self.root) as db:
+                    db.execute("CREATE TRIGGER fixture_fault "+clause+" END")
+                with self.assertRaises(access.AccessDenied):
+                    committee.disposition(self.root,self.admin,ident,"defer","Synthetic rationale")
+                with access.db(self.root) as db:
+                    self.assertEqual(db.execute("SELECT count(*) FROM committee_dispositions").fetchone()[0],0)
+                    db.execute("DROP TRIGGER fixture_fault")
+        result=committee.disposition(self.root,self.admin,ident,"defer","Synthetic rationale")
+        self.assertEqual(committee.disposition(self.root,self.admin,ident,"defer","Synthetic rationale"),result)
+
     def test_snapshot_integrity(self):
         identifier=committee.freeze(self.root,self.admin)["snapshot_id"]
         with access.db(self.root) as conn:
@@ -105,7 +162,8 @@ class CommitteeTests(unittest.TestCase):
         ws.mkdir(parents=True)
         (ws/"plan_binding.json").write_text(json.dumps({"target_name":"A","target_version":"2","family_id":"missing_information"}))
         with patch.object(committee.buyer_research,"_preflight",return_value={"manifest_hash":"x","family_id":"missing_information"}), \
-             patch.object(committee.manifest,"verify_manifest",return_value={"verdict":committee.manifest.VALID}):
+             patch.object(committee.manifest,"verify_manifest",return_value={"verdict":committee.manifest.VALID}), \
+             patch.object(committee.buyer_research,"verified_bytes",return_value=(ws/"plan_binding.json").read_bytes()):
             with self.assertRaises(access.AccessDenied):
                 committee._package(self.root,vendor,"missing_information",{"package":{"workspace":str(ws),"package_digest":"x"}})
 

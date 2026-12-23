@@ -1,0 +1,89 @@
+{
+  "payload": {
+    "build_execution_attested": false,
+    "build_lock_sha256": "65b4af4c529d9b27177b097a513d23dec77bfe009372f561cdc9c9b67af1b711",
+    "build_lock_target": {
+      "base_executable": {
+        "bytes": 17752,
+        "sha256": "a9daa2903823e8bc0ce562bcf07be5a9ae27cf5d9d6dccf492438f0a310c0982"
+      },
+      "implementation": "cpython",
+      "libc": [
+        "glibc",
+        "2.39"
+      ],
+      "machine": "x86_64",
+      "platform": "linux-x86_64",
+      "python_version": "3.12.16",
+      "soabi": "cpython-312-x86_64-linux-gnu",
+      "system": "Linux"
+    },
+    "build_toolchain_bytes_independently_verified": false,
+    "build_version_roster": {
+      "build": "1.6.1",
+      "packaging": "26.4",
+      "pip": "26.3",
+      "pyproject-hooks": "1.3.3",
+      "setuptools": "84.2.1",
+      "wheel": "0.48.0"
+    },
+    "build_wheel_roster_sha256": "c2249573ef4a82ddd2f4a6f1b8e9d0e82012ceb91d6d581fb129165a1e61de84",
+    "clinical_qualification_established": false,
+    "complete_runtime_equivalence_established": false,
+    "cross_environment_reproducibility_established": false,
+    "declared_run_attempt": 1,
+    "declared_run_id": 47328207826,
+    "deployment_authorized": false,
+    "expected_sides": [
+      "first",
+      "second"
+    ],
+    "full_installed_runtime_integrity_verified": false,
+    "full_interpreter_integrity_verified": false,
+    "historical_original_wheel_bytes_replayed": false,
+    "historical_original_wheelhouse_available": false,
+    "historical_release_reproduced": false,
+    "independent_review_completed": false,
+    "limitations": [
+      "Each runner independently reacquires exact hash-restricted build wheels, then installs into its disposable local environment.",
+      "Runner labels, workflow run identifiers and prebuild observations are supplied commitments, not independent execution attestations.",
+      "The verifier checks exact native Git source, wheel archive and selected installed build-tool payload; it does not execute build tools.",
+      "Pre/post build tool observations do not prove that the build environment was immutable during execution.",
+      "Matching source, toolchain wheel and output archive commitments establish only the selected observed comparison.",
+      "No historical release, full interpreter, platform independence, publisher authenticity or clinical qualification is established."
+    ],
+    "merge_authorized": false,
+    "network_isolation_established": false,
+    "publisher_authenticity_verified": false,
+    "release_authorized": false,
+    "runner_identity_independently_authenticated": false,
+    "software_supply_chain_safety_established": false,
+    "source_date_epoch": 1796378155,
+    "spec": {
+      "checkout_complete_tree_sha256": "c8f7d5d2d61ff6ea4bb66e43bbef872e3477d5b151a5846a026c27d35fe0efc9",
+      "ci_plan": {
+        "identity": {
+          "base_sha": "ddeef492d45fbdde9c625ad803105db2854bedf5",
+          "checkout_sha": "953cf69b7b109a80747b7bf9040bab9f0120851e",
+          "checkout_tree_sha": "732d68197b2e6740b716a4acb63844b30553f598",
+          "head_sha": "64fb0bf04351b2866a38e3362308f2abb1ba50a8",
+          "pr_number": 181,
+          "repository": "KAVentures/clinical-ai-eval",
+          "repository_id": 1308943900,
+          "run_attempt": 1,
+          "run_id": 47311132909
+        },
+        "schema": "issue160-ci-evidence-plan/1",
+        "workflow_id": 326159057
+      },
+      "ci_plan_sha256": "4cd04ac6ce02b63d6393b0e6c286d9e729227ee35537ba7a77ebf59a940c8a8e",
+      "historical_archive_sha256": "14db2760015980038d75a79f73a150c6db04e8ac81495528bfb58836ea53535d",
+      "historical_artifact_id": 15829156522,
+      "schema": "issue160-fresh-release-rehearsal-spec/1"
+    },
+    "spec_sha256": "771bdf4f88000bbe9d8a4b443c31b7b2eafb508f10d1c2e7a750bbb35f3c0809",
+    "toolchain_independently_approved": false
+  },
+  "schema": "issue160-cross-runner-build-plan/1",
+  "sha256": "aaa63e53345925f40d774f079017c4ed2be32df6990cd459449852eb6114c310"
+}

@@ -1,0 +1,107 @@
+{
+  "schema": "issue160-188-dossier-log-observation/1",
+  "workflow_run_id": 47454234921,
+  "workflow_job_id": 145466310901,
+  "workflow_head_sha": "be5ba7c4c13ffd9fdecec0025d8f4565263b636a",
+  "job_conclusion": "success",
+  "dossier_sha256": "8765b45df6bf65f9d686882bc13eb083f704ce45ad5cd063454bd7a162c5d815",
+  "dossier_summary": {
+    "candidate_complete_tree_sha256": "0c3b894b150a6482d246ebec2bc638e1612173033d6de5c13e884e609e98d6e7",
+    "candidate_historical_contract_plan_sha256": "30575c12d298ff74bccc489b886a431a4cc7c9d1a3da9ada9623406170420a4a",
+    "candidate_historical_contract_spec_sha256": "c68fe20d54ca4e5d1910830ca0a1593785ae9e15175f7c23ea484714a0aeaa71",
+    "historical_case_count": 5,
+    "historical_test_path_reference_count": 15,
+    "linked_contract_reference_counts": {
+      "162": 3,
+      "163": 2,
+      "168": 9,
+      "170": 2,
+      "177": 1
+    },
+    "proposal_to_candidate_diff_state_counts": {
+      "text_difference": 18
+    },
+    "review_rows_sha256": "875d7b729eb0493ab08680442dc65d647da6649f084cd4331e1a20433d848998",
+    "unique_blob_bytes_read": 609484,
+    "unlinked_contract_reference_count": 1,
+    "unresolved_path_count": 14,
+    "unresolved_reference_count": 18
+  },
+  "worklist_sha256": "de3abd92beb744facf46a834ae425face297c7c34ccee3aceed625e5fcee3755",
+  "worklist_summary": {
+    "historical_matching_item_context_count": 735,
+    "linked_matching_reference_count": 17,
+    "path_count": 14,
+    "path_role_counts": {
+      "ci_security": 4,
+      "clinical_evidence_software": 2,
+      "evidence_documentation": 2,
+      "private_evidence": 3,
+      "source_integrity": 1,
+      "test_integrity": 2
+    },
+    "priority_path_counts": {
+      "high": 12,
+      "normal": 2
+    },
+    "private_packet_observations": [
+      {
+        "packet_sha256": "133fde4d15562ee21f608487749250d551187401125ecd234a2e57037b2f8ce8",
+        "role": "ci_security",
+        "selected_count": 7
+      },
+      {
+        "packet_sha256": "a6e7fa26ff13fe4caf0f289528afb464ae6615e227442d0d3d35a8cb990b91bb",
+        "role": "clinical_evidence_software",
+        "selected_count": 2
+      },
+      {
+        "packet_sha256": "602fdd0d50f21b5a1fba997aa037aa95d85f1e574011d850e68616b9385a1a20",
+        "role": "evidence_documentation",
+        "selected_count": 2
+      },
+      {
+        "packet_sha256": "d4c4f345504d1ffa03228528923fb597ce89c5fc86ad3e3f949da47994958202",
+        "role": "test_integrity",
+        "selected_count": 2
+      },
+      {
+        "packet_sha256": "c23cca5b9920a420c8aad5f74f213ee405fb0b400b67161a93cc1381d4572fa6",
+        "role": "source_integrity",
+        "selected_count": 2
+      },
+      {
+        "packet_sha256": "6698c418a86805a68bbea0ef87992aba9e4a9cfb582b08cae3f8b5cb59851e74",
+        "role": "private_evidence",
+        "selected_count": 3
+      }
+    ],
+    "reference_count": 18,
+    "tasks_sha256": "4174eebb1a0c262d9e5409b1d38b083580c421e44b8aa092040bd3bb05dc1dad",
+    "unlinked_reference_count": 1
+  },
+  "question_plan_sha256": "997cb3dd60899eb45309cb5fd2e66f4fb54799bae67514b3be4e75f4f2383229",
+  "question_empty_report_sha256": "b3bc3f28d0b061470b7d2524001852b4a29dc2858ac21a31ea7e109b833ec59b",
+  "question_summary": {
+    "closed_question_count": 0,
+    "question_count": 54,
+    "reference_count": 18,
+    "references_without_active_notes": 18
+  },
+  "focused_jobs": [
+    {
+      "job_id": 145466311050,
+      "python": "3.9",
+      "passed": 121,
+      "skipped": 2,
+      "conclusion": "success"
+    },
+    {
+      "job_id": 145466311241,
+      "python": "3.12",
+      "passed": 121,
+      "skipped": 2,
+      "conclusion": "success"
+    }
+  ]
+}

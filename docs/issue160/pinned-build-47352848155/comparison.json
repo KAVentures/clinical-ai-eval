@@ -1,0 +1,81 @@
+{
+  "schema": "issue160-cross-runner-build-comparison/1",
+  "payload": {
+    "application_archive_commitments_exact": true,
+    "both_selected_source_observations_positive": true,
+    "build_execution_attested": false,
+    "build_lock_sha256": "65b4af4c529d9b27177b097a513d23dec77bfe009372f561cdc9c9b67af1b711",
+    "build_toolchain_bytes_independently_verified": false,
+    "clinical_qualification_established": false,
+    "closed_requirement_count": 0,
+    "complete_runtime_equivalence_established": false,
+    "cross_environment_reproducibility_established": false,
+    "declared_run_attempt": 1,
+    "declared_run_id": 47352848155,
+    "deployment_authorized": false,
+    "differences": [],
+    "first_application_wheel": {
+      "archive": {
+        "bytes": 1826981,
+        "sha256": "5a2ab7344504d4f4fb30c8364cb7df671a83ea029b431978fe2256174a61d2b9"
+      },
+      "filename": "clinical_ai_eval-0.22.1-py3-none-any.whl",
+      "logical_member_count": 550,
+      "logical_member_roster_sha256": "15584c4b29892f1d8f194a3db599eaf67e730fea86c991766675ad2020bc2fba",
+      "selected_source_state_counts": {
+        "exact_source_blob": 544
+      },
+      "selected_zip_metadata_sha256": "2f5649d7a01153d8d90ed74d148bd52a467027591c00b4e9d7be604079b45423",
+      "source_payload_matches": true
+    },
+    "full_installed_runtime_integrity_verified": false,
+    "full_interpreter_integrity_verified": false,
+    "historical_original_wheel_bytes_replayed": false,
+    "historical_original_wheelhouse_available": false,
+    "historical_release_reproduced": false,
+    "independent_review_completed": false,
+    "independent_review_required": true,
+    "limitations": [
+      "Each runner independently reacquires exact hash-restricted build wheels, then installs into its disposable local environment.",
+      "Runner labels, workflow run identifiers and prebuild observations are supplied commitments, not independent execution attestations.",
+      "The verifier checks exact native Git source, wheel archive and selected installed build-tool payload; it does not execute build tools.",
+      "Pre/post build tool observations do not prove that the build environment was immutable during execution.",
+      "Matching source, toolchain wheel and output archive commitments establish only the selected observed comparison.",
+      "No historical release, full interpreter, platform independence, publisher authenticity or clinical qualification is established."
+    ],
+    "logical_member_commitments_exact": true,
+    "merge_authorized": false,
+    "network_isolation_established": false,
+    "observed_build_environments_exact": true,
+    "plan_sha256": "89a00069b6e0f3ce0827867951d8b26ea528b6f3956e07051a2e0475b8ce6cab",
+    "private_custody_required": true,
+    "publisher_authenticity_verified": false,
+    "release_authorized": false,
+    "runner_identity_independently_authenticated": false,
+    "runner_report_pins": {
+      "first": "082aaf713d74ceb2dec57e8969bb1809b8979954af68c2fb48b3b3c730aa6c94",
+      "second": "dabed38a2d5e90b63d6e52d3de29e798248670d3d0a78b3ef2794fcea2faf65b"
+    },
+    "second_application_wheel": {
+      "archive": {
+        "bytes": 1826981,
+        "sha256": "5a2ab7344504d4f4fb30c8364cb7df671a83ea029b431978fe2256174a61d2b9"
+      },
+      "filename": "clinical_ai_eval-0.22.1-py3-none-any.whl",
+      "logical_member_count": 550,
+      "logical_member_roster_sha256": "15584c4b29892f1d8f194a3db599eaf67e730fea86c991766675ad2020bc2fba",
+      "selected_source_state_counts": {
+        "exact_source_blob": 544
+      },
+      "selected_zip_metadata_sha256": "2f5649d7a01153d8d90ed74d148bd52a467027591c00b4e9d7be604079b45423",
+      "source_payload_matches": true
+    },
+    "selected_cross_runner_reproduction_observed": true,
+    "selected_toolchain_boundary_observations_exact": true,
+    "selected_zip_metadata_commitments_exact": true,
+    "software_supply_chain_safety_established": false,
+    "source_tree_sha256": "c8f7d5d2d61ff6ea4bb66e43bbef872e3477d5b151a5846a026c27d35fe0efc9",
+    "toolchain_independently_approved": false
+  },
+  "sha256": "69e5c957540005800b6767d3706653808fb3775d554f61b33b11069e5d78fe47"
+}

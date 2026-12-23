@@ -1,0 +1,554 @@
+{
+  "schema": "issue160-188-capability-provider-tree-projection/1",
+  "main_commit": "ddeef492d45fbdde9c625ad803105db2854bedf5",
+  "main_tree": "e05d17d54b60bf2154f15a57209fc36f344977c8",
+  "candidate_checkout": "584969aa48e0d53f2f479d281f89ccb8ad3df6fd",
+  "candidate_tree": "37ff5f76a93f6dd86b4631899f78bc466ab6a101",
+  "main_leaf_count": 657,
+  "candidate_leaf_count": 1474,
+  "old_rows": 32,
+  "additional_rows": 21,
+  "selected_unique_paths": 374,
+  "selected_references": 449,
+  "selected_unique_changes": {
+    "added": 153,
+    "changed": 13,
+    "unchanged": 208
+  },
+  "rows": [
+    {
+      "id": "integration-baseline",
+      "stage": "A",
+      "main_present": 7,
+      "candidate_present": 11,
+      "added": 4,
+      "changed": 1,
+      "unchanged": 6,
+      "anchors": 11
+    },
+    {
+      "id": "citation-detached-custody",
+      "stage": "B",
+      "main_present": 0,
+      "candidate_present": 8,
+      "added": 8,
+      "changed": 0,
+      "unchanged": 0,
+      "anchors": 8
+    },
+    {
+      "id": "citation-source-trace",
+      "stage": "B",
+      "main_present": 4,
+      "candidate_present": 10,
+      "added": 6,
+      "changed": 0,
+      "unchanged": 4,
+      "anchors": 10
+    },
+    {
+      "id": "federation-custody-review",
+      "stage": "B",
+      "main_present": 0,
+      "candidate_present": 8,
+      "added": 8,
+      "changed": 0,
+      "unchanged": 0,
+      "anchors": 8
+    },
+    {
+      "id": "native-evidence-gaps",
+      "stage": "B",
+      "main_present": 9,
+      "candidate_present": 9,
+      "added": 0,
+      "changed": 0,
+      "unchanged": 9,
+      "anchors": 9
+    },
+    {
+      "id": "native-study-governance",
+      "stage": "B",
+      "main_present": 0,
+      "candidate_present": 9,
+      "added": 9,
+      "changed": 0,
+      "unchanged": 0,
+      "anchors": 9
+    },
+    {
+      "id": "offline-replay",
+      "stage": "B",
+      "main_present": 1,
+      "candidate_present": 8,
+      "added": 7,
+      "changed": 0,
+      "unchanged": 1,
+      "anchors": 8
+    },
+    {
+      "id": "research-handoff",
+      "stage": "B",
+      "main_present": 2,
+      "candidate_present": 11,
+      "added": 9,
+      "changed": 0,
+      "unchanged": 2,
+      "anchors": 11
+    },
+    {
+      "id": "scope-and-claims",
+      "stage": "B",
+      "main_present": 6,
+      "candidate_present": 6,
+      "added": 0,
+      "changed": 0,
+      "unchanged": 6,
+      "anchors": 6
+    },
+    {
+      "id": "unified-portfolio",
+      "stage": "B",
+      "main_present": 12,
+      "candidate_present": 12,
+      "added": 0,
+      "changed": 0,
+      "unchanged": 12,
+      "anchors": 12
+    },
+    {
+      "id": "citation-evaluator-study",
+      "stage": "C",
+      "main_present": 0,
+      "candidate_present": 8,
+      "added": 8,
+      "changed": 0,
+      "unchanged": 0,
+      "anchors": 8
+    },
+    {
+      "id": "joint-evaluator-qualification",
+      "stage": "C",
+      "main_present": 0,
+      "candidate_present": 6,
+      "added": 6,
+      "changed": 0,
+      "unchanged": 0,
+      "anchors": 6
+    },
+    {
+      "id": "physician-qualification",
+      "stage": "C",
+      "main_present": 4,
+      "candidate_present": 7,
+      "added": 3,
+      "changed": 0,
+      "unchanged": 4,
+      "anchors": 7
+    },
+    {
+      "id": "predictive-reference-panel",
+      "stage": "C",
+      "main_present": 8,
+      "candidate_present": 8,
+      "added": 0,
+      "changed": 0,
+      "unchanged": 8,
+      "anchors": 8
+    },
+    {
+      "id": "reference-indeterminacy",
+      "stage": "C",
+      "main_present": 9,
+      "candidate_present": 9,
+      "added": 0,
+      "changed": 0,
+      "unchanged": 9,
+      "anchors": 9
+    },
+    {
+      "id": "subgroup-holdout",
+      "stage": "C",
+      "main_present": 0,
+      "candidate_present": 4,
+      "added": 4,
+      "changed": 0,
+      "unchanged": 0,
+      "anchors": 4
+    },
+    {
+      "id": "clinical-utility-curve",
+      "stage": "D",
+      "main_present": 5,
+      "candidate_present": 5,
+      "added": 0,
+      "changed": 0,
+      "unchanged": 5,
+      "anchors": 5
+    },
+    {
+      "id": "native-review-queue",
+      "stage": "D",
+      "main_present": 2,
+      "candidate_present": 9,
+      "added": 7,
+      "changed": 0,
+      "unchanged": 2,
+      "anchors": 9
+    },
+    {
+      "id": "population-subgroup-shift",
+      "stage": "D",
+      "main_present": 9,
+      "candidate_present": 9,
+      "added": 0,
+      "changed": 0,
+      "unchanged": 9,
+      "anchors": 9
+    },
+    {
+      "id": "probability-audit",
+      "stage": "D",
+      "main_present": 0,
+      "candidate_present": 6,
+      "added": 6,
+      "changed": 0,
+      "unchanged": 0,
+      "anchors": 6
+    },
+    {
+      "id": "rare-event-design",
+      "stage": "D",
+      "main_present": 0,
+      "candidate_present": 4,
+      "added": 4,
+      "changed": 0,
+      "unchanged": 0,
+      "anchors": 4
+    },
+    {
+      "id": "risk-probability-design",
+      "stage": "D",
+      "main_present": 8,
+      "candidate_present": 8,
+      "added": 0,
+      "changed": 0,
+      "unchanged": 8,
+      "anchors": 8
+    },
+    {
+      "id": "sequential-inference",
+      "stage": "D",
+      "main_present": 0,
+      "candidate_present": 5,
+      "added": 5,
+      "changed": 0,
+      "unchanged": 0,
+      "anchors": 5
+    },
+    {
+      "id": "transport-sensitivity",
+      "stage": "D",
+      "main_present": 0,
+      "candidate_present": 3,
+      "added": 3,
+      "changed": 0,
+      "unchanged": 0,
+      "anchors": 3
+    },
+    {
+      "id": "workload-trial",
+      "stage": "D",
+      "main_present": 0,
+      "candidate_present": 8,
+      "added": 8,
+      "changed": 0,
+      "unchanged": 0,
+      "anchors": 8
+    },
+    {
+      "id": "challenge-qualification",
+      "stage": "E",
+      "main_present": 0,
+      "candidate_present": 5,
+      "added": 5,
+      "changed": 0,
+      "unchanged": 0,
+      "anchors": 5
+    },
+    {
+      "id": "committee-authority",
+      "stage": "E",
+      "main_present": 4,
+      "candidate_present": 8,
+      "added": 4,
+      "changed": 2,
+      "unchanged": 2,
+      "anchors": 8
+    },
+    {
+      "id": "family-coverage",
+      "stage": "E",
+      "main_present": 6,
+      "candidate_present": 6,
+      "added": 0,
+      "changed": 0,
+      "unchanged": 6,
+      "anchors": 6
+    },
+    {
+      "id": "multimodal-imaging",
+      "stage": "E",
+      "main_present": 8,
+      "candidate_present": 8,
+      "added": 0,
+      "changed": 0,
+      "unchanged": 8,
+      "anchors": 8
+    },
+    {
+      "id": "patient-triage-transcript",
+      "stage": "E",
+      "main_present": 8,
+      "candidate_present": 8,
+      "added": 0,
+      "changed": 0,
+      "unchanged": 8,
+      "anchors": 8
+    },
+    {
+      "id": "rag-source-evidence",
+      "stage": "E",
+      "main_present": 10,
+      "candidate_present": 10,
+      "added": 0,
+      "changed": 0,
+      "unchanged": 10,
+      "anchors": 10
+    },
+    {
+      "id": "responsibility-contracts",
+      "stage": "E",
+      "main_present": 0,
+      "candidate_present": 3,
+      "added": 3,
+      "changed": 0,
+      "unchanged": 0,
+      "anchors": 3
+    },
+    {
+      "id": "scribe-and-referral",
+      "stage": "E",
+      "main_present": 7,
+      "candidate_present": 7,
+      "added": 0,
+      "changed": 0,
+      "unchanged": 7,
+      "anchors": 7
+    },
+    {
+      "id": "citation-version-lineage",
+      "stage": "F",
+      "main_present": 1,
+      "candidate_present": 8,
+      "added": 7,
+      "changed": 0,
+      "unchanged": 1,
+      "anchors": 8
+    },
+    {
+      "id": "external-replication",
+      "stage": "F",
+      "main_present": 0,
+      "candidate_present": 3,
+      "added": 3,
+      "changed": 0,
+      "unchanged": 0,
+      "anchors": 3
+    },
+    {
+      "id": "later-evidence-holds",
+      "stage": "F",
+      "main_present": 0,
+      "candidate_present": 6,
+      "added": 6,
+      "changed": 0,
+      "unchanged": 0,
+      "anchors": 6
+    },
+    {
+      "id": "version-retest",
+      "stage": "F",
+      "main_present": 3,
+      "candidate_present": 9,
+      "added": 6,
+      "changed": 0,
+      "unchanged": 3,
+      "anchors": 9
+    },
+    {
+      "id": "assisted-study",
+      "stage": "G",
+      "main_present": 9,
+      "candidate_present": 9,
+      "added": 0,
+      "changed": 0,
+      "unchanged": 9,
+      "anchors": 9
+    },
+    {
+      "id": "hl7-structured-readiness",
+      "stage": "G",
+      "main_present": 7,
+      "candidate_present": 7,
+      "added": 0,
+      "changed": 0,
+      "unchanged": 7,
+      "anchors": 7
+    },
+    {
+      "id": "monitor-grant-recovery",
+      "stage": "G",
+      "main_present": 13,
+      "candidate_present": 13,
+      "added": 0,
+      "changed": 0,
+      "unchanged": 13,
+      "anchors": 13
+    },
+    {
+      "id": "monitoring-pipeline",
+      "stage": "G",
+      "main_present": 21,
+      "candidate_present": 22,
+      "added": 1,
+      "changed": 1,
+      "unchanged": 20,
+      "anchors": 22
+    },
+    {
+      "id": "prospective-shadow",
+      "stage": "G",
+      "main_present": 2,
+      "candidate_present": 10,
+      "added": 8,
+      "changed": 0,
+      "unchanged": 2,
+      "anchors": 10
+    },
+    {
+      "id": "signed-multisite-shadow",
+      "stage": "G",
+      "main_present": 0,
+      "candidate_present": 9,
+      "added": 9,
+      "changed": 0,
+      "unchanged": 0,
+      "anchors": 9
+    },
+    {
+      "id": "structured-feed",
+      "stage": "G",
+      "main_present": 3,
+      "candidate_present": 3,
+      "added": 0,
+      "changed": 0,
+      "unchanged": 3,
+      "anchors": 3
+    },
+    {
+      "id": "agent-interop",
+      "stage": "H",
+      "main_present": 11,
+      "candidate_present": 12,
+      "added": 1,
+      "changed": 2,
+      "unchanged": 9,
+      "anchors": 12
+    },
+    {
+      "id": "browser-and-identity",
+      "stage": "H",
+      "main_present": 8,
+      "candidate_present": 12,
+      "added": 4,
+      "changed": 2,
+      "unchanged": 6,
+      "anchors": 12
+    },
+    {
+      "id": "combined-acceptance",
+      "stage": "H",
+      "main_present": 4,
+      "candidate_present": 13,
+      "added": 9,
+      "changed": 0,
+      "unchanged": 4,
+      "anchors": 13
+    },
+    {
+      "id": "combined-recovery",
+      "stage": "H",
+      "main_present": 5,
+      "candidate_present": 8,
+      "added": 3,
+      "changed": 3,
+      "unchanged": 2,
+      "anchors": 8
+    },
+    {
+      "id": "hospital-launch-offline",
+      "stage": "H",
+      "main_present": 13,
+      "candidate_present": 13,
+      "added": 0,
+      "changed": 5,
+      "unchanged": 8,
+      "anchors": 13
+    },
+    {
+      "id": "research-execution",
+      "stage": "H",
+      "main_present": 6,
+      "candidate_present": 10,
+      "added": 4,
+      "changed": 0,
+      "unchanged": 6,
+      "anchors": 10
+    },
+    {
+      "id": "source-integration-receipts",
+      "stage": "H",
+      "main_present": 0,
+      "candidate_present": 11,
+      "added": 11,
+      "changed": 0,
+      "unchanged": 0,
+      "anchors": 11
+    },
+    {
+      "id": "storage-and-release",
+      "stage": "H",
+      "main_present": 10,
+      "candidate_present": 14,
+      "added": 4,
+      "changed": 3,
+      "unchanged": 7,
+      "anchors": 14
+    },
+    {
+      "id": "vendor-assessment-boundary",
+      "stage": "H",
+      "main_present": 11,
+      "candidate_present": 11,
+      "added": 0,
+      "changed": 0,
+      "unchanged": 11,
+      "anchors": 11
+    }
+  ],
+  "provider_projection_not_native_replay": true,
+  "clinical_validation": false,
+  "requirement_completeness_established": false,
+  "merge_authorized": false
+}

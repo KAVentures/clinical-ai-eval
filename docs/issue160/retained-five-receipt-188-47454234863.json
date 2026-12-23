@@ -1,0 +1,78 @@
+{
+  "schema": "issue160-188-partial-receipt-log-observation/1",
+  "workflow_run_id": 47454234863,
+  "workflow_job_id": 145466515156,
+  "workflow_head_sha": "be5ba7c4c13ffd9fdecec0025d8f4565263b636a",
+  "job_conclusion": "success",
+  "report_sha256": "435d405426da4b5c74e2db8b4cea5a9d6396fde0fc066f2bce5ac547f8017891",
+  "contract_log_review_sha256": "22f18cb8b331ac04bf7591c73bfb7b2da85d533d771d10c55988c54114812016",
+  "summary": {
+    "all_release_claims_complete_and_consistent": true,
+    "application_receipts_reconciled_count": 2,
+    "checkout_complete_tree_sha256": "0c3b894b150a6482d246ebec2bc638e1612173033d6de5c13e884e609e98d6e7",
+    "identity": {
+      "base_sha": "ddeef492d45fbdde9c625ad803105db2854bedf5",
+      "checkout_sha": "584969aa48e0d53f2f479d281f89ccb8ad3df6fd",
+      "checkout_tree_sha": "37ff5f76a93f6dd86b4631899f78bc466ab6a101",
+      "head_sha": "a103097cc0ffec8e3a445159d3d98b3cb4a0c273",
+      "pr_number": 188,
+      "repository": "KAVentures/clinical-ai-eval",
+      "repository_id": 1308943900,
+      "run_attempt": 1,
+      "run_id": 47424311256
+    },
+    "native_audit_sha256": "f5384f7238e0199be7a0d06b10b7615166256b8c4128e85809cb76086305c3e9",
+    "observed_release_claim_count": 6,
+    "original_full_ci_observation_blockers": [
+      "workflow_success_not_observed",
+      "required_job_success_not_observed:test (3.9)"
+    ],
+    "provider_scope_blocker_count": 1,
+    "reported_all_required_job_success": false,
+    "selected_archive_byte_count": 1148028,
+    "selected_archive_count": 5,
+    "selected_archive_pins_matched": true,
+    "selected_archives": {
+      "citation.zip": {
+        "archive_sha256": "f3edbd7fb984ec1783e7923ea0be18432ef5e64f50903886bca828b4a304365d",
+        "artifact_id": 15888664025
+      },
+      "original.zip": {
+        "archive_sha256": "05da56617ae8eb282556a52843b0363f0ad3c20942faa0f64cd69af126639dd0",
+        "artifact_id": 15890273682
+      },
+      "payload.zip": {
+        "archive_sha256": "9d8292c191ccfdd3d9932e591776f19cc6adbdaeafcdbba79c79ef34643ebdbc",
+        "artifact_id": 15889427597
+      },
+      "pytest-3.11.zip": {
+        "archive_sha256": "78bf1d7a5e45fe4bce77e4c0989a2520e36b19704953cf76d344d4f6155e5148",
+        "artifact_id": 15899442490
+      },
+      "pytest-3.12.zip": {
+        "archive_sha256": "6498023109e42d42cb37493fdf3336337487ee36802bdeaafceaa1e043bf6e25",
+        "artifact_id": 15903125968
+      }
+    },
+    "selected_partial_receipts_reconciled": true,
+    "selected_pytest_receipts_reconciled_count": 2,
+    "selected_receipt_review_blockers": [],
+    "unselected_archives": [
+      "pytest-3.9.zip"
+    ]
+  },
+  "focused_jobs": [
+    {
+      "job_id": 145466515350,
+      "python": "3.9",
+      "passed": 46,
+      "conclusion": "success"
+    },
+    {
+      "job_id": 145466515389,
+      "python": "3.12",
+      "passed": 46,
+      "conclusion": "success"
+    }
+  ]
+}

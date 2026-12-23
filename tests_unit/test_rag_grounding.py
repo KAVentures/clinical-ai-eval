@@ -53,6 +53,22 @@ class GroundingTests(unittest.TestCase):
         self.plan=g.freeze(spec(),nonce="a"*64,confirmed=True)
         self.docs=[traces(self.plan,cid) for cid in ("a","b")]
 
+    def test_offline_replay_rejects_numeric_authority_and_count_substitution(self):
+        changed=copy.deepcopy(self.plan)
+        changed["decision_grade"]=0
+        self.assertEqual(changed,self.plan)
+        with self.assertRaises(ValueError):
+            g.verify_plan(changed)
+        packet=g.review_packet(self.plan,self.docs,"doctor-a")
+        ev=g.package(self.plan,self.docs,{uid:ratings(packet) for uid in self.plan["spec"]["reviewers"]})
+        for field,value in (("decision_grade",0),("n_clusters",float(ev["n_clusters"]))):
+            changed=copy.deepcopy(ev)
+            changed[field]=value
+            self.assertEqual(changed,ev)
+            with self.assertRaises(ValueError):
+                g.verify(changed,ev["digest"])
+        self.assertTrue(g.verify(ev,ev["digest"])["expected_digest_matched"])
+
     def test_paired_controls_and_blind_packets(self):
         ex=g.exchange(self.plan,"a")
         self.assertEqual(len(ex["cases"]),2)
@@ -141,6 +157,45 @@ class BrowserGroundingTests(unittest.TestCase):
     post=fixtures.UnifiedAssessmentTests.post
     plan=fixtures.UnifiedAssessmentTests.plan
     freeze=fixtures.UnifiedAssessmentTests.freeze
+
+    def test_failed_trace_review_and_seal_writes_never_advance_lifecycle(self):
+        admin=self.actors["admin"]
+        operator=self.actors["operator"]
+        s=spec()
+        p=service.preview(self.root,admin,s)
+        ident=service.freeze(self.root,admin,s,p["approval"],confirmed=True)
+        with access.db(self.root) as db:
+            plan,_,_,_=service._get(db,ident)
+            db.execute("CREATE TRIGGER fixture_fault BEFORE INSERT ON rag_grounding_traces BEGIN SELECT RAISE(IGNORE); END")
+        with self.assertRaises(access.AccessDenied):
+            service.submit(self.root,operator,ident,traces(plan,"a"),confirmed=True)
+        with access.db(self.root) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM audit WHERE action=?",(service.TRACE,)).fetchone()[0],0)
+            db.execute("DROP TRIGGER fixture_fault")
+        for cid in ("a","b"):
+            service.submit(self.root,operator,ident,traces(plan,cid),confirmed=True)
+        reader=self.actors["doctor-a"]
+        packet=service.review_download(self.root,reader,ident,"packet")
+        with access.db(self.root) as db:
+            db.execute("CREATE TRIGGER fixture_fault AFTER INSERT ON rag_grounding_reviews BEGIN UPDATE rag_grounding_reviews SET digest='changed' WHERE study=NEW.study; END")
+        with self.assertRaises(access.AccessDenied):
+            service.review(self.root,reader,ident,ratings(packet),confirmed=True)
+        with access.db(self.root) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM rag_grounding_reviews").fetchone()[0],0)
+            db.execute("DROP TRIGGER fixture_fault")
+        for uid in ("doctor-a","doctor-b"):
+            packet=service.review_download(self.root,self.actors[uid],ident,"packet")
+            service.review(self.root,self.actors[uid],ident,ratings(packet),confirmed=True)
+        p=service.seal_preview(self.root,admin,ident)
+        with access.db(self.root) as db:
+            db.execute("CREATE TRIGGER fixture_fault BEFORE INSERT ON rag_grounding_seals BEGIN SELECT RAISE(IGNORE); END")
+        with self.assertRaises(access.AccessDenied):
+            service.seal(self.root,admin,ident,p["approval"],confirmed=True)
+        self.assertEqual(service.detail(self.root,operator,ident)["state"],"ready")
+        with access.db(self.root) as db:
+            db.execute("DROP TRIGGER fixture_fault")
+        service.seal(self.root,admin,ident,p["approval"],confirmed=True)
+        self.assertEqual(service.detail(self.root,operator,ident)["state"],"sealed")
 
     def test_browser_lifecycle_and_programme_link(self):
         s=spec()

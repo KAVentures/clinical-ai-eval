@@ -91,14 +91,23 @@ def launch_local(root):
                         '--comparison-root',paths['comparisons']])
 
 
-def launch_institution(root, origin, port):
+def launch_institution(root, origin, port, *, protected_source_root=None):
     paths=check(root,'institution')
     origin=https_origin(origin)
     require(type(port) is int and 1<=port<=65535)
+    # The protected root must also be separate from ALL local workbench
+    # storage, not merely the institutional child. Never auto-discover it,
+    # create it, read its objects, or accept it from a browser request.
+    options={}
+    if protected_source_root is not None:
+        projection=importlib.import_module('.oversight_source_projection',__package__)
+        source=projection.private_root(private(root),protected_source_root)
+        options['protected_source_root']=str(source)
     # Preserve the existing institutional gateway, account checks and HTTPS
-    # reverse-proxy requirements. Never proxy local workbench requests here.
+    # reverse-proxy requirements. The gateway independently checks custody.
+    # Never proxy local workbench requests here.
     module=importlib.import_module('.institution_web',__package__)
-    module.serve(paths[INSTITUTION],origin,port)
+    module.serve(paths[INSTITUTION],origin,port,**options)
     return 0
 
 
@@ -110,6 +119,7 @@ def main(argv=None):
         if name=='institution':
             p.add_argument('--origin',required=True,help='Exact approved HTTPS reverse-proxy origin')
             p.add_argument('--port',type=int,default=8767)
+            p.add_argument('--protected-source-root',help='Approved separate owner-only POSIX custody directory')
     a=parser.parse_args(argv)
     try:
         if a.command=='init-local':
@@ -117,7 +127,8 @@ def main(argv=None):
         if a.command=='doctor':
             print(json.dumps(diagnose(a.root),sort_keys=True)); return 0
         if a.command=='local': return launch_local(a.root)
-        return launch_institution(a.root,a.origin,a.port)
+        return launch_institution(a.root,a.origin,a.port,
+                                  protected_source_root=a.protected_source_root)
     except KeyboardInterrupt:
         return 0
     except (OSError,ValueError,TypeError,ImportError):

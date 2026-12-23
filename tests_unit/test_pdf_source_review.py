@@ -2,7 +2,9 @@
 import json
 import os
 import shutil
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from caeval import (buyer_agent as buyer, buyer_plan, pdf_source_review as pdf,
@@ -90,9 +92,23 @@ class PdfReviewTests(unittest.TestCase):
         with self.assertRaises(buyer.BuyerError):
             pdf.spans(pdf._material({"sha256":"a"*64},"1.0",["repeat repeat"]),[{"page":1,"quote":"repeat"}])
 
+    @unittest.skipUnless(os.name=="posix","POSIX extraction environment")
+    def test_symlinked_multi_call_extractor_keeps_its_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            box=Path(tmp)/"box"
+            box.write_text('#!/bin/sh\ncase "$0" in */pdftotext) ;; *) exit 127;; esac\n'
+                           'if [ "$1" = -v ]; then echo "pdftotext version 1.2.3" >&2; else printf "page\\f"; fi\n')
+            box.chmod(0o700)
+            link=Path(tmp)/"pdftotext"
+            link.symlink_to(box)
+            with patch.object(pdf.shutil,"which",return_value=str(link)):
+                self.assertEqual(pdf._extract(b"%PDF-"),("1.2.3",["page"]))
+
     @unittest.skipUnless(os.name=="posix" and shutil.which("pdftotext"),"approved local Poppler executable not installed")
     def test_real_local_parser_on_tiny_synthetic_pdf(self):
-        record=self.fixture(synthetic_pdf())
+        self.fixture(synthetic_pdf())
+        # Use the stored evidence row, as production callers do.
+        record=review._record(self.root,self.eid)[1]
         result=pdf.stage(self.root,self.eid,services_stopped=True,confirmed=True)
         self.assertEqual(result["pages"],2)
         self.assertTrue(all("Repeated fictional statement." in p["text"] for p in pdf.load(self.root,record)["pages"]))

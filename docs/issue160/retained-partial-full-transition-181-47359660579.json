@@ -1,0 +1,278 @@
+{
+  "schema": "issue160-partial-full-receipt-transition/1",
+  "payload": {
+    "all_complete_archive_ids_and_byte_pins_matched": true,
+    "all_earlier_selected_archive_commitments_preserved": true,
+    "application_receipts": [
+      {
+        "exact_earlier_receipt_preserved": true,
+        "profile": "core",
+        "receipt_sha256": "9c14da0116ed29dbb6b374b5637c35fcb3a23604d5a859213ca338a36daa2840"
+      },
+      {
+        "exact_earlier_receipt_preserved": true,
+        "profile": "signing",
+        "receipt_sha256": "2f7ff1f80617235c096ef765379bba6b7cbd3d07bc200403c7dc0be29f975884"
+      }
+    ],
+    "artifact_bytes_independently_verified": false,
+    "blob_contents_independently_read": false,
+    "candidate_code_executed": false,
+    "checkout_complete_tree_sha256": "c8f7d5d2d61ff6ea4bb66e43bbef872e3477d5b151a5846a026c27d35fe0efc9",
+    "clinical_qualification_established": false,
+    "clinical_validation": false,
+    "closed_requirement_count": 0,
+    "commit_to_tree_association_authenticated": false,
+    "complete_original_archive_scope_replayed": false,
+    "complete_selected_native_transition_observed": true,
+    "complete_test_coverage_established": false,
+    "current_collection_sha256": "beb2bbf98a7e3f8d33eae291a839879d573d225761e9b519f48c11bebe2fd344",
+    "current_full_plan_sha256": "060ef2357207a09091be43f9fa65daa3667e61479412046a759d0848d331151c",
+    "current_full_report_sha256": "5dda7093480e7de085176c61888838f9a08db24ad8ffd1d9e1db47750f135c10",
+    "current_native_receipt_blockers": [],
+    "current_provider_scope_blocker_count": 3,
+    "current_provider_scope_blockers_remain": true,
+    "current_reported_all_required_job_success": true,
+    "current_selected_archive_count": 6,
+    "deployment_authorized": false,
+    "execution_independently_reproduced": false,
+    "external_review_verified": false,
+    "full_ci_accepted": false,
+    "full_ci_independently_executed": false,
+    "full_ci_independently_reproduced": false,
+    "full_integration_tests_verified": false,
+    "full_original_receipt_review_completed": false,
+    "full_repository_ci_independently_replayed": false,
+    "full_repository_ci_independently_reproduced": false,
+    "git_commit_ancestry_verified": false,
+    "github_export_authenticity_established": false,
+    "gitlink_contents_independently_read": false,
+    "historical_ci_transferred": false,
+    "historical_release_approval_transferred": false,
+    "identity": {
+      "base_sha": "ddeef492d45fbdde9c625ad803105db2854bedf5",
+      "checkout_sha": "953cf69b7b109a80747b7bf9040bab9f0120851e",
+      "checkout_tree_sha": "732d68197b2e6740b716a4acb63844b30553f598",
+      "head_sha": "64fb0bf04351b2866a38e3362308f2abb1ba50a8",
+      "pr_number": 181,
+      "repository": "KAVentures/clinical-ai-eval",
+      "repository_id": 1308943900,
+      "run_attempt": 1,
+      "run_id": 47311132909
+    },
+    "independent_clinical_review_completed": false,
+    "independent_installed_bytes_replayed": false,
+    "independent_release_approval_established": false,
+    "independent_review_completed": false,
+    "independent_review_required": true,
+    "independent_source_bytes_replayed": false,
+    "installed_files_authenticity_established": false,
+    "installed_runtime_integrity_verified": false,
+    "limitations": [
+      "Earlier minimized native partial receipt envelope is independently pinned; its original raw collection is not replayed.",
+      "Current complete six-archive native review is independently replayed against original Git history and current private collection.",
+      "All earlier selected artifact IDs and byte digests must match the independently retained complete artifact roster.",
+      "All selected original application and pytest receipt commitments and source denominators remain exact.",
+      "Previously unselected receipt observations are distinct from earlier absent or zero-test observations.",
+      "Full workflow status, receipt integrity and provider scope blockers are distinct; a provider blocker count change is not resolution evidence.",
+      "Original release identity claims, wheelhouse, independent clinical/security review and merge authorization remain separate."
+    ],
+    "merge_authorized": false,
+    "native_archive_contents_verified": false,
+    "native_audit_sha256": "354ca4e316173c1834644560c4d8b7e8c5c3e16f04620e078c4fe8786f0d2f53",
+    "native_combined_observation_replayed": false,
+    "native_git_source_audit_replayed": false,
+    "newly_selected_archive_count": 1,
+    "original_runner_authenticity_established": false,
+    "original_wheel_bytes_independently_read": false,
+    "original_wheelhouse_bytes_replayed": false,
+    "plan_sha256": "f0d308c64bca16ac964af42b2d7824e39a0fc3987365ef50beb65ebfa5a7aeeb",
+    "preserved_archive_count": 5,
+    "previous_collection_sha256": "1db4dbee24348d7fb18dbc5a88c526662b45f66cae00502f996379f64fa8ac14",
+    "previous_full_ci_blockers": [
+      "workflow_success_not_observed",
+      "required_job_success_not_observed:test (3.9)"
+    ],
+    "previous_provider_scope_blocker_count": 3,
+    "previous_reported_all_required_job_success": false,
+    "prior_raw_collection_replayed": false,
+    "prior_report_sha256": "67dabd42511ac772d0f242af46086734ac0339545d69fdffc7c51e7be9a74e79",
+    "prior_selected_archive_count": 5,
+    "private_custody_required": true,
+    "production_approved": false,
+    "provider_authenticity_established": false,
+    "provider_authenticity_independently_established": false,
+    "provider_exports_authenticated": false,
+    "provider_listing_atomicity_established": false,
+    "provider_listing_completeness_established": false,
+    "provider_pagination_completeness_established": false,
+    "provider_scope_count_delta_not_resolution": true,
+    "provider_scope_resolution_established": false,
+    "pytest_receipts": [
+      {
+        "current_archive_sha256": "3f2ed85f2acc5d9f7d4aec3756aa6af1a6fd3327b56f8435eeeae28a78e2e4d8",
+        "current_event_kind_outcome_counts": {
+          "call": {
+            "error": 0,
+            "failed": 0,
+            "passed": 13261,
+            "skipped": 75
+          },
+          "collection": {
+            "error": 0,
+            "failed": 0,
+            "passed": 0,
+            "skipped": 0
+          },
+          "setup": {
+            "error": 0,
+            "failed": 0,
+            "passed": 0,
+            "skipped": 2
+          },
+          "subtest": {
+            "error": 0,
+            "failed": 0,
+            "passed": 0,
+            "skipped": 0
+          },
+          "teardown": {
+            "error": 0,
+            "failed": 0,
+            "passed": 0,
+            "skipped": 0
+          }
+        },
+        "current_job_success_observed": true,
+        "current_outcome_counts": {
+          "error": 0,
+          "failed": 0,
+          "passed": 13261,
+          "skipped": 77
+        },
+        "current_receipt_sha256": "27fd197152e792d16db03b0cd2a4350316f6bff14a0f8b4c62359b83c86a8d75",
+        "current_reported_case_count": 13338,
+        "previous_job_success_observed": false,
+        "previous_reported_case_count": null,
+        "previously_selected": false,
+        "python_version": "3.9",
+        "state": "newly_selected_receipt_reconciled"
+      },
+      {
+        "current_archive_sha256": "b7c2d0a699fc2d3bba82482801db803a96e1100af767727dfccbdc8abafcbc1b",
+        "current_event_kind_outcome_counts": {
+          "call": {
+            "error": 0,
+            "failed": 0,
+            "passed": 13263,
+            "skipped": 75
+          },
+          "collection": {
+            "error": 0,
+            "failed": 0,
+            "passed": 0,
+            "skipped": 0
+          },
+          "setup": {
+            "error": 0,
+            "failed": 0,
+            "passed": 0,
+            "skipped": 0
+          },
+          "subtest": {
+            "error": 0,
+            "failed": 0,
+            "passed": 148,
+            "skipped": 0
+          },
+          "teardown": {
+            "error": 0,
+            "failed": 0,
+            "passed": 0,
+            "skipped": 0
+          }
+        },
+        "current_job_success_observed": true,
+        "current_outcome_counts": {
+          "error": 0,
+          "failed": 0,
+          "passed": 13411,
+          "skipped": 75
+        },
+        "current_receipt_sha256": "2b652c49d9fca70531781c5f9863b53bb2760e1fc76597df8c23dcf581dcafa6",
+        "current_reported_case_count": 13486,
+        "previous_job_success_observed": true,
+        "previous_reported_case_count": 13486,
+        "previously_selected": true,
+        "python_version": "3.11",
+        "state": "earlier_selected_receipt_preserved"
+      },
+      {
+        "current_archive_sha256": "69d35ae8a9fa5f3295feb04325688da753d2603d4e443a9a6ad6f1044810fb72",
+        "current_event_kind_outcome_counts": {
+          "call": {
+            "error": 0,
+            "failed": 0,
+            "passed": 13263,
+            "skipped": 75
+          },
+          "collection": {
+            "error": 0,
+            "failed": 0,
+            "passed": 0,
+            "skipped": 0
+          },
+          "setup": {
+            "error": 0,
+            "failed": 0,
+            "passed": 0,
+            "skipped": 0
+          },
+          "subtest": {
+            "error": 0,
+            "failed": 0,
+            "passed": 148,
+            "skipped": 0
+          },
+          "teardown": {
+            "error": 0,
+            "failed": 0,
+            "passed": 0,
+            "skipped": 0
+          }
+        },
+        "current_job_success_observed": true,
+        "current_outcome_counts": {
+          "error": 0,
+          "failed": 0,
+          "passed": 13411,
+          "skipped": 75
+        },
+        "current_receipt_sha256": "0c91d526279f7f8035387c3fa759ef5d0cf117dee5e7071d7339d31831823f17",
+        "current_reported_case_count": 13486,
+        "previous_job_success_observed": true,
+        "previous_reported_case_count": 13486,
+        "previously_selected": true,
+        "python_version": "3.12",
+        "state": "earlier_selected_receipt_preserved"
+      }
+    ],
+    "raw_junit_independently_replayed": false,
+    "release_identity_attested": false,
+    "release_ids_independently_approved": false,
+    "release_ids_independently_approved_by_software": false,
+    "release_ids_inferred_as_approval": false,
+    "requirements_closed": false,
+    "runner_identity_independently_attested": false,
+    "semantic_equivalence_established": false,
+    "semantic_source_preservation_established": false,
+    "software_supply_chain_safety_established": false,
+    "source_blob_contents_verified": false,
+    "supersession_authorized": false,
+    "transition_blockers": [],
+    "unselected_archive_receipts_replayed": false,
+    "wheelhouse_bytes_independently_reproduced": false,
+    "workflow_semantics_independently_reviewed": false
+  },
+  "sha256": "1832534b25734fe437dec3789f66ea5b0e1258b1b03cb91021127dbd66964f7f"
+}

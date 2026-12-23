@@ -4,7 +4,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import decision_assessment as audit, formal_review as formal
+from . import buyer_agent as buyer, decision_assessment as audit, formal_review as formal
 
 
 def main(argv=None):
@@ -44,6 +44,9 @@ def main(argv=None):
         formal._publish_once(Path(args.out),doc)
         print(json.dumps(result,indent=2))
         return 0
+    except buyer.BuyerError as error:
+        print("Decision assessment refused: "+str(error),file=sys.stderr)
+        return 1
     except (OSError,ValueError,RuntimeError,TypeError,KeyError,AttributeError):
         print("Decision assessment refused; verify exact plan, reference and response inventory.",file=sys.stderr)
         return 1

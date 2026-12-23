@@ -92,6 +92,15 @@ installed CLI. It does not establish integrity of every installed executable
 byte; keep installed directories immutable and use institutional artifact
 verification or reinstall from approved wheels when uncertain.
 
+For a separate stopped-release, non-executing comparison of the selected
+application source blobs, approved application and dependency wheel payloads,
+and stable installed site-package files, see
+[Issue #160 release payload verification](ISSUE160_RELEASE_PAYLOAD.md).
+This comparison does not verify bootstrap binaries, generated entry-point
+scripts, installer-rewritten metadata, cached bytecode, concurrent filesystem
+integrity, or publisher authenticity. It is not a substitute for trusted
+installation, security review, or deployment authorization.
+
 Before switching versions, stop the browser, schedulers, brokers and all
 evaluation/collection workers. Resolve running jobs. Create and verify a
 stopped-service backup using the approved version's recovery procedure.

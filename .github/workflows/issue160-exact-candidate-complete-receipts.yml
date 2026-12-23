@@ -1,0 +1,162 @@
+name: Issue 160 exact candidate complete receipts
+on:
+  push:
+    branches: [integration/issue-160-exact-review-dossier-188]
+    paths:
+      - .github/workflows/issue160-exact-candidate-complete-receipts.yml
+      - tools/issue160_exact_contract_observations.py
+      - tests_unit/test_issue160_exact_contract_observations.py
+      - docs/issue160/frozen-complete-receipts-188.json
+      - docs/issue160/retained-complete-suite-log-188-47424311256.json
+      - docs/issue160/retained-dossier-188-47454234921.json
+      - docs/issue160/retained-five-receipt-188-47454234863.json
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+concurrency:
+  group: issue160-exact-candidate-complete-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  focused:
+    if: github.ref == 'refs/heads/integration/issue-160-exact-review-dossier-188'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -e ".[dev]"
+      - run: python -m pytest -q tests_unit/test_issue160_exact_contract_observations.py tests_unit/test_issue160_native_historical_receipt_review.py
+  receipts:
+    if: github.ref == 'refs/heads/integration/issue-160-exact-review-dossier-188'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: review-tooling
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 584969aa48e0d53f2f479d281f89ccb8ad3df6fd
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install existing review tooling
+        working-directory: review-tooling
+        run: python -m pip install -e ".[dev]"
+      - name: Replay all six independently pinned original archives
+        working-directory: review-tooling
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          dest="$(mktemp -d "$RUNNER_TEMP/issue160-188-complete.XXXXXXXX")"
+          trap 'rm -rf "$dest"' EXIT
+          test "$(git -C ../candidate rev-parse HEAD)" = "584969aa48e0d53f2f479d281f89ccb8ad3df6fd"
+          test "$(git hash-object docs/issue160/frozen-main-consolidation-181-187.json)" = "a18f549376207140aad0fc6e1f5f00a350e3f822"
+          test "$(git hash-object docs/issue160/frozen-partial-receipts-188-five.json)" = "4c8d5c03b42d6e47c4d589f0a2ea93840d358d11"
+          test "$(git hash-object docs/issue160/frozen-complete-receipts-188.json)" = "3581c66230dc4f188baf24d4e479d56586294a4c"
+          test "$(git hash-object docs/issue160/retained-complete-suite-log-188-47424311256.json)" = "beef4d34e698f3203abfc5e8516c7af57d34990f"
+          test "$(git hash-object docs/issue160/retained-dossier-188-47454234921.json)" = "185ac0fad651a267c5edae1946a6d8733f8e933d"
+          test "$(git hash-object docs/issue160/retained-five-receipt-188-47454234863.json)" = "5e40d7cd8e66b9b5926e4a90845e7ad658b4e36d"
+          python -B - "$dest" <<'PY'
+          import sys
+          from pathlib import Path
+          from tools import issue160_exact_contract_observations as review
+          from tools import issue160_integration_gate as gate
+          base = Path("docs/issue160")
+          root = Path(sys.argv[1])
+          value = gate.read_json(base / "frozen-complete-receipts-188.json")
+          scope = gate.read_json(base / "frozen-main-consolidation-181-187.json")
+          prior = gate.read_json(base / "frozen-partial-receipts-188-five.json")
+          p = review.normalize_complete_scope(value, scope, prior)
+          assert p["ci_plan"]["identity"]["run_id"] == 47424311256
+          assert p["ci_plan"]["identity"]["run_attempt"] == 1
+          assert p["native_audit_sha256"] == "f5384f7238e0199be7a0d06b10b7615166256b8c4128e85809cb76086305c3e9"
+          assert p["newly_selected_archives"] == ["pytest-3.9.zip"]
+          assert len(p["selected_archives"]) == 6
+          gate.write_json(root / "ci.json", p["ci_plan"])
+          gate.write_json(root / "roster.json", p["roster"])
+          gate.write_json(root / "archive-pins.json",
+                          {k: v["archive_sha256"] for k, v in p["selected_archives"].items()})
+          (root / "ci.pin").write_text(p["ci_plan_sha256"])
+          (root / "roster.pin").write_text(p["source_roster_sha256"])
+          PY
+          collection_pin="$(python -B -m tools.issue160_private_provider_collection collect \
+            --ci-plan "$dest/ci.json" --ci-plan-sha256 "$(cat "$dest/ci.pin")" \
+            --roster "$dest/roster.json" --roster-sha256 "$(cat "$dest/roster.pin")" \
+            --directory "$dest/collection" --download-artifacts --confirm-private-custody --confirm-network-get)"
+          unset GH_TOKEN
+          plan_pin="$(python -B -m tools.issue160_native_historical_receipt_review freeze \
+            --collection-sha256 "$collection_pin" --core-ci-plan-sha256 "$(cat "$dest/ci.pin")" \
+            --source-roster-sha256 "$(cat "$dest/roster.pin")" \
+            --native-audit-sha256 f5384f7238e0199be7a0d06b10b7615166256b8c4128e85809cb76086305c3e9 \
+            --archive-pins "$dest/archive-pins.json" --confirm-private-custody --output "$dest/plan.json")"
+          common=(--plan "$dest/plan.json" --plan-sha256 "$plan_pin" --repository ../candidate
+                  --collection "$dest/collection" --ci-plan "$dest/ci.json" --roster "$dest/roster.json"
+                  --confirm-private-custody)
+          pin="$(python -B -m tools.issue160_native_historical_receipt_review capture "${common[@]}" --output "$dest/report.json")"
+          python -B - "$dest" "$pin" "$collection_pin" <<'PY'
+          import sys
+          from pathlib import Path
+          from tools import issue160_exact_contract_observations as review
+          from tools import issue160_integration_gate as gate
+          from tools import issue160_native_historical_receipt_review as historical
+          from tools import issue160_release_pin_reconciliation as pins
+          root = Path(sys.argv[1])
+          base = Path("docs/issue160")
+          value = gate.read_json(base / "frozen-complete-receipts-188.json")
+          scope = gate.read_json(base / "frozen-main-consolidation-181-187.json")
+          prior = gate.read_json(base / "frozen-partial-receipts-188-five.json")
+          report = gate.read_json(root / "report.json")
+          plan = gate.read_json(root / "plan.json")
+          # The helper reuses the canonical historical receipt verifier
+          # and exact original archive ID/byte checks. It is not a replay
+          # of the earlier private collection, whose raw bytes were deleted.
+          p = review.verify_complete_receipts("../candidate", root / "collection",
+                   plan, report, sys.argv[2], value, scope, prior, authorized=True)
+          assert all(p[k] is False for k in historical.FLAGS)
+          assert p["receipt_review_blockers"] == []
+          assert p["reported_all_required_job_success"] is True
+          assert p["original_archive_count"] == 6
+          assert p["application_receipts_reconciled_count"] == 2
+          assert p["pytest_receipts_reconciled_count"] == 3
+          normalized = review.normalize_complete_scope(value, scope, prior)
+          _, retained, _, _, stable = pins._retained(root / "collection", sys.argv[3],
+                  normalized["ci_plan"], normalized["ci_plan_sha256"], normalized["roster"],
+                  normalized["source_roster_sha256"])
+          assert stable is True
+          blockers = retained["provider_scope_blockers"]
+          assert len(blockers) == p["provider_scope_blocker_count"]
+          keys = ("identity", "native_audit_sha256", "checkout_complete_tree_sha256",
+                  "original_archive_count", "original_archive_byte_count",
+                  "all_independent_archive_pins_matched", "observed_release_claim_count",
+                  "all_release_claims_complete_and_consistent", "application_receipts_reconciled_count",
+                  "pytest_receipts_reconciled_count", "reported_all_required_job_success",
+                  "provider_scope_blocker_count", "receipt_review_blockers",
+                  "all_selected_native_receipts_reconciled", "tracked_test_path_count")
+          summary = {k: p[k] for k in keys}
+          summary["provider_scope_blockers"] = blockers
+          summary["selected_archives"] = normalized["selected_archives"]
+          summary["pytest_receipts"] = [{k: row[k] for k in (
+                  "python_version", "receipt_sha256", "archive_sha256", "reported_job_success",
+                  "tree_and_path_roster_match", "reported_case_count", "reported_outcome_counts",
+                  "event_kind_outcome_counts", "report_format")}
+                  for row in p["pytest_receipts"]]
+          print("ISSUE160_188_COMPLETE_RECEIPT_SHA256=" + report["sha256"])
+          print("ISSUE160_188_COMPLETE_RECEIPT_SUMMARY=" + gate.canonical(summary).decode("ascii"))
+          PY

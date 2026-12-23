@@ -1,0 +1,43 @@
+name: Issue 160 release identity and wheelhouse preflight
+on:
+  push:
+    branches:
+      - integration/issue-160-release-pin-reconciliation
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: issue160-release-pin-reconciliation-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  focused:
+    if: github.ref == 'refs/heads/integration/issue-160-release-pin-reconciliation'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install existing development dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+      - name: Compile release reconciliation and wheelhouse review
+        run: |
+          python -m compileall -q \
+            tools/issue160_release_pin_reconciliation.py \
+            tools/issue160_native_wheelhouse_review.py
+      - name: Native receipt, approved wheel and complete operator-chain regressions
+        run: |
+          python -m pytest -q \
+            tests_unit/test_issue160_release_pin_reconciliation.py \
+            tests_unit/test_issue160_native_wheelhouse_review.py \
+            tests_unit/test_issue160_native_operator_chain.py
+      # No network provider requests, real credentials or private artifacts.

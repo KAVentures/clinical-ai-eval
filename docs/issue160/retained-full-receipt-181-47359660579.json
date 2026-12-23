@@ -1,0 +1,371 @@
+{
+  "schema": "issue160-native-historical-receipt-review/1",
+  "payload": {
+    "all_independent_archive_pins_matched": true,
+    "all_release_claims_complete_and_consistent": true,
+    "all_selected_native_receipts_reconciled": true,
+    "application_receipts": [
+      {
+        "profile": "core",
+        "receipt_available": true,
+        "receipt_sha256": "9c14da0116ed29dbb6b374b5637c35fcb3a23604d5a859213ca338a36daa2840",
+        "reported_installed_payload_matches": true,
+        "reported_source_payload_matches": true,
+        "source_path_count": 544,
+        "source_roster_matches_pinned_tree": true,
+        "source_roster_sha256": "626df3016004729046b972bb1237ab5435eab36c969a60c81d77677b58b94492"
+      },
+      {
+        "profile": "signing",
+        "receipt_available": true,
+        "receipt_sha256": "2f7ff1f80617235c096ef765379bba6b7cbd3d07bc200403c7dc0be29f975884",
+        "reported_installed_payload_matches": true,
+        "reported_source_payload_matches": true,
+        "source_path_count": 544,
+        "source_roster_matches_pinned_tree": true,
+        "source_roster_sha256": "626df3016004729046b972bb1237ab5435eab36c969a60c81d77677b58b94492"
+      }
+    ],
+    "application_receipts_reconciled_count": 2,
+    "application_source_path_count": 544,
+    "application_source_roster_sha256": "626df3016004729046b972bb1237ab5435eab36c969a60c81d77677b58b94492",
+    "artifact_bytes_independently_verified": false,
+    "blob_contents_independently_read": false,
+    "candidate_code_executed": false,
+    "checkout_complete_tree_sha256": "c8f7d5d2d61ff6ea4bb66e43bbef872e3477d5b151a5846a026c27d35fe0efc9",
+    "checkout_leaf_path_count": 1394,
+    "clinical_qualification_established": false,
+    "clinical_validation": false,
+    "closed_requirement_count": 0,
+    "collection_sha256": "beb2bbf98a7e3f8d33eae291a839879d573d225761e9b519f48c11bebe2fd344",
+    "commit_to_tree_association_authenticated": false,
+    "complete_test_coverage_established": false,
+    "deployment_authorized": false,
+    "execution_independently_reproduced": false,
+    "external_review_verified": false,
+    "full_ci_independently_executed": false,
+    "full_integration_tests_verified": false,
+    "full_repository_ci_independently_replayed": false,
+    "full_repository_ci_independently_reproduced": false,
+    "git_commit_ancestry_verified": false,
+    "github_export_authenticity_established": false,
+    "gitlink_contents_independently_read": false,
+    "historical_ci_transferred": false,
+    "historical_release_approval_transferred": false,
+    "identity": {
+      "base_sha": "ddeef492d45fbdde9c625ad803105db2854bedf5",
+      "checkout_sha": "953cf69b7b109a80747b7bf9040bab9f0120851e",
+      "checkout_tree_sha": "732d68197b2e6740b716a4acb63844b30553f598",
+      "head_sha": "64fb0bf04351b2866a38e3362308f2abb1ba50a8",
+      "pr_number": 181,
+      "repository": "KAVentures/clinical-ai-eval",
+      "repository_id": 1308943900,
+      "run_attempt": 1,
+      "run_id": 47311132909
+    },
+    "independent_archive_sha256": {
+      "citation.zip": "30ae47554047baff02c7d03d264b71b6cef86923cc67f953efca500d94038daa",
+      "original.zip": "35e3037a3b3f3621b9a11bd10ca9349ec3e6d0c1a6d8f873d44e529a56acb998",
+      "payload.zip": "14db2760015980038d75a79f73a150c6db04e8ac81495528bfb58836ea53535d",
+      "pytest-3.11.zip": "b7c2d0a699fc2d3bba82482801db803a96e1100af767727dfccbdc8abafcbc1b",
+      "pytest-3.12.zip": "69d35ae8a9fa5f3295feb04325688da753d2603d4e443a9a6ad6f1044810fb72",
+      "pytest-3.9.zip": "3f2ed85f2acc5d9f7d4aec3756aa6af1a6fd3327b56f8435eeeae28a78e2e4d8"
+    },
+    "independent_clinical_review_completed": false,
+    "independent_installed_bytes_replayed": false,
+    "independent_release_approval_established": false,
+    "independent_release_approval_required_separately": true,
+    "independent_review_required": true,
+    "independent_source_bytes_replayed": false,
+    "installed_files_authenticity_established": false,
+    "installed_runtime_integrity_verified": false,
+    "limitations": [
+      "The canonical original private collection replays and all six independently retained archive byte commitments match.",
+      "Exact native merge parent and tree associations and the independently pinned source audit reproduce.",
+      "The canonical native installed/citation/payload parsers validate the observed release identity claims.",
+      "Original release identity claims are not independently approved release IDs, and no canonical release plan is exported.",
+      "The native application and minimized pytest source associations reproduce on exact original Git objects.",
+      "Provider scope blockers, unavailable or unsuccessful execution observations remain distinct from receipt integrity.",
+      "No original wheelhouse, original runner, raw JUnit execution, semantic review, clinical qualification or merge approval is established."
+    ],
+    "merge_authorized": false,
+    "native_archive_contents_verified": false,
+    "native_audit_sha256": "354ca4e316173c1834644560c4d8b7e8c5c3e16f04620e078c4fe8786f0d2f53",
+    "native_combined_observation_replayed": false,
+    "native_git_source_audit_replayed": false,
+    "native_merge_identity": {
+      "commit": "953cf69b7b109a80747b7bf9040bab9f0120851e",
+      "parents": [
+        "ddeef492d45fbdde9c625ad803105db2854bedf5",
+        "64fb0bf04351b2866a38e3362308f2abb1ba50a8"
+      ],
+      "tree": "732d68197b2e6740b716a4acb63844b30553f598"
+    },
+    "native_release_claim_observation_sha256": "dfab63223dc688a8bca1c8fe142bc905e08c1197d5fd8a46bdc3a1505b207c39",
+    "observed_release_claim_count": 6,
+    "original_archive_byte_count": 1154780,
+    "original_archive_count": 6,
+    "original_collection_replayed": true,
+    "original_runner_authenticity_established": false,
+    "original_wheel_bytes_independently_read": false,
+    "original_wheelhouse_bytes_replayed": false,
+    "plan_sha256": "060ef2357207a09091be43f9fa65daa3667e61479412046a759d0848d331151c",
+    "private_custody_required": true,
+    "production_approved": false,
+    "provider_authenticity_established": false,
+    "provider_authenticity_independently_established": false,
+    "provider_exports_authenticated": false,
+    "provider_listing_atomicity_established": false,
+    "provider_listing_completeness_established": false,
+    "provider_pagination_completeness_established": false,
+    "provider_scope_blocker_count": 3,
+    "provider_scope_blockers_remain": true,
+    "pytest_receipts": [
+      {
+        "archive_available": true,
+        "archive_sha256": "3f2ed85f2acc5d9f7d4aec3756aa6af1a6fd3327b56f8435eeeae28a78e2e4d8",
+        "artifact_metadata_available": true,
+        "event_kind_outcome_counts": {
+          "call": {
+            "error": 0,
+            "failed": 0,
+            "passed": 13261,
+            "skipped": 75
+          },
+          "collection": {
+            "error": 0,
+            "failed": 0,
+            "passed": 0,
+            "skipped": 0
+          },
+          "setup": {
+            "error": 0,
+            "failed": 0,
+            "passed": 0,
+            "skipped": 2
+          },
+          "subtest": {
+            "error": 0,
+            "failed": 0,
+            "passed": 0,
+            "skipped": 0
+          },
+          "teardown": {
+            "error": 0,
+            "failed": 0,
+            "passed": 0,
+            "skipped": 0
+          }
+        },
+        "job_name": "test (3.9)",
+        "native_step_observations": [
+          {
+            "conclusion": "success",
+            "name": "Run the full self-test suite",
+            "number": 5,
+            "status": "completed"
+          },
+          {
+            "conclusion": "success",
+            "name": "Retain minimized pytest evidence",
+            "number": 6,
+            "status": "completed"
+          },
+          {
+            "conclusion": "success",
+            "name": "Upload minimized pytest evidence",
+            "number": 7,
+            "status": "completed"
+          }
+        ],
+        "python_version": "3.9",
+        "receipt_sha256": "27fd197152e792d16db03b0cd2a4350316f6bff14a0f8b4c62359b83c86a8d75",
+        "report_format": "pytest_outcome_events_v1",
+        "reported_case_count": 13338,
+        "reported_job_success": true,
+        "reported_outcome_counts": {
+          "error": 0,
+          "failed": 0,
+          "passed": 13261,
+          "skipped": 77
+        },
+        "selected_test_paths_with_reported_cases": 464,
+        "selected_test_paths_without_reported_cases": 1,
+        "test_execution_independently_verified": false,
+        "tree_and_path_roster_match": true
+      },
+      {
+        "archive_available": true,
+        "archive_sha256": "b7c2d0a699fc2d3bba82482801db803a96e1100af767727dfccbdc8abafcbc1b",
+        "artifact_metadata_available": true,
+        "event_kind_outcome_counts": {
+          "call": {
+            "error": 0,
+            "failed": 0,
+            "passed": 13263,
+            "skipped": 75
+          },
+          "collection": {
+            "error": 0,
+            "failed": 0,
+            "passed": 0,
+            "skipped": 0
+          },
+          "setup": {
+            "error": 0,
+            "failed": 0,
+            "passed": 0,
+            "skipped": 0
+          },
+          "subtest": {
+            "error": 0,
+            "failed": 0,
+            "passed": 148,
+            "skipped": 0
+          },
+          "teardown": {
+            "error": 0,
+            "failed": 0,
+            "passed": 0,
+            "skipped": 0
+          }
+        },
+        "job_name": "test (3.11)",
+        "native_step_observations": [
+          {
+            "conclusion": "success",
+            "name": "Run the full self-test suite",
+            "number": 5,
+            "status": "completed"
+          },
+          {
+            "conclusion": "success",
+            "name": "Retain minimized pytest evidence",
+            "number": 6,
+            "status": "completed"
+          },
+          {
+            "conclusion": "success",
+            "name": "Upload minimized pytest evidence",
+            "number": 7,
+            "status": "completed"
+          }
+        ],
+        "python_version": "3.11",
+        "receipt_sha256": "2b652c49d9fca70531781c5f9863b53bb2760e1fc76597df8c23dcf581dcafa6",
+        "report_format": "pytest_outcome_events_v1",
+        "reported_case_count": 13486,
+        "reported_job_success": true,
+        "reported_outcome_counts": {
+          "error": 0,
+          "failed": 0,
+          "passed": 13411,
+          "skipped": 75
+        },
+        "selected_test_paths_with_reported_cases": 464,
+        "selected_test_paths_without_reported_cases": 1,
+        "test_execution_independently_verified": false,
+        "tree_and_path_roster_match": true
+      },
+      {
+        "archive_available": true,
+        "archive_sha256": "69d35ae8a9fa5f3295feb04325688da753d2603d4e443a9a6ad6f1044810fb72",
+        "artifact_metadata_available": true,
+        "event_kind_outcome_counts": {
+          "call": {
+            "error": 0,
+            "failed": 0,
+            "passed": 13263,
+            "skipped": 75
+          },
+          "collection": {
+            "error": 0,
+            "failed": 0,
+            "passed": 0,
+            "skipped": 0
+          },
+          "setup": {
+            "error": 0,
+            "failed": 0,
+            "passed": 0,
+            "skipped": 0
+          },
+          "subtest": {
+            "error": 0,
+            "failed": 0,
+            "passed": 148,
+            "skipped": 0
+          },
+          "teardown": {
+            "error": 0,
+            "failed": 0,
+            "passed": 0,
+            "skipped": 0
+          }
+        },
+        "job_name": "test (3.12)",
+        "native_step_observations": [
+          {
+            "conclusion": "success",
+            "name": "Run the full self-test suite",
+            "number": 5,
+            "status": "completed"
+          },
+          {
+            "conclusion": "success",
+            "name": "Retain minimized pytest evidence",
+            "number": 6,
+            "status": "completed"
+          },
+          {
+            "conclusion": "success",
+            "name": "Upload minimized pytest evidence",
+            "number": 7,
+            "status": "completed"
+          }
+        ],
+        "python_version": "3.12",
+        "receipt_sha256": "0c91d526279f7f8035387c3fa759ef5d0cf117dee5e7071d7339d31831823f17",
+        "report_format": "pytest_outcome_events_v1",
+        "reported_case_count": 13486,
+        "reported_job_success": true,
+        "reported_outcome_counts": {
+          "error": 0,
+          "failed": 0,
+          "passed": 13411,
+          "skipped": 75
+        },
+        "selected_test_paths_with_reported_cases": 464,
+        "selected_test_paths_without_reported_cases": 1,
+        "test_execution_independently_verified": false,
+        "tree_and_path_roster_match": true
+      }
+    ],
+    "pytest_receipts_reconciled_count": 3,
+    "raw_junit_independently_replayed": false,
+    "receipt_review_blockers": [],
+    "release_identity_attested": false,
+    "release_ids_independently_approved": false,
+    "release_ids_independently_approved_by_software": false,
+    "release_ids_inferred_as_approval": false,
+    "release_profile_state_counts": {
+      "conflicting": 0,
+      "consistent_complete": 2,
+      "consistent_incomplete": 0,
+      "not_observed": 0
+    },
+    "reported_all_required_job_success": true,
+    "requirements_closed": false,
+    "runner_identity_independently_attested": false,
+    "semantic_equivalence_established": false,
+    "semantic_source_preservation_established": false,
+    "software_supply_chain_safety_established": false,
+    "source_blob_contents_verified": false,
+    "supersession_authorized": false,
+    "tracked_test_path_count": 465,
+    "tracked_test_path_roster_sha256": "65bb4ab51a9c01df70aa6fba6c63e3bfb5ee6920c1dd573b98ba6115f7c2ca41",
+    "wheelhouse_bytes_independently_reproduced": false,
+    "workflow_semantics_independently_reviewed": false
+  },
+  "sha256": "5dda7093480e7de085176c61888838f9a08db24ad8ffd1d9e1db47750f135c10"
+}

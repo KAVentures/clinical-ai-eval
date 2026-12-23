@@ -1,0 +1,85 @@
+{
+  "payload": {
+    "application_wheel": {
+      "archive": {
+        "bytes": 1826981,
+        "sha256": "5a2ab7344504d4f4fb30c8364cb7df671a83ea029b431978fe2256174a61d2b9"
+      },
+      "filename": "clinical_ai_eval-0.22.1-py3-none-any.whl",
+      "logical_member_count": 550,
+      "logical_member_roster_sha256": "15584c4b29892f1d8f194a3db599eaf67e730fea86c991766675ad2020bc2fba",
+      "selected_source_state_counts": {
+        "exact_source_blob": 544
+      },
+      "selected_zip_metadata_sha256": "2f5649d7a01153d8d90ed74d148bd52a467027591c00b4e9d7be604079b45423",
+      "source_payload_matches": true
+    },
+    "build_environment_sha256": "b84b5c67d9de3f2d4a49ddcb20261ebf7be78e72a6dde2207562b80a82241761",
+    "build_execution_attested": false,
+    "build_lock_sha256": "65b4af4c529d9b27177b097a513d23dec77bfe009372f561cdc9c9b67af1b711",
+    "build_toolchain_boundary": {
+      "expected_site_member_count": 938,
+      "installed_member_roster_sha256": "1863085014e4d6df90a09a1d79a707bb9dc59eb0626f830f1f08f50025a086eb",
+      "installed_member_state_counts": {
+        "exact_wheel_bytes": 932,
+        "unverified_bytecode": 192,
+        "unverified_installer_metadata": 18
+      },
+      "installed_root_state_counts": {
+        "approved_namespace": 14
+      },
+      "observed_startup_hook_count": 1,
+      "report_sha256": "7403854c678df1fed2523eef64ecf3a567358bb20383020bb253a78d943d87b6",
+      "unverified_bytecode_count": 192,
+      "unverified_installer_metadata_count": 18,
+      "unverified_non_site_scheme_count": 0,
+      "wheel_count": 6,
+      "wheel_distribution_inventory_sha256": "a9954504c6e3e5f9f9ac6e301914127f261e22fcf78da270ed522d3d01985200"
+    },
+    "build_toolchain_bytes_independently_verified": false,
+    "build_wheel_roster_sha256": "c2249573ef4a82ddd2f4a6f1b8e9d0e82012ceb91d6d581fb129165a1e61de84",
+    "clinical_qualification_established": false,
+    "complete_runtime_equivalence_established": false,
+    "cross_environment_reproducibility_established": false,
+    "declared_run_attempt": 1,
+    "declared_run_id": 47328207826,
+    "deployment_authorized": false,
+    "full_installed_runtime_integrity_verified": false,
+    "full_interpreter_integrity_verified": false,
+    "historical_original_wheel_bytes_replayed": false,
+    "historical_original_wheelhouse_available": false,
+    "historical_release_reproduced": false,
+    "independent_review_completed": false,
+    "limitations": [
+      "Each runner independently reacquires exact hash-restricted build wheels, then installs into its disposable local environment.",
+      "Runner labels, workflow run identifiers and prebuild observations are supplied commitments, not independent execution attestations.",
+      "The verifier checks exact native Git source, wheel archive and selected installed build-tool payload; it does not execute build tools.",
+      "Pre/post build tool observations do not prove that the build environment was immutable during execution.",
+      "Matching source, toolchain wheel and output archive commitments establish only the selected observed comparison.",
+      "No historical release, full interpreter, platform independence, publisher authenticity or clinical qualification is established."
+    ],
+    "merge_authorized": false,
+    "native_merge_identity": {
+      "commit": "953cf69b7b109a80747b7bf9040bab9f0120851e",
+      "parents": [
+        "ddeef492d45fbdde9c625ad803105db2854bedf5",
+        "64fb0bf04351b2866a38e3362308f2abb1ba50a8"
+      ],
+      "tree": "732d68197b2e6740b716a4acb63844b30553f598"
+    },
+    "network_isolation_established": false,
+    "plan_sha256": "aaa63e53345925f40d774f079017c4ed2be32df6990cd459449852eb6114c310",
+    "private_custody_required": true,
+    "publisher_authenticity_verified": false,
+    "release_authorized": false,
+    "runner_identity_independently_authenticated": false,
+    "selected_build_tool_boundary_observations_exact": true,
+    "side": "first",
+    "software_supply_chain_safety_established": false,
+    "source_date_epoch": 1796378155,
+    "source_tree_sha256": "c8f7d5d2d61ff6ea4bb66e43bbef872e3477d5b151a5846a026c27d35fe0efc9",
+    "toolchain_independently_approved": false
+  },
+  "schema": "issue160-pinned-build-runner-observation/1",
+  "sha256": "6a6c76bc6bd90e5d3664cd8c87866b3b6f8cf14a0b89192b7e9763e9f29ce6ea"
+}

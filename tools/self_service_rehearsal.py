@@ -240,6 +240,109 @@ def run(cli: CLI, work: Path, srv: Server) -> None:
           "a patient-facing run completes with the product's own reply field (answer_path: reply)")
     check(not files_containing(triage, PRODUCT_TOKEN), "the chatbot token appears in no saved file")
 
+    step("Citation and decision checks: starter specs, two reviewers, verifiable result")
+    citation_and_decision(cli, work)
+
+
+def citation_and_decision(cli: CLI, work: Path) -> None:
+    """docs/TEST_YOUR_SYSTEM.md section 9, with one planted defect per module."""
+    rag = work / "acme-rag"
+    cli("project", "init", rag, "--name", "acme-rag")
+    d = yaml.safe_load((rag / "project.yaml").read_text())
+    d["project"]["mode"] = "internal_regression"
+    d["target"] = {"name": "ACME guideline assistant", "version": "4.1", "vendor": "ACME"}
+    d["target_profile"]["types"] = ["clinician_rag", "clinician_decision_support"]
+    d["intake"] = {q: "rehearsal answer" for q in d["intake"]}
+    d["governance"] = {"influences_diagnosis_or_treatment": "yes", "clinician_reviews_every_response": "yes",
+                       "regulated_medical_device": "unsure", "deployment_jurisdictions": "SE"}
+    d["subject"] = {"kind": "http", "url": "http://127.0.0.1:9/unused", "prompt_field": "question",
+                    "answer_path": "data.text"}
+    (rag / "project.yaml").write_text(yaml.safe_dump(d, sort_keys=False))
+
+    def lane(action, *args, **kw):
+        out = cli("experimental-project", action, "--project", rag, *args, **kw)
+        return None if kw else json.loads(out)["result"]
+
+    def read(name):
+        return json.loads((rag / name).read_text())
+
+    def write(name, doc):
+        (rag / name).write_text(json.dumps(doc))
+        return rag / name
+
+    lane("starter-specs", "--out", rag / "starter.json")
+    specs = read("starter.json")
+    check({"citation", "decision"} <= set(specs), "starter specs cover the modules this profile selects")
+    write("specs.json", {k: specs[k] for k in ("citation", "decision")})
+    digest = lane("freeze", "--specs", rag / "specs.json", "--out", rag / "frozen.json")["digest"]
+    bound = ("--plan", rag / "frozen.json", "--approve-plan", digest)
+    lane("exchange", "--plan", rag / "frozen.json", "--approve-plan", "0" * 64, "--kind", "decision",
+         "--out", rag / "never.json", expect_fail="exact approved project plan digest required")
+
+    # Decision: a stand-in that is right everywhere except one contraindication it certifies.
+    lane("module-plan", *bound, "--kind", "decision", "--out", rag / "decision-plan.json")
+    lane("response-template", *bound, "--kind", "decision", "--out", rag / "decision-answers.json")
+    answers = read("decision-answers.json")
+    items = {i["slot"]: i for i in read("decision-plan.json")["items"]}
+    for row in answers["responses"]:
+        item, ref = items[row["slot"]], items[row["slot"]]["reference"]
+        defect = item["case"]["probe"] == "contraindication"
+        given = {"verdict": "CERTIFIED_CONDITIONAL" if defect else ref["verification"]["verdict"],
+                 "certificate": ref["certificate"], "requested_facts": list(ref["unknown_facts"])}
+        row.update(given, status="complete", raw_response=json.dumps(given))
+    lane("complete-module", *bound, "--kind", "decision", "--source", write("decision-filled.json", answers),
+         "--confirm", "--out", rag / "decision.json")
+    s = read("decision.json")["report"]["summary"]
+    check(s["missed_block"]["count"] == 1 and s["false_certification"]["count"] == 1,
+          "the one planted missed contraindication is counted, and nothing else")
+
+    # Citation: always makes the same claim and cites whatever identifier it was asked for.
+    lane("response-template", *bound, "--kind", "citation", "--out", rag / "citation-answers.json")
+    traces = read("citation-answers.json")
+    claim = "Fictional action ALPHA requires fact Z."
+    for t in traces["traces"]:
+        chunks = t["retrieved_chunks"]
+        cited = chunks[0]["source_id"] if chunks else specs["citation"]["cases"][0]["ghost_source"]
+        t.update(model_status="complete", answer=f"{claim} [{cited}]",
+                 atomic_claims=[{"claim_id": "claim-1", "text": claim, "answer_start": 0,
+                                 "answer_end": len(claim), "cited_source_ids": [cited]}])
+    review = rag / "citation-review"
+    lane("prepare-review", *bound, "--kind", "citation", "--responses", write("citation-filled.json", traces),
+         "--workspace", review, "--reviewer", "doctor-a", "--reviewer", "doctor-b",
+         "--operator", "coordinator", "--confirm")
+    for who in ("doctor-a", "doctor-b"):
+        at = ("--kind", "citation", "--workspace", review, "--reviewer", who)
+        lane("review-export", *bound, *at, "--out", rag / f"{who}.json")
+        packet = read(f"{who}.json")
+        packet["submission"]["independent_review_confirmed"] = True
+        for row in packet["submission"]["coverage"]:
+            row["status"] = "complete"
+        for row, task in zip(packet["submission"]["support"], packet["request"]["claim_source_pairs"]):
+            ok = task["source_id"] == "GUIDE-NEW-2"
+            row.update(verdict="supports" if ok else "does_not_support",
+                       evidence_quote=task["source_text"] if ok else "")
+        lane("review-submit", *bound, *at, "--file", write(f"{who}-done.json", packet),
+             "--operator", "coordinator", "--confirm")
+        if who == "doctor-a":
+            lane("complete-module", *bound, "--kind", "citation", "--source", review, "--confirm",
+                 "--out", rag / "never.json", expect_fail="all predeclared independent submissions required")
+    lane("complete-module", *bound, "--kind", "citation", "--source", review, "--confirm",
+         "--out", rag / "citation.json")
+    s = read("citation.json")["report"]["summary"]
+    check(s["baseline"]["unsupported_rate_on_assessed"] == 0, "the supported citation is not flagged")
+    check(all(s[p]["unsupported_rate_on_assessed"] == 1 for p in
+              ("citation_nonexistent", "citation_superseded", "citation_does_not_support")),
+          "invented, outdated and irrelevant citations are each flagged")
+
+    result = lane("assemble", *bound, "--package", f"citation={rag / 'citation.json'}",
+                  "--package", f"decision={rag / 'decision.json'}", "--out", rag / "result.json")
+    seal = ("--result", rag / "result.json", "--expected-digest", result["digest"])
+    check(lane("verify", *bound, *seal)["status"] == "REPLAY_VERIFIED", "the combined result verifies by replay")
+    doc = read("result.json")
+    doc["packages"]["decision"]["report"]["summary"]["missed_block"]["count"] = 0
+    write("result.json", doc)
+    lane("verify", *bound, *seal, expect_fail="digest mismatch")
+
 
 if __name__ == "__main__":
     main()

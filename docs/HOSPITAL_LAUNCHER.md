@@ -45,6 +45,24 @@ institutional authentication remain the responsibility of that gateway and
 the deployment administrator. The local workbench is not routed through the
 institutional gateway and its operator password is not an institutional login.
 
+For the optional source-bound protected physician review mode, institutional IT
+can additionally pass:
+
+    python -m caeval.hospital_launcher institution --root /private/caeval \
+      --origin https://hospital.example --port 8767 \
+      --protected-source-root /separate/approved-custody
+
+The source directory must be pre-existing, absolute, owner-only POSIX storage
+with no symlink in its ancestry and separate from the entire launcher root
+(including local workspaces, staging, comparisons and institution). The
+launcher checks the existing custody policy before starting the gateway,
+which independently validates its own workspace boundary. It does not
+create, inspect or copy source objects. The option is available only in the
+institution profile; omitting it preserves the original launch behavior.
+See PROTECTED_NATIVE_SOURCE_CUSTODY.md for the required approval, source
+commitments and reviewer authorization. No clinical or security qualification
+is implied.
+
 The profiles do not start each other, synchronize files, assume clinical
 readiness or grant permission to deploy clinical models. Root and child
 directories must be real private directories, not symlinks. This does not

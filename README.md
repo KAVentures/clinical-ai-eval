@@ -169,7 +169,7 @@ locked consensus after the two independent submissions or by a prespecified thir
 
 ## Project-bound experimental research execution
 
-The four expanded research protocols (citation, scribe, rule-bound decision certifiability and paired robustness) have a separate offline `experimental-project` CLI lane bound to the validated project intake. It freezes exact native plans, prepares independent reviews, executes or finalizes module reports, and assembles independently replayable evidence while preserving all canonical gaps. This does **not** register new canonical executors or promote clinical validity. See [Project-bound experimental assessment execution](docs/PROJECT_EXPERIMENTAL_EXECUTION.md).
+The four expanded research protocols (citation, scribe, rule-bound decision certifiability and paired robustness) have a separate offline `experimental-project` CLI lane bound to the validated project intake. It freezes exact native plans, prepares independent reviews, executes or finalizes module reports, and assembles independently replayable evidence while preserving all canonical gaps. This does **not** register new canonical executors or promote clinical validity. Walkthrough: [Test your own system, section 9](docs/TEST_YOUR_SYSTEM.md#9-check-citations-and-rule-bound-decisions). See [Project-bound experimental assessment execution](docs/PROJECT_EXPERIMENTAL_EXECUTION.md).
 
 ## Quick start (offline, no keys, no downloads)
 ```bash

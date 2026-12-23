@@ -14,7 +14,7 @@ TASKS={
 
 def render(directory,actor,ident):
     from .institution_web import page,esc
-    doc=service.gaps(directory,actor,ident)
+    doc,supplementary=service.gaps_with_protected(directory,actor,ident)
     root="/unified-assessment-detail?id="+ident
     work="/unified-assessment-work?id="+ident
     body="<p><a href='"+esc(root)+"'>Back to programme</a> · <a href='"+esc(work)+"'>Native work</a></p>"
@@ -24,7 +24,7 @@ def render(directory,actor,ident):
     body+="<h2>Canonical suite coverage</h2><table><tr><th>Vendor/version</th><th>Plan</th><th>Required suite</th><th>Evidence condition</th></tr>"
     for r in doc["canonical_suites"]:
         body+="<tr>"+"".join("<td>"+esc(v)+"</td>" for v in (r["vendor_id"]+" · "+r["target"]["version"],r["plan_id"],r["suite"],r["condition"].replace("_"," ")))+"</tr>"
-    body+="</table><h2>Planned requirements and next actions</h2>"
+    body+="</table>"+_protected_context(supplementary)+"<h2>Planned requirements and next actions</h2>"
     for r in doc["requirements"]:
         body+="<section><h3>"+esc(r["requirement_id"])+" · "+esc(r["vendor_id"])+" · "+esc(r["target"]["version"])+"</h3>"
         body+="<p>"+esc(r["kind"])+" · "+esc(r["coverage_state"])+" · "+esc(r["condition"].replace("_"," "))+"</p>"
@@ -48,6 +48,30 @@ def render(directory,actor,ident):
         body+="<p><a href='/unified-gap-handoff-preview?id="+esc(ident)+"'>Preview portable evidence-gap handoff</a></p>"
         body+="<p><a href='/unified-gap-review?id="+esc(ident)+"'>Compare with previous approved handoff</a></p>"
     return page("Programme evidence gaps and next actions",body)
+
+def _protected_context(envelope):
+    from .institution_web import esc
+    from urllib.parse import urlencode
+    p=envelope["payload"]
+    body="<section><h2>Supplementary protected research context</h2>"
+    body+="<p>Restricted "+esc(p["visibility"].replace("_"," "))+". These are administrative computation references, not independent studies, patient denominators, safety rates or canonical clinical coverage. They cannot close any canonical requirement.</p>"
+    for plan in p["plans"]:
+        body+="<h3>Saved plan "+esc(plan["plan_id"])+"</h3>"
+        if plan["state"] in ("metadata_unavailable","stale_programme"):
+            body+="<p>Protected context "+esc(plan["state"].replace("_"," "))+". Current counts unavailable; not zero.</p>"
+            continue
+        body+="<p>"+esc(plan["state"].replace("_"," "))+" · "+esc(plan["visible_association_count"])+" visible associations · "+esc(plan["current_shareable_acknowledged_associations"])+" currently shareable acknowledged associations · "+esc(plan["sharing_blocked_associations"])+" acknowledged associations with unresolved custody review or hold.</p>"
+        if plan["state"]=="partial_visible_metadata":
+            body+="<p>Some visible metadata is unavailable; listed references are only those currently verified.</p>"
+        body+="<p>"+esc("; ".join(k.replace("_"," ")+": "+str(v) for k,v in plan["association_state_counts"].items()))+"</p>"
+        body+="<table><tr><th>Required suite</th><th>Unchanged canonical condition</th><th>Current supplementary computation references</th></tr>"
+        for row in plan["suites"]:
+            counts=row["current_job_reference_counts"]
+            body+="<tr><td>"+esc(row["suite"])+"</td><td>"+esc(row["canonical_condition"].replace("_"," "))+"</td><td>"+esc("; ".join(k.replace("_"," ")+": "+str(v) for k,v in counts.items()))+"</td></tr>"
+        body+="</table><p><a href='"+esc("/protected-replay-coverage?"+urlencode({"plan_id":plan["plan_id"]}))+"'>Open authorized protected evidence details</a></p>"
+    body+="<p>Current local context digest "+esc(envelope["sha256"])+". Not part of the version-one portable gap handoff; not independent source replay, clinical approval or a frozen committee publication.</p></section>"
+    return body
+
 
 def preview(directory,actor,ident):
     from .institution_web import page,esc,_hidden

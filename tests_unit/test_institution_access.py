@@ -96,6 +96,66 @@ class InstitutionTests(unittest.TestCase):
         access.disable(self.root,"doc-a")
         self.assertEqual(self.request("/",token=token)["headers"]["Location"],"/login")
 
+    def test_suppressed_session_creation_or_login_audit_never_returns_token(self):
+        for trigger in (
+            "BEFORE INSERT ON sessions",
+            "BEFORE INSERT ON audit WHEN NEW.action='login' AND NEW.outcome='ok'",
+        ):
+            with self.subTest(trigger=trigger):
+                with access.db(self.root) as conn:
+                    conn.execute("CREATE TRIGGER fixture_fault "+trigger+" BEGIN SELECT RAISE(IGNORE); END")
+                    before=conn.execute("SELECT count(*) FROM audit").fetchone()[0]
+                with self.assertRaises(access.AccessDenied):
+                    access.login(self.root,"doc-a",self.password)
+                with access.db(self.root) as conn:
+                    self.assertEqual(conn.execute("SELECT count(*) FROM sessions").fetchone()[0],0)
+                    self.assertEqual(conn.execute("SELECT count(*) FROM audit").fetchone()[0],before)
+                    conn.execute("DROP TRIGGER fixture_fault")
+        token=access.login(self.root,"doc-a",self.password)
+        self.assertEqual(access.session(self.root,token)["user_id"],"doc-a")
+
+    def test_logout_and_account_disable_refuse_ignored_deletion(self):
+        token=access.login(self.root,"doc-a",self.password)
+        with access.db(self.root) as conn:
+            conn.execute("CREATE TRIGGER fixture_fault BEFORE DELETE ON sessions BEGIN SELECT RAISE(IGNORE); END")
+        with self.assertRaisesRegex(access.AccessDenied,"session deletion"):
+            access.logout(self.root,token)
+        with self.assertRaisesRegex(access.AccessDenied,"session deletion"):
+            access.disable(self.root,"doc-a")
+        self.assertEqual(access.session(self.root,token)["user_id"],"doc-a")
+        with access.db(self.root) as conn:
+            self.assertEqual(conn.execute("SELECT enabled FROM users WHERE id='doc-a'").fetchone()[0],1)
+            conn.execute("DROP TRIGGER fixture_fault")
+        access.logout(self.root,token)
+        with self.assertRaises(access.AccessDenied):
+            access.session(self.root,token)
+
+    def test_denied_login_is_checkpointed_and_audit_failure_rolls_back(self):
+        with access.db(self.root) as conn:
+            conn.execute("""CREATE TRIGGER fixture_fault BEFORE INSERT ON audit
+              WHEN NEW.action='login' AND NEW.outcome='denied' BEGIN SELECT RAISE(IGNORE); END""")
+        with self.assertRaisesRegex(access.AccessDenied,"audit append differs"):
+            access.login(self.root,"doc-a","incorrect")
+        with access.db(self.root) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM failures").fetchone()[0],0)
+            conn.execute("DROP TRIGGER fixture_fault")
+        with self.assertRaises(access.AccessDenied):
+            access.login(self.root,"doc-a","incorrect")
+        with access.db(self.root) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM failures").fetchone()[0],1)
+            self.assertEqual(conn.execute("SELECT count(*) FROM audit WHERE action='login' AND outcome='denied'").fetchone()[0],1)
+
+    def test_account_creation_requires_audit_before_returning_identity(self):
+        with access.db(self.root) as conn:
+            conn.execute("""CREATE TRIGGER fixture_fault BEFORE INSERT ON audit
+              WHEN NEW.action='account-created' BEGIN SELECT RAISE(IGNORE); END""")
+        with self.assertRaisesRegex(access.AccessDenied,"audit append differs"):
+            access.provision(self.root,"new-doc","reviewer",self.password)
+        with access.db(self.root) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM users WHERE id='new-doc'").fetchone()[0],0)
+            conn.execute("DROP TRIGGER fixture_fault")
+        self.assertEqual(access.provision(self.root,"new-doc","reviewer",self.password)["user_id"],"new-doc")
+
     def test_roles_and_assignment_prevent_case_leakage(self):
         route="/review?job=job-example&family=missing_information"
         a=self.login("doc-a")
@@ -109,6 +169,112 @@ class InstitutionTests(unittest.TestCase):
         self.assertEqual(self.request("/dossier",token=a)["status"],"404 Not Found")
         self.assertEqual(self.request("/audit",token=a)["status"],"403 Forbidden")
         self.assertEqual(self.request("/audit",token=self.login("admin"))["status"],"200 OK")
+
+    def test_review_access_rechecked_after_package_preparation(self):
+        token=self.login("doc-a")
+        actor=access.session(self.root,token)
+        def disable_during_prepare(*args,**kwargs):
+            access.disable(self.root,"doc-a")
+            return self.doc
+        with patch.object(access.review,"template",side_effect=disable_during_prepare):
+            with self.assertRaises(access.AccessDenied):
+                access.review_template(self.root,actor,"job-example","missing_information")
+        with access.db(self.root) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM audit WHERE action='review-opened'").fetchone()[0],0)
+
+    def test_missing_review_read_audit_prevents_case_release(self):
+        token=self.login("doc-a")
+        with access.db(self.root) as conn:
+            conn.execute("""CREATE TRIGGER fixture_fault BEFORE INSERT ON audit
+              WHEN NEW.action='review-opened' BEGIN SELECT RAISE(IGNORE); END""")
+        out=self.request("/review?job=job-example&family=missing_information",token=token)
+        self.assertEqual(out["status"],"403 Forbidden")
+        self.assertNotIn("PRIVATE CASE",out["body"])
+        self.assertNotIn("PRIVATE RESPONSE",out["body"])
+
+    def test_review_submission_and_assignment_require_exact_persistence(self):
+        token=self.login("doc-a")
+        actor=access.session(self.root,token)
+        verdicts=[{"slot":"b"*64,"verdict":"cannot_judge","notes":"Synthetic note"}]
+        args=(self.root,actor,"job-example","missing_information","a"*64,verdicts)
+        for trigger in (
+            "BEFORE INSERT ON submissions",
+            "BEFORE INSERT ON audit WHEN NEW.action='review-submitted'",
+        ):
+            with self.subTest(trigger=trigger):
+                with access.db(self.root) as conn:
+                    conn.execute("CREATE TRIGGER fixture_fault "+trigger+" BEGIN SELECT RAISE(IGNORE); END")
+                with self.assertRaises(access.AccessDenied):
+                    access.submit(*args)
+                with access.db(self.root) as conn:
+                    self.assertEqual(conn.execute("SELECT count(*) FROM submissions").fetchone()[0],0)
+                    self.assertEqual(conn.execute("SELECT count(*) FROM audit WHERE action='review-submitted'").fetchone()[0],0)
+                    conn.execute("DROP TRIGGER fixture_fault")
+        result=access.submit(*args)
+        self.assertEqual(access.submit(*args),result)
+        with access.db(self.root) as conn:
+            conn.execute("UPDATE submissions SET payload='{}'")
+        with self.assertRaises(access.AccessDenied):
+            access.submit(*args)
+        with access.db(self.root) as conn:
+            conn.execute("""CREATE TRIGGER fixture_fault BEFORE INSERT ON assignments
+              BEGIN SELECT RAISE(IGNORE); END""")
+        with self.assertRaises(access.AccessDenied):
+            access.assign(self.root,"doc-b","job-example","missing_information")
+        with access.db(self.root) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM assignments").fetchone()[0],1)
+
+    def test_idempotent_review_retry_rejects_ambiguous_or_unbounded_stored_payload(self):
+        token=self.login("doc-a")
+        actor=access.session(self.root,token)
+        verdicts=[{"slot":"b"*64,"verdict":"cannot_judge","notes":"\u0000"*4000}]
+        args=(self.root,actor,"job-example","missing_information","a"*64,verdicts)
+        first=access.submit(*args)
+        self.assertEqual(access.submit(*args),first)
+        with access.db(self.root) as conn:
+            original=conn.execute("SELECT payload FROM submissions").fetchone()[0]
+        duplicate=original.replace('"decision_grade": false','"decision_grade": false,"decision_grade": false')
+        self.assertNotEqual(original,duplicate)
+        for raw in (duplicate,b"\xff","x"*40000):
+            with self.subTest(length=len(raw)):
+                with access.db(self.root) as conn:
+                    conn.execute("UPDATE submissions SET payload=?",(raw,))
+                with self.assertRaises(access.AccessDenied):
+                    access.submit(*args)
+        with access.db(self.root) as conn:
+            conn.execute("UPDATE submissions SET payload=?",(original,))
+        self.assertEqual(access.submit(*args),first)
+
+    def test_stale_local_roles_cannot_read_assignment_or_audit_metadata(self):
+        doc=access.session(self.root,self.login("doc-a"))
+        admin=access.session(self.root,self.login("admin"))
+        self.assertEqual(len(access.assignments(self.root,doc)),1)
+        self.assertTrue(access.audit(self.root,admin))
+        access.disable(self.root,"doc-a")
+        access.disable(self.root,"admin")
+        with self.assertRaises(access.AccessDenied):
+            access.assignments(self.root,doc)
+        with self.assertRaises(access.AccessDenied):
+            access.audit(self.root,admin)
+
+    def test_job_summary_rechecks_account_and_read_audit(self):
+        actor=access.session(self.root,self.login("observer"))
+        with access.db(self.root) as conn:
+            conn.execute("""CREATE TRIGGER fixture_fault BEFORE INSERT ON audit
+              WHEN NEW.action='job-summary-opened' BEGIN SELECT RAISE(IGNORE); END""")
+        with patch.object(access.jobs,"list_jobs",return_value=[]):
+            with self.assertRaisesRegex(access.AccessDenied,"audit append differs"):
+                access.summary(self.root,actor)
+        with access.db(self.root) as conn:
+            conn.execute("DROP TRIGGER fixture_fault")
+        def revoke(_directory):
+            access.disable(self.root,"observer")
+            return []
+        with patch.object(access.jobs,"list_jobs",side_effect=revoke):
+            with self.assertRaises(access.AccessDenied):
+                access.summary(self.root,actor)
+        with access.db(self.root) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM audit WHERE action='job-summary-opened'").fetchone()[0],0)
 
     def test_immutable_authenticated_submission_and_csrf(self):
         token=self.login("doc-a")

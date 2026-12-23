@@ -1,0 +1,251 @@
+name: Issue 160 exact candidate review dossier
+on:
+  push:
+    branches: [integration/issue-160-exact-review-dossier-188]
+  workflow_dispatch:
+    inputs:
+      replay_historical:
+        description: Explicitly repeat all five immutable historical contract groups
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: issue160-exact-review-dossier-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  focused:
+    if: github.ref == 'refs/heads/integration/issue-160-exact-review-dossier-188'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -e ".[dev]"
+      - run: python -m pytest -q tests_unit/test_issue160_exact_review_dossier.py tests_unit/test_issue160_main_consolidation.py tests_unit/test_issue160_detached_index_contracts.py tests_unit/test_issue160_exact_review_worklist.py tests_unit/test_issue160_exact_question_review.py tests_unit/test_issue160_retained_consistency_oracle.py tests_unit/test_issue160_local_rerun_projection_oracle.py tests_unit/test_issue160_native_review_requirement_crosswalk.py
+  native:
+    if: github.ref == 'refs/heads/integration/issue-160-exact-review-dossier-188'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: review-tooling
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 584969aa48e0d53f2f479d281f89ccb8ad3df6fd
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 953cf69b7b109a80747b7bf9040bab9f0120851e
+          path: prior
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Replay exact #188 source audit and every unresolved reference
+        working-directory: review-tooling
+        run: |
+          set -euo pipefail
+          umask 077
+          dest="$(mktemp -d "$RUNNER_TEMP/issue160-dossier.XXXXXXXX")"
+          trap 'rm -rf "$dest"' EXIT
+          test "$(git -C ../candidate rev-parse HEAD)" = "584969aa48e0d53f2f479d281f89ccb8ad3df6fd"
+          test "$(git -C ../prior rev-parse HEAD)" = "953cf69b7b109a80747b7bf9040bab9f0120851e"
+          test "$(git hash-object docs/issue160/frozen-exact-review-routing-188.json)" = "fc52ae8cc0c480c665840a38875104c7086cc95e"
+          test "$(git hash-object docs/issue160/retained-exact-contract-observations-188-47425347451.json)" = "cdb7c99a0b73bdd6a2d4b5b3265f3356f17fc6b2"
+          python -B - "$dest" <<'PY'
+          import sys
+          from pathlib import Path
+          from tools import issue160_integration_gate as gate
+          from tools import issue160_exact_review_dossier as d
+          from tools import issue160_historical_contract_rehearsal as h
+          root = Path(sys.argv[1])
+          scope = gate.read_json("docs/issue160/frozen-main-consolidation-181-187.json")
+          historical = h.normalize(gate.read_json("docs/issue160/frozen-historical-contract-campaign-181.json"))
+          assert gate.digest(historical) == "689df66055ada228e29a82d57c890a60c097dc2046d43cc8e57d80502dfecbb7"
+          spec = d.normalize({
+              "schema": d.SPEC, "scope": scope, "historical_spec": historical,
+              "target": {"pr_number": 188, "base_ref": "main",
+                  "head_ref": "integration/issue-160-main-consolidation-187",
+                  "base_sha": "ddeef492d45fbdde9c625ad803105db2854bedf5",
+                  "head_sha": "a103097cc0ffec8e3a445159d3d98b3cb4a0c273",
+                  "checkout_sha": "584969aa48e0d53f2f479d281f89ccb8ad3df6fd",
+                  "checkout_tree_sha": "37ff5f76a93f6dd86b4631899f78bc466ab6a101"},
+              "current_audit_sha256": "f5384f7238e0199be7a0d06b10b7615166256b8c4128e85809cb76086305c3e9",
+              "unresolved_path_roster_sha256": "b174e4af7a78f977b4687cc4d6f9c9bf794d0be62d5c2545962ea32090782506",
+          })
+          plan = d.freeze(spec, gate.digest(spec), authorized=True)
+          value = d.capture("../prior", "../candidate", plan, plan["sha256"], authorized=True)
+          assert d.verify(value, value["sha256"], "../prior", "../candidate", plan, plan["sha256"], authorized=True) == value
+          p = value["payload"]
+          assert p["unresolved_reference_count"] == 18 and p["unresolved_path_count"] == 14
+          assert all(p[k] is False for k in d.FLAGS)
+          keys = ("candidate_complete_tree_sha256", "unresolved_reference_count", "unresolved_path_count",
+                  "proposal_to_candidate_diff_state_counts", "linked_contract_reference_counts",
+                  "unlinked_contract_reference_count", "unique_blob_bytes_read", "review_rows_sha256",
+                  "candidate_historical_contract_spec_sha256", "candidate_historical_contract_plan_sha256",
+                  "historical_case_count", "historical_test_path_reference_count")
+          print("ISSUE160_EXACT_DOSSIER_SHA256=" + value["sha256"])
+          print("ISSUE160_EXACT_DOSSIER_SUMMARY=" + gate.canonical({k: p[k] for k in keys}).decode("ascii"))
+          from tools import issue160_exact_review_worklist as worklist
+          obs = gate.read_json("docs/issue160/retained-exact-contract-observations-188-47425347451.json")
+          route = worklist.normalize(gate.read_json("docs/issue160/frozen-exact-review-routing-188.json"))
+          log_inputs = (obs, gate.digest(obs), historical, gate.digest(historical))
+          inputs = ("../prior", "../candidate", plan, plan["sha256"], log_inputs, route, gate.digest(route))
+          work = worklist.capture(*inputs, authorized=True)
+          assert worklist.verify(work, work["sha256"], *inputs, authorized=True) == work
+          w = work["payload"]
+          assert w["path_count"] == 14 and w["reference_count"] == 18
+          assert w["linked_matching_reference_count"] == 17 and w["unlinked_reference_count"] == 1
+          assert w["historical_matching_item_context_count"] == 735
+          assert all(w[k] is False for k in worklist.FLAGS)
+          # Explicitly exercise each private source packet one role at a time.
+          # Never print, upload, or otherwise publish raw diff lines.
+          packet_summaries = []
+          for role in worklist.ROLES:
+              selected = [ref["task_id"] for row in w["tasks"] if row["review_role"] == role for ref in row["references"]]
+              packet = worklist.selected_packet("../candidate", work, work["sha256"], selected, *inputs, authorized=True)
+              pp = packet["payload"]
+              assert all(x["diff"]["state"] == "text_difference" for x in pp["selected_diffs"])
+              packet_summaries.append({"role": role, "selected_count": pp["selected_count"], "packet_sha256": packet["sha256"]})
+          assert sum(x["selected_count"] for x in packet_summaries) == 18
+          print("ISSUE160_EXACT_WORKLIST_SHA256=" + work["sha256"])
+          summary = {k: w[k] for k in ("path_count", "reference_count", "path_role_counts", "priority_path_counts", "linked_matching_reference_count", "unlinked_reference_count", "historical_matching_item_context_count", "tasks_sha256")}
+          summary["private_packet_observations"] = packet_summaries
+          print("ISSUE160_EXACT_WORKLIST_SUMMARY=" + gate.canonical(summary).decode("ascii"))
+          from tools import issue160_exact_question_review as questions
+          qp = questions.freeze(work, work["sha256"], *inputs, authorized=True)
+          empty = questions.capture(qp, qp["sha256"], work, work["sha256"], [], [], *inputs, authorized=True)
+          q = empty["payload"]
+          assert q["question_count"] == 54 and q["reference_count"] == 18
+          assert q["references_without_active_notes"] == 18 and q["closed_question_count"] == 0
+          assert all(q[k] is False for k in questions.FLAGS)
+          form_count = 0
+          for role in worklist.ROLES:
+              selected = [ref["task_id"] for row in w["tasks"] if row["review_role"] == role for ref in row["references"]]
+              form = questions.form(qp, qp["sha256"], work, work["sha256"], selected, *inputs, authorized=True)
+              form_count += form["payload"]["selected_question_count"]
+          assert form_count == 54
+          print("ISSUE160_EXACT_QUESTION_PLAN_SHA256=" + qp["sha256"])
+          print("ISSUE160_EXACT_QUESTION_EMPTY_REPORT_SHA256=" + empty["sha256"])
+          print("ISSUE160_EXACT_QUESTION_SUMMARY=" + gate.canonical({k:q[k] for k in ("question_count", "reference_count", "references_without_active_notes", "closed_question_count")}).decode("ascii"))
+          from tools import issue160_native_review_requirement_crosswalk as crosswalk
+          from tools import issue160_provisional_requirement_handoff as handoff
+          docs = Path("docs")
+          frozen = docs / "issue160"
+          old = gate.read_json(docs / "issue_160_combined_capability_spec.json")
+          expanded = gate.read_json(frozen / "frozen-provisional-capability-spec-188.json")
+          projection = gate.read_json(frozen / "retained-capability-provider-tree-188.json")
+          issue = gate.read_json(frozen / "frozen-master-epic-text-160.json")
+          routing = gate.read_json(frozen / "frozen-master-epic-routing-188.json")
+          issue_pin = "690f0778fe1930cb543299205cb0a689b14cf816ce238049b1e191517daf352f"
+          routing_pin = "d5066abc5149cb4aff4e19ef3bb321fdeba2f03e448bb6194f2db2962d80e736"
+          requirement_inputs = (issue, issue_pin, routing, routing_pin,
+              "f8f634f34a5d43a3709a22773afaa00b13cc41b4a26d79cfc448bb5099ee729a",
+              "../candidate", old, "507276d121f87051f6ee5769bc83329336f7be1f02d00c092f95828a93115ecb",
+              expanded, "7c3a7c0839c3d465108a1c246bac323d323e60a0fa4b71949c9fc8e8412c3c8d",
+              projection, "ed80627e6a7dfbc22232b0b18eb0ed8b16a50c8d3e980519242673d02befab58")
+          linked = crosswalk.capture(inputs, requirement_inputs, authorized=True)
+          assert crosswalk.verify(linked, linked["sha256"], inputs, requirement_inputs, authorized=True) == linked
+          linked_p = linked["payload"]
+          assert linked_p["path_count"] == 14 and linked_p["proposal_reference_count"] == 18
+          assert len(linked_p["paths_without_selected_capability_overlap"]) == 8
+          assert linked_p["capability_count"] == 53 and linked_p["capabilities_with_unresolved_selected_paths"] == 3
+          assert linked_p["requirement_count"] == 98
+          assert linked_p["requirement_navigation_counts"] == {"direct": 11, "prerequisite_only": 85, "no_joined_path": 2}
+          assert linked_p["closed_requirement_count"] == linked_p["closed_dependency_count"] == 0
+          assert all(linked_p[k] is False for k in crosswalk.FLAGS)
+          keys = ("path_count", "proposal_reference_count", "capability_count", "capabilities_with_unresolved_selected_paths", "requirement_count", "requirement_navigation_counts", "path_rows_sha256", "capability_rows_sha256", "requirement_rows_sha256")
+          print("ISSUE160_NATIVE_REVIEW_REQUIREMENT_CROSSWALK_SHA256=" + linked["sha256"])
+          print("ISSUE160_NATIVE_REVIEW_REQUIREMENT_CROSSWALK_SUMMARY=" + gate.canonical({k: linked_p[k] for k in keys}).decode("ascii"))
+          PY
+  historical:
+    # The exact #188 checkout already has matching historical evidence.
+    # Ordinary review-tool changes do not queue five new rehearsals.
+    if: github.ref == 'refs/heads/integration/issue-160-exact-review-dossier-188' && github.event_name == 'workflow_dispatch' && inputs.replay_historical
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        dependency: [162, 163, 168, 170, 177]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: review-tooling
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 584969aa48e0d53f2f479d281f89ccb8ad3df6fd
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r candidate/requirements.txt 'pytest>=8' 'cryptography>=41'
+      - name: Execute original frozen historical tests on exact candidate source
+        working-directory: review-tooling
+        env:
+          DEPENDENCY_PR: ${{ matrix.dependency }}
+        run: |
+          set -euo pipefail
+          umask 077
+          dest="$(mktemp -d "$RUNNER_TEMP/issue160-dossier-contract.XXXXXXXX")"
+          trap 'rm -rf "$dest"' EXIT
+          test "$(git -C ../candidate rev-parse HEAD)" = "584969aa48e0d53f2f479d281f89ccb8ad3df6fd"
+          plan_pin="$(python -B - "$dest/plan.json" <<'PY'
+          import sys
+          from tools import issue160_integration_gate as gate
+          from tools import issue160_historical_contract_rehearsal as h
+          from tools import issue160_independent_replay as independent
+          spec = h.normalize(gate.read_json("docs/issue160/frozen-historical-contract-campaign-181.json"))
+          assert gate.digest(spec) == "689df66055ada228e29a82d57c890a60c097dc2046d43cc8e57d80502dfecbb7"
+          target = {"pr_number": 188, "base_sha": "ddeef492d45fbdde9c625ad803105db2854bedf5",
+                    "head_sha": "a103097cc0ffec8e3a445159d3d98b3cb4a0c273",
+                    "checkout_sha": "584969aa48e0d53f2f479d281f89ccb8ad3df6fd",
+                    "checkout_tree_sha": "37ff5f76a93f6dd86b4631899f78bc466ab6a101"}
+          independent.local_merge_identity("../candidate", target)
+          target["checkout_complete_tree_sha256"] = gate._tree_digest(gate.Git("../candidate").tree(target["checkout_sha"]))
+          spec["candidate"] = target
+          plan = h.freeze(spec, gate.digest(h.normalize(spec)))
+          gate.write_json(sys.argv[1], plan)
+          print(plan["sha256"])
+          PY
+          )"
+          python -B -m tools.issue160_historical_contract_rehearsal run \
+            --repository ../candidate --scratch "$dest" --dependency-pr "$DEPENDENCY_PR" \
+            --plan "$dest/plan.json" --plan-sha256 "$plan_pin" --seconds 900 \
+            --confirm-private-custody --confirm-trusted-disposable-execution --output "$dest/report.json"
+          python -B - "$dest/report.json" <<'PY'
+          import sys
+          from tools import issue160_integration_gate as gate
+          from tools import issue160_historical_contract_rehearsal as h
+          value = gate.read_json(sys.argv[1])
+          p = gate.open_envelope(value, h.REPORT, value["sha256"])
+          assert all(p[k] is False for k in h.FLAGS)
+          c = p["comparison"]
+          summary = {"dependency_pr": p["case"]["dependency_pr"], "candidate": p["successor_merge_identity"],
+                     "plan_sha256": p["plan_sha256"], "selected_test_path_count": p["selected_test_path_count"],
+                     "original_items": c["original"]["collected_item_count"],
+                     "successor_items": c["successor"]["collected_item_count"],
+                     "shared_items": c["shared_item_count"], "missing_items": c["missing_original_item_count"],
+                     "additional_items": c["additional_successor_item_count"],
+                     "changed_items": c["changed_shared_item_count"], "blockers": c["comparison_blockers"],
+                     "selected_contract_observations_match": c["selected_contract_observations_match"]}
+          print("ISSUE160_EXACT_CONTRACT_SHA256=" + value["sha256"])
+          print("ISSUE160_EXACT_CONTRACT_SUMMARY=" + gate.canonical(summary).decode("ascii"))
+          PY

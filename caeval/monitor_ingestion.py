@@ -16,6 +16,7 @@ from . import institution_access as access, unified_assessment as u
 from . import institution_lifecycle_monitor as monitor, diagnostic_imaging as d
 from . import buyer_manual, buyer_agent, monitor_grant_policy as grant_policy
 from . import monitor_grant_capacity as grant_capacity
+from . import institution_worker_write as writes
 
 MAX_GRANTS=grant_capacity.MAX_ACTIVE
 MAX_TTL=86400
@@ -132,11 +133,30 @@ def issue(directory,actor,spec,*,confirmed=False):
         row={"id":gid,"token_hash":_hash(token),"monitor":spec["monitor_id"],"owner":spec["owner"],
              "issued_by":actor["user_id"],"expires":int(time.time())+spec["ttl_seconds"],
              "scopes":json.dumps(sorted(spec["scopes"])),"max_uses":spec["max_uses"]}
-        seq=u._audit(conn,actor,ISSUE,gid+":"+_binding(row))
-        conn.execute("INSERT INTO lifecycle_ingestion_grants VALUES(?,?,?,?,?,?,?,?,?,NULL)",
-                     tuple(row[k] for k in ("id","token_hash","monitor","owner","issued_by","expires","scopes","max_uses"))+(seq,))
+        obj=gid+":"+_binding(row)
+        seq=writes.audit(conn,actor["user_id"],ISSUE,obj,append=lambda:u._audit(conn,actor,ISSUE,obj))
+        expected={**row,"audit_seq":seq,"revoked_seq":None}
+        def verify():
+            saved=conn.execute("SELECT * FROM lifecycle_ingestion_grants WHERE id=?",(gid,)).fetchone()
+            return saved is not None and dict(saved)==expected
+        params=tuple(row[k] for k in ("id","token_hash","monitor","owner","issued_by","expires","scopes","max_uses"))+(seq,)
+        writes.one(conn,"INSERT INTO lifecycle_ingestion_grants VALUES(?,?,?,?,?,?,?,?,?,NULL)",params,verify,
+                   label="monitoring ingestion grant issuance")
         return {"grant_id":gid,"bearer_token":token,"expires":row["expires"],
                 "monitor_id":row["monitor"],"scopes":json.loads(row["scopes"])}
+
+
+def _revoke_locked(conn,gid,actor,*,append=None):
+    before=conn.execute("SELECT * FROM lifecycle_ingestion_grants WHERE id=?",(gid,)).fetchone()
+    if not before or before["revoked_seq"] is not None:
+        raise access.AccessDenied("active grant required for revocation")
+    seq=writes.audit(conn,actor,REVOKE,gid,append=append)
+    expected={**dict(before),"revoked_seq":seq}
+    def verify():
+        after=conn.execute("SELECT * FROM lifecycle_ingestion_grants WHERE id=?",(gid,)).fetchone()
+        return after is not None and dict(after)==expected
+    writes.one(conn,"UPDATE lifecycle_ingestion_grants SET revoked_seq=? WHERE id=? AND revoked_seq IS NULL",
+               (seq,gid),verify,label="monitoring ingestion grant revocation")
 
 
 def revoke(directory,actor,gid):
@@ -149,8 +169,7 @@ def revoke(directory,actor,gid):
         if not row:
             raise access.AccessDenied("unknown grant")
         if row["revoked_seq"] is None:
-            seq=u._audit(conn,actor,REVOKE,gid)
-            conn.execute("UPDATE lifecycle_ingestion_grants SET revoked_seq=? WHERE id=?",(seq,gid))
+            _revoke_locked(conn,gid,actor["user_id"],append=lambda:u._audit(conn,actor,REVOKE,gid))
 
 
 def revoke_restored_grants(conn):
@@ -165,9 +184,7 @@ def revoke_restored_grants(conn):
     _inventory(conn)
     rows=conn.execute("SELECT id FROM lifecycle_ingestion_grants WHERE revoked_seq IS NULL ORDER BY id").fetchall()
     for row in rows:
-        access._audit(conn,"local-admin",REVOKE,row["id"])
-        seq=conn.execute("SELECT last_insert_rowid()").fetchone()[0]
-        conn.execute("UPDATE lifecycle_ingestion_grants SET revoked_seq=? WHERE id=?",(seq,row["id"]))
+        _revoke_locked(conn,row["id"],"local-admin")
     _inventory(conn)
     return len(rows)
 
@@ -265,10 +282,17 @@ def submit(directory,token,doc):
         digest=d._digest(payload)
         # Recheck expiry after the batch; an expired transaction rolls back.
         _grant(conn,token)
-        seq=u._audit(conn,actor,USE,grant["id"]+":"+doc["request_id"]+":"+request_digest+":"+digest)
+        obj=grant["id"]+":"+doc["request_id"]+":"+request_digest+":"+digest
+        seq=writes.audit(conn,actor["user_id"],USE,obj,append=lambda:u._audit(conn,actor,USE,obj))
         grant_policy.assert_receipt_lifetime(conn,seq,grant["expires"])
-        conn.execute("INSERT INTO lifecycle_ingestion_requests VALUES(?,?,?,?,?,?)",
-                     (grant["id"],doc["request_id"],request_digest,json.dumps(payload),digest,seq))
+        expected=(grant["id"],doc["request_id"],request_digest,json.dumps(payload),digest,seq)
+        def verify():
+            row=conn.execute("SELECT grant_id,request_id,request_digest,payload,digest,audit_seq"
+                             " FROM lifecycle_ingestion_requests WHERE grant_id=? AND request_id=?",
+                             (grant["id"],doc["request_id"])).fetchone()
+            return row is not None and tuple(row)==expected
+        writes.one(conn,"INSERT INTO lifecycle_ingestion_requests VALUES(?,?,?,?,?,?)",expected,verify,
+                   label="monitoring ingestion receipt")
         return payload
 
 

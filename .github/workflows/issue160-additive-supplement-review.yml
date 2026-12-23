@@ -1,0 +1,95 @@
+name: Issue 160 native additive supplemental source review
+on:
+  push:
+    branches:
+      - integration/issue-160-full-receipt-reconciliation
+    paths:
+      - .github/workflows/issue160-additive-supplement-review.yml
+      - tools/issue160_additive_supplement_review.py
+      - tests_unit/test_issue160_additive_supplement_review.py
+      - docs/issue160/frozen-additive-supplements-181-184.json
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: issue160-additive-supplement-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  focused:
+    if: github.ref == 'refs/heads/integration/issue-160-full-receipt-reconciliation'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -e ".[dev]"
+      - run: python -m pytest -q tests_unit/test_issue160_additive_supplement_review.py
+  native:
+    if: github.ref == 'refs/heads/integration/issue-160-full-receipt-reconciliation'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: review-tooling
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/pull/181/merge
+          path: baseline
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/pull/184/head
+          path: supplements
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Review every original tree entry and each frozen supplemental boundary
+        working-directory: review-tooling
+        run: |
+          set -euo pipefail
+          umask 077
+          dest="$(mktemp -d "$RUNNER_TEMP/issue160-additive.XXXXXXXX")"
+          trap 'rm -rf "$dest"' EXIT
+          test "$(git -C ../baseline rev-parse HEAD)" = "953cf69b7b109a80747b7bf9040bab9f0120851e"
+          test "$(git -C ../supplements rev-parse HEAD)" = "519bd45c39559144f70450736f095faffd078ede"
+          spec="docs/issue160/frozen-additive-supplements-181-184.json"
+          test "$(git hash-object "$spec")" = "b336891c04e31c1387fe2d661597601b21ea9e3e"
+          spec_pin="$(python -B - "$spec" <<'PY'
+          import sys
+          from tools import issue160_integration_gate as gate
+          from tools import issue160_additive_supplement_review as review
+          print(gate.digest(review.normalize(gate.read_json(sys.argv[1]))))
+          PY
+          )"
+          plan_pin="$(python -B -m tools.issue160_additive_supplement_review freeze --spec "$spec" \
+            --spec-sha256 "$spec_pin" --confirm-private-custody --output "$dest/plan.json")"
+          common=(--plan "$dest/plan.json" --plan-sha256 "$plan_pin" --baseline-repository ../baseline
+                  --supplement-repository ../supplements --confirm-private-custody)
+          pin="$(python -B -m tools.issue160_additive_supplement_review capture "${common[@]}" --output "$dest/report.json")"
+          python -B -m tools.issue160_additive_supplement_review verify "${common[@]}" --report "$dest/report.json" \
+            --report-sha256 "$pin" --output "$dest/replayed.json"
+          cmp "$dest/report.json" "$dest/replayed.json"
+          python -B - "$dest/report.json" <<'PY'
+          import sys
+          from tools import issue160_integration_gate as gate
+          from tools import issue160_additive_supplement_review as review
+          value = gate.read_json(sys.argv[1])
+          p = gate.open_envelope(value, review.REPORT, value["sha256"])
+          assert all(p[key] is False for key in review.FLAGS)
+          print("ISSUE160_ADDITIVE_SUPPLEMENT_SHA256=" + value["sha256"])
+          print("ISSUE160_ADDITIVE_SUPPLEMENT=" + gate.canonical(p).decode("ascii"))
+          PY
+      # No source text, provider response, raw artifact or candidate execution.

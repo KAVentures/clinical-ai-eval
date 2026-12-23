@@ -1,0 +1,98 @@
+name: Issue 160 historical original regression contracts
+on:
+  push:
+    branches:
+      - integration/issue-160-fresh-release-rehearsal
+    paths:
+      - .github/workflows/issue160-historical-contract-campaign.yml
+      - tools/issue160_historical_contract_rehearsal.py
+      - tests_unit/test_issue160_historical_contract_rehearsal.py
+      - docs/issue160/frozen-historical-contract-campaign-181.json
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: issue160-historical-contract-campaign-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  focused:
+    if: github.ref == 'refs/heads/integration/issue-160-fresh-release-rehearsal'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install existing development dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+      - name: Exact original test overlay and private outcome regressions
+        run: python -m pytest -q tests_unit/test_issue160_historical_contract_rehearsal.py
+  historical:
+    if: github.ref == 'refs/heads/integration/issue-160-fresh-release-rehearsal'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        dependency: [162, 163, 168, 170, 177]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: review-tooling
+          persist-credentials: false
+      - name: Retrieve exact frozen 181 source and complete original history
+        uses: actions/checkout@v4
+        with:
+          ref: refs/pull/181/merge
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install shared approved test interpreter dependencies without editable candidate
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r candidate/requirements.txt 'pytest>=8' 'cryptography>=41'
+      - name: Original historical regression contracts against exact candidate
+        working-directory: review-tooling
+        env:
+          DEPENDENCY_PR: ${{ matrix.dependency }}
+        run: |
+          set -euo pipefail
+          umask 077
+          dest="$(mktemp -d "$RUNNER_TEMP/issue160-original-contract.XXXXXXXX")"
+          trap 'rm -rf "$dest"' EXIT
+          test "$(git -C ../candidate rev-parse HEAD)" = "953cf69b7b109a80747b7bf9040bab9f0120851e"
+          plan_pin="$(python -m tools.issue160_historical_contract_rehearsal freeze \
+            --spec docs/issue160/frozen-historical-contract-campaign-181.json \
+            --spec-sha256 689df66055ada228e29a82d57c890a60c097dc2046d43cc8e57d80502dfecbb7 \
+            --confirm-private-custody --output "$dest/plan.json")"
+          python -m tools.issue160_historical_contract_rehearsal run \
+            --repository ../candidate --scratch "$dest" --dependency-pr "$DEPENDENCY_PR" \
+            --plan "$dest/plan.json" --plan-sha256 "$plan_pin" --seconds 900 \
+            --confirm-private-custody --confirm-trusted-disposable-execution \
+            --output "$dest/report.json"
+          python - "$dest/report.json" <<'PY'
+          import json, sys
+          from tools import issue160_historical_contract_rehearsal as review
+          from tools import issue160_integration_gate as gate
+          value = gate.read_json(sys.argv[1])
+          p = gate.open_envelope(value, review.REPORT, value["sha256"])
+          assert all(p[key] is False for key in review.FLAGS)
+          # Report successful production/reconciliation of observations
+          # separately from success of the original test contracts.
+          print("ISSUE160_HISTORICAL_CONTRACT_SHA256=" + value["sha256"])
+          print("ISSUE160_HISTORICAL_CONTRACT=" + json.dumps(p, sort_keys=True, separators=(",", ":")))
+          PY
+      # No raw test output, node identity/key or private profiles are
+      # uploaded. A historical adverse observation is not a CI waiver.

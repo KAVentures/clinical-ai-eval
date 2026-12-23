@@ -6,6 +6,7 @@ different content. This is a separate exploratory research lane.
 """
 import json
 from . import diagnostic_imaging as imaging, institution_access as access
+from . import institution_worker_write as writes, institution_native_storage as native
 
 FROZEN = "diagnostic-imaging-study-frozen"
 SUBMITTED = "diagnostic-imaging-predictions-locked"
@@ -17,7 +18,7 @@ MAX_INPUT = 1024 * 1024
 def _actor(conn, actor, *roles):
     access.require(actor, *roles)
     user = conn.execute("SELECT role,enabled FROM users WHERE id=?", (actor["user_id"],)).fetchone()
-    if not user or not user["enabled"] or user["role"] != actor["role"]:
+    if not user or user["enabled"]!=1 or user["role"] != actor["role"]:
         raise access.AccessDenied("active imaging research account required")
 
 
@@ -44,22 +45,39 @@ def _json(obj):
 
 
 def _audit(conn, actor, action, obj):
-    access._audit(conn, actor["user_id"], action, obj)
-    return conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+    return writes.audit(conn,actor["user_id"],action,obj)
+
+
+_INSERTS={
+    "diagnostic_imaging_studies":("id","payload","digest","actor","audit_seq"),
+    "diagnostic_imaging_submissions":("study","candidate","payload","digest","actor","audit_seq"),
+    "diagnostic_imaging_seals":("study","digest","actor","audit_seq"),
+    "imaging_reference_protocols":("id","payload","digest","actor","audit_seq"),
+    "imaging_reference_ratings":("study","actor","payload","digest","audit_seq"),
+    "imaging_reference_links":("study","plan_digest","digest","actor","audit_seq"),
+    "diagnostic_imaging_collection_receipts":("study","candidate","payload","digest","actor","audit_seq"),
+}
+
+
+_LEDGER=native.Ledger(_INSERTS,"imaging")
+_insert=_LEDGER.insert
+_payload=_LEDGER.payload
+_audit_inventory=_LEDGER.inventory
+
+
+def _payload_rows(conn,table,key,value,*,maximum_rows):
+    if key!=_INSERTS[table][0]:
+        raise access.AccessDenied("invalid imaging storage projection")
+    return _LEDGER.rows(conn,table,maximum_rows,value=value)
 
 
 def _inventory(conn):
     """Detect deleted/extra records and incorrect event linkage, not OS compromise."""
-    for table, action, cols in (
-            ("diagnostic_imaging_studies", FROZEN, ("id", "digest")),
-            ("diagnostic_imaging_submissions", SUBMITTED, ("study", "candidate", "digest")),
-            ("diagnostic_imaging_seals", SEALED, ("study", "digest"))):
-        rows = conn.execute("SELECT audit_seq,actor," + ",".join(cols) + " FROM " + table).fetchall()
-        expected = {(r["audit_seq"], r["actor"], ":".join(r[k] for k in cols)) for r in rows}
-        events = conn.execute("SELECT seq,actor,object_id FROM audit WHERE action=? AND outcome='ok'", (action,)).fetchall()
-        actual = {(r["seq"], r["actor"], r["object_id"]) for r in events}
-        if len(expected) != len(rows) or len(actual) != len(events) or actual != expected:
-            raise access.AccessDenied("imaging audit inventory mismatch")
+    for table,action,cols,limit in (
+            ("diagnostic_imaging_studies",FROZEN,("id","digest"),MAX_STUDIES),
+            ("diagnostic_imaging_submissions",SUBMITTED,("study","candidate","digest"),MAX_STUDIES*imaging.MAX_CANDIDATES),
+            ("diagnostic_imaging_seals",SEALED,("study","digest"),MAX_STUDIES)):
+        _audit_inventory(conn,table,action,cols,limit)
     from . import institution_imaging_reference as reference
     reference._inventory(conn)
     from . import institution_imaging_transport as transport
@@ -69,18 +87,20 @@ def _inventory(conn):
 def _get(conn, ident):
     if not imaging._token(ident):
         raise access.AccessDenied("invalid study identifier")
-    row = conn.execute("SELECT * FROM diagnostic_imaging_studies WHERE id=?", (ident,)).fetchone()
-    if not row:
+    rows=_payload_rows(conn,"diagnostic_imaging_studies","id",ident,maximum_rows=1)
+    if not rows:
         raise access.AccessDenied("unknown imaging study")
-    plan = json.loads(row["payload"])
+    row=rows[0]
+    plan=_payload(row["payload"])
     imaging._verify_plan(plan)
     if plan["digest"] != row["digest"] or plan["spec"]["study_id"] != ident:
         raise access.AccessDenied("imaging study integrity mismatch")
     from . import institution_imaging_reference as reference
     reference.check_link(conn,plan)
     docs = []
-    for sub in conn.execute("SELECT * FROM diagnostic_imaging_submissions WHERE study=? ORDER BY candidate", (ident,)):
-        doc = json.loads(sub["payload"])
+    for sub in sorted(_payload_rows(conn,"diagnostic_imaging_submissions","study",ident,
+                       maximum_rows=imaging.MAX_CANDIDATES),key=lambda r:r["candidate"]):
+        doc=_payload(sub["payload"])
         imaging._predictions(plan, doc)
         if (imaging._digest(doc) != sub["digest"] or doc["candidate"]["id"] != sub["candidate"]
                 or sub["audit_seq"] <= row["audit_seq"]):
@@ -157,8 +177,7 @@ def freeze(directory, actor, spec, approval_digest, *, confirmed=False):
         if conn.execute("SELECT count(*) FROM diagnostic_imaging_studies").fetchone()[0] >= MAX_STUDIES:
             raise access.AccessDenied("imaging study limit reached")
         seq = _audit(conn, actor, FROZEN, ident+":"+plan["digest"])
-        conn.execute("INSERT INTO diagnostic_imaging_studies VALUES(?,?,?,?,?)",
-                     (ident, _json(plan), plan["digest"], actor["user_id"], seq))
+        _insert(conn,"diagnostic_imaging_studies",(ident, _json(plan), plan["digest"], actor["user_id"], seq))
         return ident
 
 
@@ -233,8 +252,7 @@ def submit(directory, actor, ident, doc, *, confirmed=False, receipt=None):
                     raise access.AccessDenied("cannot replace locked collection provenance")
                 return digest
         seq = _audit(conn, actor, SUBMITTED, ident+":"+candidate+":"+digest)
-        conn.execute("INSERT INTO diagnostic_imaging_submissions VALUES(?,?,?,?,?,?)",
-                     (ident, candidate, _json(doc), digest, actor["user_id"], seq))
+        _insert(conn,"diagnostic_imaging_submissions",(ident, candidate, _json(doc), digest, actor["user_id"], seq))
         if receipt is not None:
             transport.record(conn,actor,ident,receipt)
         return digest
@@ -276,8 +294,7 @@ def seal(directory, actor, ident, approval_digest, *, confirmed=False, allow_inc
             raise access.AccessDenied("explicit incomplete-roster seal required")
         evidence = imaging.package(plan, docs)
         seq = _audit(conn, actor, SEALED, ident+":"+evidence["digest"])
-        conn.execute("INSERT INTO diagnostic_imaging_seals VALUES(?,?,?,?)",
-                     (ident, evidence["digest"], actor["user_id"], seq))
+        _insert(conn,"diagnostic_imaging_seals",(ident, evidence["digest"], actor["user_id"], seq))
         return evidence["digest"]
 
 

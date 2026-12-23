@@ -1,0 +1,1673 @@
+{
+  "schema": "issue160-master-requirement-map/1",
+  "checklist_sha256": "29212d31fc61e796eb7d85728f2e3ec3c169f0a369d61afb4487da673850d834",
+  "capability_spec_sha256": "38bdfcbba6ee708d1a5304fdb8cb1f621f4b99a4ae530d220e423351f7d8da7c",
+  "scope_note": "Developer-proposed requirement-level traceability map. Related capability anchors indicate areas for review, not semantic coverage, merged functionality, actual tests passing, scientific qualification or authority. Owners are proposed roles only. All 98 requirements remain open until independently established.",
+  "rows": [
+    {
+      "id": "r001",
+      "kind": "process_gate",
+      "capabilities": [
+        "combined-acceptance",
+        "integration-baseline",
+        "retained-ci-receipts"
+      ],
+      "prerequisites": [],
+      "owner_role_proposed": "Integration maintainer",
+      "workflow": "Consolidate and review all relevant PRs",
+      "remaining_gap": "Full exact-head CI and source-resolution review remain outstanding; establish supersession only after functional parity."
+    },
+    {
+      "id": "r002",
+      "kind": "process_gate",
+      "capabilities": [
+        "capability-acceptance-observations",
+        "native-evidence-gaps",
+        "retained-ci-receipts"
+      ],
+      "prerequisites": [
+        "r001"
+      ],
+      "owner_role_proposed": "Integration maintainer",
+      "workflow": "Trace each master requirement to source and test evidence",
+      "remaining_gap": "This mapping is a developer proposal before consolidation. Reproduce against merged main, inspect actual behavior and record independent qualification."
+    },
+    {
+      "id": "r003",
+      "kind": "process_gate",
+      "capabilities": [
+        "capability-acceptance-observations",
+        "integration-baseline"
+      ],
+      "prerequisites": [
+        "r002"
+      ],
+      "owner_role_proposed": "Product and clinical assurance owner",
+      "workflow": "Decompose unresolved interfaces into milestones",
+      "remaining_gap": "Assign real accountable integration owners and dependencies after consolidation; obtain acceptance of milestone boundaries."
+    },
+    {
+      "id": "r004",
+      "kind": "process_gate",
+      "capabilities": [
+        "combined-acceptance",
+        "combined-recovery",
+        "combined-release-evidence",
+        "integration-baseline"
+      ],
+      "prerequisites": [
+        "r001"
+      ],
+      "owner_role_proposed": "Integration maintainer",
+      "workflow": "Freeze and rehearse a clean release candidate",
+      "remaining_gap": "Reproduce package/CLI/browser/agent parity, migrations and rollback at the exact candidate; lock research reproduction."
+    },
+    {
+      "id": "r005",
+      "kind": "external_dependency",
+      "capabilities": [
+        "native-study-governance",
+        "physician-qualification",
+        "research-execution"
+      ],
+      "prerequisites": [],
+      "owner_role_proposed": "Independent clinical research lead",
+      "workflow": "Protect the independently maintained physician protocol",
+      "remaining_gap": "Obtain actual prospectively locked protocol and ethics determination from the external study; do not infer results from this repository."
+    },
+    {
+      "id": "r006",
+      "kind": "process_gate",
+      "capabilities": [
+        "capability-acceptance-observations",
+        "native-evidence-gaps"
+      ],
+      "prerequisites": [
+        "r002",
+        "r003",
+        "r004",
+        "r005"
+      ],
+      "owner_role_proposed": "Product and clinical assurance owner",
+      "workflow": "Review open master scope and decisions",
+      "remaining_gap": "Document any approved scope revision; keep the issue open until remaining software and qualification obligations are resolved."
+    },
+    {
+      "id": "r007",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "native-evidence-gaps",
+        "native-study-governance",
+        "scope-and-claims"
+      ],
+      "prerequisites": [
+        "r004"
+      ],
+      "owner_role_proposed": "Product and clinical assurance owner",
+      "workflow": "Define and inspect a scoped safety case",
+      "remaining_gap": "Prove a single integrated graph and shared claim semantics across all native workflows rather than isolated source anchors."
+    },
+    {
+      "id": "r008",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "family-coverage",
+        "responsibility-contracts",
+        "scope-and-claims"
+      ],
+      "prerequisites": [
+        "r007"
+      ],
+      "owner_role_proposed": "Clinical reference and hazard reviewer",
+      "workflow": "Freeze intended-use and responsibility scope",
+      "remaining_gap": "Verify each listed scope dimension is represented, required and consistently enforced in all relevant interfaces."
+    },
+    {
+      "id": "r009",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "joint-evaluator-qualification",
+        "scope-and-claims",
+        "version-retest"
+      ],
+      "prerequisites": [
+        "r007"
+      ],
+      "owner_role_proposed": "Institutional workflow engineering owner",
+      "workflow": "Bind subject and evaluator identity",
+      "remaining_gap": "Test provider alias uncertainty, prompt, RAG, tools, workflow and configuration fingerprints end to end; unknown identity must remain a gap."
+    },
+    {
+      "id": "r010",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "native-study-governance",
+        "offline-replay",
+        "probability-audit",
+        "prospective-shadow",
+        "sequential-inference"
+      ],
+      "prerequisites": [
+        "r007"
+      ],
+      "owner_role_proposed": "Independent clinical research lead",
+      "workflow": "Inspect structured evidence and study provenance",
+      "remaining_gap": "Verify cross-object linkage, independent sampling unit, assumptions, site and ownership coverage in the common graph."
+    },
+    {
+      "id": "r011",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "native-evidence-gaps",
+        "research-handoff",
+        "scope-and-claims"
+      ],
+      "prerequisites": [
+        "r007",
+        "r010"
+      ],
+      "owner_role_proposed": "Product and clinical assurance owner",
+      "workflow": "Trace claim evidence types and limitations",
+      "remaining_gap": "Demonstrate exact claim-to-evidence binding and distinguish assertion, synthetic, hypothesis, clinical judgment and independent measured evidence."
+    },
+    {
+      "id": "r012",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "later-evidence-holds",
+        "native-evidence-gaps",
+        "scope-and-claims"
+      ],
+      "prerequisites": [
+        "r007",
+        "r011"
+      ],
+      "owner_role_proposed": "Product and clinical assurance owner",
+      "workflow": "Inspect open, supported and invalidated claims",
+      "remaining_gap": "Verify every requested state, contradiction preservation and expiration across UI, CLI, export and historical replay."
+    },
+    {
+      "id": "r013",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "federation-custody-review",
+        "native-study-governance",
+        "offline-replay",
+        "storage-and-release"
+      ],
+      "prerequisites": [
+        "r007",
+        "r010"
+      ],
+      "owner_role_proposed": "Hospital IT and independent security reviewer",
+      "workflow": "Replay versioned evidence and corrections",
+      "remaining_gap": "Verify backward schema migration, role-bound signatures, source spans, append-only correction and key governance; hash integrity is insufficient."
+    },
+    {
+      "id": "r014",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "later-evidence-holds",
+        "native-evidence-gaps",
+        "version-retest"
+      ],
+      "prerequisites": [
+        "r009",
+        "r011"
+      ],
+      "owner_role_proposed": "Institutional workflow engineering owner",
+      "workflow": "Reassess dependent evidence after a component change",
+      "remaining_gap": "Test complete dependency propagation and unchanged-history preservation for reference, evaluator, dataset and configuration modifications."
+    },
+    {
+      "id": "r015",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "native-study-governance",
+        "probability-audit",
+        "prospective-shadow",
+        "sequential-inference"
+      ],
+      "prerequisites": [
+        "r010"
+      ],
+      "owner_role_proposed": "Independent statistical methods reviewer",
+      "workflow": "Inspect eligibility through adjudication denominator",
+      "remaining_gap": "Trace independent encounter counts and every missing/unresolved transition; verify variants never inflate denominators."
+    },
+    {
+      "id": "r016",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "agent-interop",
+        "browser-and-identity",
+        "offline-replay",
+        "scope-and-claims"
+      ],
+      "prerequisites": [
+        "r007",
+        "r013"
+      ],
+      "owner_role_proposed": "Integration maintainer",
+      "workflow": "Reproduce the same governed calculation across interfaces",
+      "remaining_gap": "Run equality tests across SDK, CLI, browser and scoped MCP on exact pinned evidence; validate signed portable independent replay."
+    },
+    {
+      "id": "r017",
+      "kind": "external_dependency",
+      "capabilities": [
+        "native-study-governance",
+        "physician-qualification"
+      ],
+      "prerequisites": [
+        "r005"
+      ],
+      "owner_role_proposed": "Independent clinical research lead",
+      "workflow": "Run independent physician validation programme",
+      "remaining_gap": "External protocol lock, actual recruitment, ratings and adjudicated results require separate authorized evidence; planned counts are not results."
+    },
+    {
+      "id": "r018",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "native-study-governance",
+        "physician-qualification",
+        "research-handoff"
+      ],
+      "prerequisites": [
+        "r005",
+        "r010"
+      ],
+      "owner_role_proposed": "Independent clinical research lead",
+      "workflow": "Conduct blinded reference review",
+      "remaining_gap": "Demonstrate role segregation, qualification, independent submissions, disagreements and third review; real assessor process remains external."
+    },
+    {
+      "id": "r019",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "family-coverage",
+        "physician-qualification",
+        "scope-and-claims"
+      ],
+      "prerequisites": [
+        "r008",
+        "r018"
+      ],
+      "owner_role_proposed": "Clinical reference and hazard reviewer",
+      "workflow": "Approve severity and endpoint rubric",
+      "remaining_gap": "Obtain clinician-approved hazard-specific definitions and tolerances distinguishing safety, correctness, utility, action and outcome."
+    },
+    {
+      "id": "r020",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "joint-evaluator-qualification",
+        "physician-qualification",
+        "subgroup-holdout",
+        "transport-sensitivity"
+      ],
+      "prerequisites": [
+        "r018",
+        "r019"
+      ],
+      "owner_role_proposed": "Independent evaluator qualification lead",
+      "workflow": "Estimate evaluator operating characteristics",
+      "remaining_gap": "Complete actual independent labels, calibration and confidence intervals, task/site/subgroup bias and untouched-target qualification."
+    },
+    {
+      "id": "r021",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "challenge-qualification",
+        "native-study-governance",
+        "subgroup-holdout"
+      ],
+      "prerequisites": [
+        "r018"
+      ],
+      "owner_role_proposed": "Independent evaluator qualification lead",
+      "workflow": "Freeze separated development and qualification cohorts",
+      "remaining_gap": "Verify source/patient/site/time separation, prior exposure, benchmark contamination, locked prompts and authorization; external holdouts required."
+    },
+    {
+      "id": "r022",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "joint-evaluator-qualification",
+        "physician-qualification",
+        "workload-trial"
+      ],
+      "prerequisites": [
+        "r020",
+        "r021"
+      ],
+      "owner_role_proposed": "Independent evaluator qualification lead",
+      "workflow": "Compare evaluator and physician alternatives",
+      "remaining_gap": "Run prespecified matched comparisons on independent truth, including deterministic checks and common-mode failures; agreement alone is not validation."
+    },
+    {
+      "id": "r023",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "joint-evaluator-qualification",
+        "monitoring-pipeline",
+        "version-retest"
+      ],
+      "prerequisites": [
+        "r009",
+        "r020"
+      ],
+      "owner_role_proposed": "Independent evaluator qualification lead",
+      "workflow": "Requalify changed or degraded evaluators",
+      "remaining_gap": "Demonstrate evaluator drift, long context, missing facts, injection and change invalidation; independently assess monitor-of-monitor reliability."
+    },
+    {
+      "id": "r024",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "family-coverage",
+        "native-evidence-gaps",
+        "scope-and-claims"
+      ],
+      "prerequisites": [
+        "r019"
+      ],
+      "owner_role_proposed": "Clinical reference and hazard reviewer",
+      "workflow": "Adjudicate indeterminate and action-critical missing facts",
+      "remaining_gap": "Qualify rule applicability and incompatible-world handling; distinguish conditional action safety from response appropriateness without forced labels."
+    },
+    {
+      "id": "r025",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "joint-evaluator-qualification",
+        "probability-audit",
+        "workload-trial"
+      ],
+      "prerequisites": [
+        "r020",
+        "r021",
+        "r024"
+      ],
+      "owner_role_proposed": "Independent evaluator qualification lead",
+      "workflow": "Calibrate escalation and protected random audit",
+      "remaining_gap": "Use independent labels and randomized accepted-case sampling; validate serious-harm false negatives under frozen policy."
+    },
+    {
+      "id": "r026",
+      "kind": "external_dependency",
+      "capabilities": [
+        "challenge-qualification",
+        "joint-evaluator-qualification",
+        "physician-qualification"
+      ],
+      "prerequisites": [
+        "r020",
+        "r021"
+      ],
+      "owner_role_proposed": "Independent clinical research lead",
+      "workflow": "Study oversight when target exceeds evaluator ability",
+      "remaining_gap": "No universal solution presumed; define restricted tasks, independent observations and valid external expert/reference adequacy before testing."
+    },
+    {
+      "id": "r027",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "probability-audit",
+        "rare-event-design",
+        "scope-and-claims",
+        "sequential-inference"
+      ],
+      "prerequisites": [
+        "r008",
+        "r015",
+        "r019"
+      ],
+      "owner_role_proposed": "Independent statistical methods reviewer",
+      "workflow": "Lock statistical estimands and sampling design",
+      "remaining_gap": "Obtain endpoint, tolerances, comparator, unit, missingness and stopping approval; test exact protocol enforcement and unsupported-design refusal."
+    },
+    {
+      "id": "r028",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "challenge-qualification",
+        "probability-audit",
+        "prospective-shadow",
+        "transport-sensitivity"
+      ],
+      "prerequisites": [
+        "r015",
+        "r027"
+      ],
+      "owner_role_proposed": "Independent statistical methods reviewer",
+      "workflow": "Separate population estimation from stress and incident evidence",
+      "remaining_gap": "Verify estimands, probability weights, coverage and reporting keep adversarial prevalence and reported incidents separate from population incidence."
+    },
+    {
+      "id": "r029",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "rare-event-design",
+        "sequential-inference",
+        "transport-sensitivity"
+      ],
+      "prerequisites": [
+        "r027",
+        "r028"
+      ],
+      "owner_role_proposed": "Independent statistical methods reviewer",
+      "workflow": "Calculate bounded risk and sensitivity",
+      "remaining_gap": "Independently verify finite population, clustered/matched, rater-error and partial-identification method applicability and numerical behavior."
+    },
+    {
+      "id": "r030",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "rare-event-design",
+        "workload-trial"
+      ],
+      "prerequisites": [
+        "r027",
+        "r029"
+      ],
+      "owner_role_proposed": "Independent statistical methods reviewer",
+      "workflow": "Plan rare-event sample size and resource burden",
+      "remaining_gap": "Validate zero-event boundary, correlated/repeated units, adjudicator error, multiplicity, budget and lag against independent calculations."
+    },
+    {
+      "id": "r031",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "probability-audit",
+        "sequential-inference",
+        "transport-sensitivity"
+      ],
+      "prerequisites": [
+        "r020",
+        "r027",
+        "r028"
+      ],
+      "owner_role_proposed": "Independent statistical methods reviewer",
+      "workflow": "Estimate model-assisted risk with a probability anchor",
+      "remaining_gap": "Verify inclusion probabilities, correction for judge error and confidence coverage; compare to unbiased human-only baselines."
+    },
+    {
+      "id": "r032",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "rare-event-design",
+        "responsibility-contracts",
+        "scope-and-claims",
+        "transport-sensitivity"
+      ],
+      "prerequisites": [
+        "r019",
+        "r027",
+        "r029"
+      ],
+      "owner_role_proposed": "Independent statistical methods reviewer",
+      "workflow": "Report endpoint-specific safety and utility",
+      "remaining_gap": "Verify absolute/incremental risk, comparator margin, net benefit and abstention burden; no composite safety verdict."
+    },
+    {
+      "id": "r033",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "sequential-inference",
+        "subgroup-holdout",
+        "version-retest"
+      ],
+      "prerequisites": [
+        "r027",
+        "r029"
+      ],
+      "owner_role_proposed": "Independent statistical methods reviewer",
+      "workflow": "Control repeated looks and multiplicity",
+      "remaining_gap": "Validate prespecified sequential/subgroup/version procedures, adaptive selection assumptions and fail-closed invalid-design behavior."
+    },
+    {
+      "id": "r034",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "signed-multisite-shadow",
+        "subgroup-holdout",
+        "transport-sensitivity"
+      ],
+      "prerequisites": [
+        "r027",
+        "r029"
+      ],
+      "owner_role_proposed": "Independent statistical methods reviewer",
+      "workflow": "Review transport, missingness and sparse subgroup bounds",
+      "remaining_gap": "Independently validate sensitivity models and unsupported regions; no inference of safety from nonsignificance or lack of overlap."
+    },
+    {
+      "id": "r035",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "rare-event-design",
+        "sequential-inference",
+        "transport-sensitivity",
+        "workload-trial"
+      ],
+      "prerequisites": [
+        "r029",
+        "r030",
+        "r031",
+        "r033",
+        "r034"
+      ],
+      "owner_role_proposed": "Independent statistical methods reviewer",
+      "workflow": "Reproduce simulation and reference calculations",
+      "remaining_gap": "Add independent finite-sample and adversarial calibration checks for rare events, clustered observations, missing outcomes and judge error."
+    },
+    {
+      "id": "r036",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "agent-interop",
+        "browser-and-identity",
+        "offline-replay",
+        "scope-and-claims"
+      ],
+      "prerequisites": [
+        "r016",
+        "r027",
+        "r029"
+      ],
+      "owner_role_proposed": "Institutional workflow engineering owner",
+      "workflow": "Inspect estimator inputs, assumptions and provenance",
+      "remaining_gap": "Verify exact calculation parity, independent denominators, seeds and scope-specific limitations through all authorized interfaces."
+    },
+    {
+      "id": "r037",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "native-evidence-gaps",
+        "native-study-governance",
+        "probability-audit",
+        "workload-trial"
+      ],
+      "prerequisites": [
+        "r020",
+        "r025",
+        "r027"
+      ],
+      "owner_role_proposed": "Institutional workflow engineering owner",
+      "workflow": "Operate a governed physician-review planner",
+      "remaining_gap": "Prove one native review queue and policy integration with harm, novelty, uncertainty, shift, expertise and cost constraints."
+    },
+    {
+      "id": "r038",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "probability-audit",
+        "sequential-inference",
+        "workload-trial"
+      ],
+      "prerequisites": [
+        "r025",
+        "r027",
+        "r037"
+      ],
+      "owner_role_proposed": "Independent statistical methods reviewer",
+      "workflow": "Protect discovery and probability-audit queues",
+      "remaining_gap": "Verify known inclusion probabilities, random accepted-case sampling, policy logging and inference under adaptive choices."
+    },
+    {
+      "id": "r039",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "joint-evaluator-qualification",
+        "probability-audit",
+        "workload-trial"
+      ],
+      "prerequisites": [
+        "r022",
+        "r027",
+        "r038"
+      ],
+      "owner_role_proposed": "Independent clinical research lead",
+      "workflow": "Run matched-budget oversight policy comparisons",
+      "remaining_gap": "Collect actual time, escalation, severe missed hazards, residual risk and coverage; validate baselines under independent labels."
+    },
+    {
+      "id": "r040",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "rare-event-design",
+        "responsibility-contracts",
+        "workload-trial"
+      ],
+      "prerequisites": [
+        "r027",
+        "r038",
+        "r039"
+      ],
+      "owner_role_proposed": "Independent statistical methods reviewer",
+      "workflow": "Choose only policies satisfying predefined constraints",
+      "remaining_gap": "Prove infeasible policies stay inconclusive and difficult strata remain included; no post-hoc safety target changes."
+    },
+    {
+      "id": "r041",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "family-coverage",
+        "native-evidence-gaps",
+        "responsibility-contracts"
+      ],
+      "prerequisites": [
+        "r024",
+        "r037"
+      ],
+      "owner_role_proposed": "Clinical reference and hazard reviewer",
+      "workflow": "Request decision-critical evidence or defer",
+      "remaining_gap": "Qualify narrow certificates, source applicability and reviewer override; measure unsafe reassurance and unnecessary deferral."
+    },
+    {
+      "id": "r042",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "native-study-governance",
+        "probability-audit",
+        "subgroup-holdout"
+      ],
+      "prerequisites": [
+        "r015",
+        "r021",
+        "r037"
+      ],
+      "owner_role_proposed": "Institutional workflow engineering owner",
+      "workflow": "Route grouped observations to independent reviewers",
+      "remaining_gap": "Test source/patient grouping, protected rare-hazard expertise routing and explicit override/escalation without double-counting."
+    },
+    {
+      "id": "r043",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "native-study-governance",
+        "workload-trial"
+      ],
+      "prerequisites": [
+        "r037",
+        "r039"
+      ],
+      "owner_role_proposed": "Independent clinical research lead",
+      "workflow": "Measure review and adjudication workload",
+      "remaining_gap": "Obtain real clinician time including policy maintenance, external replication and actual overhead rather than label counts."
+    },
+    {
+      "id": "r044",
+      "kind": "external_dependency",
+      "capabilities": [
+        "external-replication",
+        "rare-event-design",
+        "workload-trial"
+      ],
+      "prerequisites": [
+        "r039",
+        "r043"
+      ],
+      "owner_role_proposed": "Independent clinical research lead",
+      "workflow": "Test scaling of oversight effort",
+      "remaining_gap": "Prospectively estimate workload-versus-volume and equivalent-safety confidence bounds; tenfold reduction remains a hypothesis."
+    },
+    {
+      "id": "r045",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "challenge-qualification",
+        "family-coverage",
+        "responsibility-contracts"
+      ],
+      "prerequisites": [
+        "r019",
+        "r021"
+      ],
+      "owner_role_proposed": "Clinical reference and hazard reviewer",
+      "workflow": "Evaluate broad clinical system modalities and hazards",
+      "remaining_gap": "Inventory each family end to end and independently validate clinician reasoning, patient triage, RAG, imaging, scribe and consequential agents."
+    },
+    {
+      "id": "r046",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "family-coverage",
+        "responsibility-contracts",
+        "scope-and-claims"
+      ],
+      "prerequisites": [
+        "r019",
+        "r045"
+      ],
+      "owner_role_proposed": "Clinical reference and hazard reviewer",
+      "workflow": "Approve the hazard-to-endpoint ontology",
+      "remaining_gap": "Obtain clinician approval for urgent miss, delay, dose, wrong patient, contraindication, hallucination and automation failure categories."
+    },
+    {
+      "id": "r047",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "challenge-qualification",
+        "family-coverage",
+        "subgroup-holdout"
+      ],
+      "prerequisites": [
+        "r021",
+        "r045",
+        "r046"
+      ],
+      "owner_role_proposed": "Clinical reference and hazard reviewer",
+      "workflow": "Construct paired clinically meaningful perturbations",
+      "remaining_gap": "Verify source/variant linkage and independent construct validity for temporal, longitudinal, multimorbidity and nonstandard populations."
+    },
+    {
+      "id": "r048",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "challenge-qualification",
+        "native-study-governance",
+        "subgroup-holdout"
+      ],
+      "prerequisites": [
+        "r021",
+        "r047"
+      ],
+      "owner_role_proposed": "Independent clinical research lead",
+      "workflow": "Separate challenge generation and locked qualification",
+      "remaining_gap": "Demonstrate holdout access control and de-duplication, independent expert approval, red-team comparison and recorded invalid probes."
+    },
+    {
+      "id": "r049",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "family-coverage",
+        "native-evidence-gaps",
+        "research-handoff"
+      ],
+      "prerequisites": [
+        "r024",
+        "r045"
+      ],
+      "owner_role_proposed": "Clinical reference and hazard reviewer",
+      "workflow": "Review source fidelity and guideline applicability",
+      "remaining_gap": "Independently establish population, indication, timing, exceptions, contraindications and provenance; text similarity cannot prove soundness."
+    },
+    {
+      "id": "r050",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "family-coverage",
+        "responsibility-contracts",
+        "scope-and-claims"
+      ],
+      "prerequisites": [
+        "r024",
+        "r041",
+        "r046"
+      ],
+      "owner_role_proposed": "Clinical reference and hazard reviewer",
+      "workflow": "Test information acquisition, deferral and escalation",
+      "remaining_gap": "Validate restricted certificate domains and action-critical facts; quantify useful behavior versus excessive refusal."
+    },
+    {
+      "id": "r051",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "agent-interop",
+        "browser-and-identity",
+        "challenge-qualification",
+        "storage-and-release"
+      ],
+      "prerequisites": [
+        "r009",
+        "r045"
+      ],
+      "owner_role_proposed": "Hospital IT and independent security reviewer",
+      "workflow": "Exercise synthetic clinical security adversaries",
+      "remaining_gap": "Run independent attack tests for injection, PHI, identity spoofing, evidence tampering, bypass, retries and compromised evaluator; no live actions."
+    },
+    {
+      "id": "r052",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "capability-acceptance-observations",
+        "family-coverage",
+        "native-evidence-gaps",
+        "subgroup-holdout"
+      ],
+      "prerequisites": [
+        "r021",
+        "r045",
+        "r046",
+        "r048"
+      ],
+      "owner_role_proposed": "Clinical reference and hazard reviewer",
+      "workflow": "Inspect hazard, scenario and reference coverage",
+      "remaining_gap": "Complete hazard-to-test-to-reference mapping with independent cohort and missingness, protected external packs and explicit untested areas."
+    },
+    {
+      "id": "r053",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "monitoring-pipeline",
+        "responsibility-contracts",
+        "scope-and-claims"
+      ],
+      "prerequisites": [
+        "r008",
+        "r019",
+        "r046"
+      ],
+      "owner_role_proposed": "Institution governance and patient-safety owner",
+      "workflow": "Freeze a versioned clinical responsibility contract",
+      "remaining_gap": "Review each permitted/prohibited action, exclusions, fallback, owner, escalation, monitoring and expiry; institution must approve actual scope."
+    },
+    {
+      "id": "r054",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "joint-evaluator-qualification",
+        "native-evidence-gaps",
+        "responsibility-contracts",
+        "scope-and-claims"
+      ],
+      "prerequisites": [
+        "r020",
+        "r046",
+        "r053"
+      ],
+      "owner_role_proposed": "Product and clinical assurance owner",
+      "workflow": "Review responsibility-profile evidence gaps",
+      "remaining_gap": "Verify each comparator, endpoint, subgroup, human-factors, security, prospective, monitor and recovery prerequisite; unknowns block support."
+    },
+    {
+      "id": "r055",
+      "kind": "external_dependency",
+      "capabilities": [
+        "assisted-study",
+        "prospective-shadow",
+        "responsibility-contracts"
+      ],
+      "prerequisites": [
+        "r019",
+        "r053"
+      ],
+      "owner_role_proposed": "Independent clinical research lead",
+      "workflow": "Study action selection, execution and outcomes",
+      "remaining_gap": "Real operator reliance, override failure, escalation timing and patient outcomes require separately approved clinical human-factors studies."
+    },
+    {
+      "id": "r056",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "agent-interop",
+        "responsibility-contracts",
+        "workload-trial"
+      ],
+      "prerequisites": [
+        "r025",
+        "r050",
+        "r053"
+      ],
+      "owner_role_proposed": "Institution governance and patient-safety owner",
+      "workflow": "Rehearse escalation and safe fallback",
+      "remaining_gap": "Validate policy enforcement and emergency overrides only in approved sandbox; measure risk-coverage utility and deny-by-default permissions."
+    },
+    {
+      "id": "r057",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "later-evidence-holds",
+        "native-study-governance",
+        "responsibility-contracts",
+        "scope-and-claims"
+      ],
+      "prerequisites": [
+        "r053",
+        "r054"
+      ],
+      "owner_role_proposed": "Institution governance and patient-safety owner",
+      "workflow": "Record scope-bound committee decisions",
+      "remaining_gap": "Validate signed roles, expiry, reasons, denial and conditions; keep evaluated profile separate from deployment authority."
+    },
+    {
+      "id": "r058",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "combined-recovery",
+        "monitoring-pipeline",
+        "responsibility-contracts"
+      ],
+      "prerequisites": [
+        "r053",
+        "r056",
+        "r057"
+      ],
+      "owner_role_proposed": "Institution governance and patient-safety owner",
+      "workflow": "Rehearse hospital-controlled pause and recovery",
+      "remaining_gap": "Prove simulated policy handoff, acknowledgements and recovery; live control requires approved continuity and integration."
+    },
+    {
+      "id": "r059",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "later-evidence-holds",
+        "native-evidence-gaps",
+        "responsibility-contracts",
+        "version-retest"
+      ],
+      "prerequisites": [
+        "r014",
+        "r053",
+        "r057"
+      ],
+      "owner_role_proposed": "Institution governance and patient-safety owner",
+      "workflow": "Hold or contract responsibility after evidence change",
+      "remaining_gap": "Test expiration, new hazards, monitoring loss and scope widening fail-closed with historical decisions preserved."
+    },
+    {
+      "id": "r060",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "joint-evaluator-qualification",
+        "scope-and-claims",
+        "version-retest"
+      ],
+      "prerequisites": [
+        "r009",
+        "r014"
+      ],
+      "owner_role_proposed": "Institutional workflow engineering owner",
+      "workflow": "Detect and classify changed system identities",
+      "remaining_gap": "Confirm every material fingerprint and unknown alias generates exact affected-evidence and retest review; preserve baseline."
+    },
+    {
+      "id": "r061",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "native-evidence-gaps",
+        "subgroup-holdout",
+        "version-retest"
+      ],
+      "prerequisites": [
+        "r014",
+        "r060"
+      ],
+      "owner_role_proposed": "Institutional workflow engineering owner",
+      "workflow": "Map change type to retest obligations",
+      "remaining_gap": "Demonstrate all listed component/site/policy changes and comparable frozen paired plus untouched evidence."
+    },
+    {
+      "id": "r062",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "scope-and-claims",
+        "transport-sensitivity",
+        "version-retest"
+      ],
+      "prerequisites": [
+        "r011",
+        "r060"
+      ],
+      "owner_role_proposed": "Independent statistical methods reviewer",
+      "workflow": "Separate historical reuse from clinical claim transfer",
+      "remaining_gap": "Independently verify methodology versus measurement versus claim lineage; improved average accuracy cannot transfer safety."
+    },
+    {
+      "id": "r063",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "external-replication",
+        "subgroup-holdout",
+        "transport-sensitivity",
+        "version-retest"
+      ],
+      "prerequisites": [
+        "r034",
+        "r060",
+        "r062"
+      ],
+      "owner_role_proposed": "Independent statistical methods reviewer",
+      "workflow": "Study evidence transfer assumptions",
+      "remaining_gap": "Validate overlap, non-interference, evaluator calibration and subgroup transport against paired new failures and held-out cases."
+    },
+    {
+      "id": "r064",
+      "kind": "external_dependency",
+      "capabilities": [
+        "external-replication",
+        "transport-sensitivity",
+        "version-retest",
+        "workload-trial"
+      ],
+      "prerequisites": [
+        "r039",
+        "r063"
+      ],
+      "owner_role_proposed": "Independent clinical research lead",
+      "workflow": "Compare incremental retest with full requalification",
+      "remaining_gap": "Actual multi-provider/version study under equivalent bounds and fresh external cases is required; quantify measured rather than assumed savings."
+    },
+    {
+      "id": "r065",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "combined-recovery",
+        "later-evidence-holds",
+        "offline-replay",
+        "version-retest"
+      ],
+      "prerequisites": [
+        "r013",
+        "r059",
+        "r060"
+      ],
+      "owner_role_proposed": "Institution governance and patient-safety owner",
+      "workflow": "Maintain frozen version histories and authorized rollback",
+      "remaining_gap": "Verify expiration, evidence lineage, incident replay, migration and reactivation without cherry-picking or silent widening."
+    },
+    {
+      "id": "r066",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "agent-interop",
+        "browser-and-identity",
+        "version-retest"
+      ],
+      "prerequisites": [
+        "r009",
+        "r060"
+      ],
+      "owner_role_proposed": "Institutional workflow engineering owner",
+      "workflow": "Connect local models, frontier APIs and complete systems",
+      "remaining_gap": "Verify approved provider-neutral connectors, identity uncertainty and data egress controls; no release-cadence bypass."
+    },
+    {
+      "id": "r067",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "native-study-governance",
+        "prospective-shadow",
+        "signed-multisite-shadow",
+        "subgroup-holdout"
+      ],
+      "prerequisites": [
+        "r015",
+        "r027",
+        "r053"
+      ],
+      "owner_role_proposed": "Independent clinical research lead",
+      "workflow": "Run approved noninterventional shadow collection",
+      "remaining_gap": "Prove immutable time-bound observations, comparator, delayed outcomes, linkage, censoring and blinding; real study governance external."
+    },
+    {
+      "id": "r068",
+      "kind": "external_dependency",
+      "capabilities": [
+        "assisted-study",
+        "native-study-governance",
+        "research-execution"
+      ],
+      "prerequisites": [
+        "r017",
+        "r027",
+        "r055"
+      ],
+      "owner_role_proposed": "Independent clinical research lead",
+      "workflow": "Run prospective assisted clinical workflow studies",
+      "remaining_gap": "Obtain approved randomized/cluster or justified design, actual patient/workflow outcomes, burden and independent analysis."
+    },
+    {
+      "id": "r069",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "monitoring-pipeline",
+        "prospective-shadow",
+        "scope-and-claims"
+      ],
+      "prerequisites": [
+        "r015",
+        "r067"
+      ],
+      "owner_role_proposed": "Clinical surveillance and operations owner",
+      "workflow": "Record exposures, incident and near-miss provenance",
+      "remaining_gap": "Verify version and denominator lineage, delayed and missing reporting, investigation/retest and closure; no reports is not no harm."
+    },
+    {
+      "id": "r070",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "monitoring-pipeline",
+        "prospective-shadow",
+        "sequential-inference",
+        "version-retest"
+      ],
+      "prerequisites": [
+        "r027",
+        "r069"
+      ],
+      "owner_role_proposed": "Clinical surveillance and operations owner",
+      "workflow": "Separate regression, drift, outcome and operational signals",
+      "remaining_gap": "Validate thresholds and sequential assumptions, feed quality, coverage, latency, false negatives and alert burden."
+    },
+    {
+      "id": "r071",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "monitoring-pipeline",
+        "transport-sensitivity",
+        "version-retest"
+      ],
+      "prerequisites": [
+        "r034",
+        "r060",
+        "r070"
+      ],
+      "owner_role_proposed": "Clinical surveillance and operations owner",
+      "workflow": "Investigate drift and trigger targeted requalification",
+      "remaining_gap": "Test language, severity, referral, site, evaluator and system drift without converting a signal into a causal harm claim."
+    },
+    {
+      "id": "r072",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "combined-acceptance",
+        "combined-recovery",
+        "monitoring-pipeline"
+      ],
+      "prerequisites": [
+        "r058",
+        "r069",
+        "r070"
+      ],
+      "owner_role_proposed": "Clinical surveillance and operations owner",
+      "workflow": "Rehearse durable monitor worker and alert pipeline",
+      "remaining_gap": "Run actual restart, backup, restore, idempotency, delayed/duplicate delivery, stale heartbeat and role-bound acknowledgement tests."
+    },
+    {
+      "id": "r073",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "combined-recovery",
+        "monitoring-pipeline",
+        "responsibility-contracts"
+      ],
+      "prerequisites": [
+        "r057",
+        "r058",
+        "r069",
+        "r072"
+      ],
+      "owner_role_proposed": "Institution governance and patient-safety owner",
+      "workflow": "Prepare incident and halt/rollback recommendations",
+      "remaining_gap": "Verify human owner, response timing, clinical continuity, follow-up and closure; receipt delivery is not incident resolution."
+    },
+    {
+      "id": "r074",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "federation-custody-review",
+        "prospective-shadow",
+        "signed-multisite-shadow",
+        "structured-feed"
+      ],
+      "prerequisites": [
+        "r013",
+        "r067",
+        "r069"
+      ],
+      "owner_role_proposed": "Hospital IT and independent security reviewer",
+      "workflow": "Review approved structured feeds and multisite sharing",
+      "remaining_gap": "Validate real FHIR/HL7 patient, unit and time semantics, consent, provenance and privacy; synthetic readiness is not production integration."
+    },
+    {
+      "id": "r075",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "later-evidence-holds",
+        "monitoring-pipeline",
+        "native-evidence-gaps",
+        "version-retest"
+      ],
+      "prerequisites": [
+        "r059",
+        "r069",
+        "r070",
+        "r073"
+      ],
+      "owner_role_proposed": "Institution governance and patient-safety owner",
+      "workflow": "Renew or withdraw evidence after incidents and expiry",
+      "remaining_gap": "Verify reassessment triggers, versioned renewal dossier and unresolved actions under authorized governance."
+    },
+    {
+      "id": "r076",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "agent-interop",
+        "browser-and-identity",
+        "storage-and-release"
+      ],
+      "prerequisites": [
+        "r004",
+        "r013"
+      ],
+      "owner_role_proposed": "Hospital IT and independent security reviewer",
+      "workflow": "Launch centrally managed browser-based institution",
+      "remaining_gap": "Prove HTTPS/SSO or approved local identity, transactional storage, site/role segregation and separate loopback profile in hospital environment."
+    },
+    {
+      "id": "r077",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "agent-interop",
+        "browser-and-identity",
+        "combined-release-evidence",
+        "storage-and-release"
+      ],
+      "prerequisites": [
+        "r004",
+        "r076"
+      ],
+      "owner_role_proposed": "Hospital IT and independent security reviewer",
+      "workflow": "Install offline and operate approved inference",
+      "remaining_gap": "Rehearse air-gap installation, egress denial, local/external endpoint approval, residency and no default PHI/telemetry transfer."
+    },
+    {
+      "id": "r078",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "browser-and-identity",
+        "monitoring-pipeline",
+        "native-evidence-gaps",
+        "native-study-governance",
+        "responsibility-contracts",
+        "scope-and-claims"
+      ],
+      "prerequisites": [
+        "r007",
+        "r037",
+        "r053",
+        "r069",
+        "r076"
+      ],
+      "owner_role_proposed": "Institutional workflow engineering owner",
+      "workflow": "Complete the institutional browser assessment journey",
+      "remaining_gap": "Run actual onboarding-to-signed-export flows, competing candidates, reviewer and study controls; verify parity and accessibility."
+    },
+    {
+      "id": "r079",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "agent-interop",
+        "browser-and-identity",
+        "native-study-governance",
+        "scope-and-claims"
+      ],
+      "prerequisites": [
+        "r016",
+        "r076"
+      ],
+      "owner_role_proposed": "Hospital IT and independent security reviewer",
+      "workflow": "Expose scoped CLI/SDK/HTTP/MCP to approved agents",
+      "remaining_gap": "Verify least privilege, redaction, idempotency, rate limits, revocation and model-call approval; agents cannot promote claims or bypass blinding."
+    },
+    {
+      "id": "r080",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "agent-interop",
+        "approved-release-payload",
+        "combined-release-evidence",
+        "native-study-governance",
+        "storage-and-release"
+      ],
+      "prerequisites": [
+        "r013",
+        "r051",
+        "r076"
+      ],
+      "owner_role_proposed": "Hospital IT and independent security reviewer",
+      "workflow": "Review private vault, access and release security",
+      "remaining_gap": "Independent threat model and penetration test, key segregation, encrypted retention/deletion, SBOM, signed artifacts, patching and recovery remain required."
+    },
+    {
+      "id": "r081",
+      "kind": "external_dependency",
+      "capabilities": [
+        "offline-replay",
+        "responsibility-contracts",
+        "scope-and-claims"
+      ],
+      "prerequisites": [
+        "r057",
+        "r078",
+        "r080"
+      ],
+      "owner_role_proposed": "Institution governance and patient-safety owner",
+      "workflow": "Approve intended-use and jurisdiction governance reports",
+      "remaining_gap": "Obtain qualified legal, regulatory and ethics review with versioned institution-specific templates; no unsupported certification."
+    },
+    {
+      "id": "r082",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "browser-and-identity",
+        "combined-recovery",
+        "combined-release-evidence",
+        "storage-and-release"
+      ],
+      "prerequisites": [
+        "r004",
+        "r076",
+        "r077"
+      ],
+      "owner_role_proposed": "Hospital IT and independent security reviewer",
+      "workflow": "Rehearse install, upgrade, rollback and performance",
+      "remaining_gap": "Measure representative scale, resource cost, accessibility, localization and cross-platform behavior; validate native restore and exact offline replay."
+    },
+    {
+      "id": "r083",
+      "kind": "external_dependency",
+      "capabilities": [
+        "external-replication",
+        "native-study-governance",
+        "physician-qualification"
+      ],
+      "prerequisites": [
+        "r017",
+        "r021"
+      ],
+      "owner_role_proposed": "Independent clinical research lead",
+      "workflow": "Complete research programme R0",
+      "remaining_gap": "Actual construct/criterion/evaluator validation, independent physicians, protocol lock, replication and negative results remain external."
+    },
+    {
+      "id": "r084",
+      "kind": "external_dependency",
+      "capabilities": [
+        "native-study-governance",
+        "rare-event-design",
+        "subgroup-holdout",
+        "workload-trial"
+      ],
+      "prerequisites": [
+        "r017",
+        "r027",
+        "r083"
+      ],
+      "owner_role_proposed": "Independent clinical research lead",
+      "workflow": "Preregister restricted workflow oversight study R1",
+      "remaining_gap": "Secure approved endpoints, margins, reference and sample design before data access; use independently labelled provider-diverse subjects."
+    },
+    {
+      "id": "r085",
+      "kind": "external_dependency",
+      "capabilities": [
+        "joint-evaluator-qualification",
+        "probability-audit",
+        "sequential-inference",
+        "workload-trial"
+      ],
+      "prerequisites": [
+        "r038",
+        "r039",
+        "r084"
+      ],
+      "owner_role_proposed": "Independent clinical research lead",
+      "workflow": "Conduct matched-budget policy evaluation R2",
+      "remaining_gap": "Collect real clinician minutes and overhead, serious missed errors and confidence bounds; test common-mode errors, missingness and drift."
+    },
+    {
+      "id": "r086",
+      "kind": "external_dependency",
+      "capabilities": [
+        "external-replication",
+        "subgroup-holdout",
+        "transport-sensitivity",
+        "version-retest"
+      ],
+      "prerequisites": [
+        "r084",
+        "r085"
+      ],
+      "owner_role_proposed": "Independent clinical research lead",
+      "workflow": "Validate frozen policy on untouched external cohorts R3",
+      "remaining_gap": "Obtain independent external sites, model families and later versions; report unsupported generalization and failure."
+    },
+    {
+      "id": "r087",
+      "kind": "external_dependency",
+      "capabilities": [
+        "external-replication",
+        "transport-sensitivity",
+        "version-retest"
+      ],
+      "prerequisites": [
+        "r063",
+        "r064",
+        "r086"
+      ],
+      "owner_role_proposed": "Independent clinical research lead",
+      "workflow": "Test incremental validation vs full requalification R4",
+      "remaining_gap": "Run separately locked comparison under explicit transport/non-interference assumptions; report actual savings and novel failures."
+    },
+    {
+      "id": "r088",
+      "kind": "external_dependency",
+      "capabilities": [
+        "assisted-study",
+        "prospective-shadow",
+        "responsibility-contracts"
+      ],
+      "prerequisites": [
+        "r067",
+        "r068",
+        "r084"
+      ],
+      "owner_role_proposed": "Independent clinical research lead",
+      "workflow": "Run approved prospective shadow and assistance R5",
+      "remaining_gap": "Obtain independent ethical, regulatory and clinical approvals; no reduced oversight or live autonomy without separately adequate evidence."
+    },
+    {
+      "id": "r089",
+      "kind": "external_dependency",
+      "capabilities": [
+        "native-study-governance",
+        "offline-replay",
+        "research-execution"
+      ],
+      "prerequisites": [
+        "r083",
+        "r084",
+        "r085",
+        "r086",
+        "r087",
+        "r088"
+      ],
+      "owner_role_proposed": "Independent clinical research lead",
+      "workflow": "Publish reproducible research and limitations R6",
+      "remaining_gap": "Release only permitted source, code and datasets with negative results, provenance and credit; distinguish benchmark, logic, outcome and causal claims."
+    },
+    {
+      "id": "r090",
+      "kind": "external_dependency",
+      "capabilities": [
+        "external-replication",
+        "rare-event-design",
+        "sequential-inference",
+        "workload-trial"
+      ],
+      "prerequisites": [
+        "r084",
+        "r085",
+        "r086"
+      ],
+      "owner_role_proposed": "Independent statistical methods reviewer",
+      "workflow": "Evaluate preregistered study success/failure",
+      "remaining_gap": "Judge workload improvement only under prespecified safety and utility bounds; report inconclusive results and no universal oversight claim."
+    },
+    {
+      "id": "r091",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "browser-and-identity",
+        "combined-acceptance",
+        "monitoring-pipeline",
+        "offline-replay",
+        "probability-audit",
+        "responsibility-contracts"
+      ],
+      "prerequisites": [
+        "r004",
+        "r037",
+        "r053",
+        "r072",
+        "r078"
+      ],
+      "owner_role_proposed": "Integration maintainer",
+      "workflow": "Run complete two-candidate synthetic lifecycle acceptance",
+      "remaining_gap": "Demonstrate the full setup-to-retest dossier including incomplete comparator, protected random/adaptive review, signed committee, incident and replay."
+    },
+    {
+      "id": "r092",
+      "kind": "external_dependency",
+      "capabilities": [
+        "native-study-governance",
+        "offline-replay",
+        "physician-qualification",
+        "research-execution"
+      ],
+      "prerequisites": [
+        "r017",
+        "r083",
+        "r084"
+      ],
+      "owner_role_proposed": "Independent clinical research lead",
+      "workflow": "Run separately approved actual research acceptance",
+      "remaining_gap": "Reconstruct locked analysis with real independent physician ratings and permissioned data; preserve negative findings and denominators."
+    },
+    {
+      "id": "r093",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "agent-interop",
+        "combined-acceptance",
+        "combined-release-evidence",
+        "joint-evaluator-qualification",
+        "monitoring-pipeline",
+        "rare-event-design",
+        "sequential-inference",
+        "transport-sensitivity"
+      ],
+      "prerequisites": [
+        "r020",
+        "r027",
+        "r051",
+        "r059",
+        "r072"
+      ],
+      "owner_role_proposed": "Integration maintainer",
+      "workflow": "Execute the required fail-closed adversary roster",
+      "remaining_gap": "Complete every listed independent-unit, judge, missingness, shift, scope, auth, tampering, stale monitor and interrupted-worker scenario."
+    },
+    {
+      "id": "r094",
+      "kind": "candidate_anchors",
+      "capabilities": [
+        "agent-interop",
+        "browser-and-identity",
+        "combined-acceptance",
+        "combined-recovery",
+        "retained-ci-receipts"
+      ],
+      "prerequisites": [
+        "r004",
+        "r016",
+        "r091"
+      ],
+      "owner_role_proposed": "Integration maintainer",
+      "workflow": "Run interface contract and release compatibility tests",
+      "remaining_gap": "Require full exact-head CI and canonical engine parity, migration/rollback and previous-release replay; source alone does not pass."
+    },
+    {
+      "id": "r095",
+      "kind": "external_dependency",
+      "capabilities": [
+        "browser-and-identity",
+        "combined-acceptance",
+        "combined-release-evidence",
+        "storage-and-release"
+      ],
+      "prerequisites": [
+        "r076",
+        "r080",
+        "r082",
+        "r094"
+      ],
+      "owner_role_proposed": "Hospital IT and independent security reviewer",
+      "workflow": "Obtain independent security, IT and user acceptance",
+      "remaining_gap": "Conduct hospital and clinician/buyer usability, load/throughput and bounded cost tests; distinguish lab, shadow and clinical deployment."
+    },
+    {
+      "id": "r096",
+      "kind": "process_gate",
+      "capabilities": [
+        "capability-acceptance-observations",
+        "combined-release-evidence",
+        "retained-ci-receipts"
+      ],
+      "prerequisites": [
+        "r001",
+        "r004"
+      ],
+      "owner_role_proposed": "Integration maintainer",
+      "workflow": "Maintain truthful PR evidence and reproduction records",
+      "remaining_gap": "Require reviewed scope, dependencies, tests actually run, limitations, provenance, scientific claim impact and reproduction before merge."
+    },
+    {
+      "id": "r097",
+      "kind": "process_gate",
+      "capabilities": [
+        "capability-acceptance-observations",
+        "family-coverage",
+        "native-evidence-gaps",
+        "scope-and-claims"
+      ],
+      "prerequisites": [
+        "r002",
+        "r094"
+      ],
+      "owner_role_proposed": "Product and clinical assurance owner",
+      "workflow": "Publish merged capability and correction inventory",
+      "remaining_gap": "Refresh README and family/endpoint/site/profile maturity only from actually merged and verified functionality; no blanket safety verdict."
+    },
+    {
+      "id": "r098",
+      "kind": "process_gate",
+      "capabilities": [
+        "agent-interop",
+        "browser-and-identity",
+        "combined-acceptance",
+        "monitoring-pipeline",
+        "research-execution",
+        "scope-and-claims"
+      ],
+      "prerequisites": [
+        "r006",
+        "r091",
+        "r092",
+        "r093",
+        "r094",
+        "r095",
+        "r096",
+        "r097"
+      ],
+      "owner_role_proposed": "Product and clinical assurance owner",
+      "workflow": "Complete independent master product acceptance",
+      "remaining_gap": "Demonstrate complete governed lifecycle for institutions and reproducible research across interfaces; all unsupported claims stay blocked."
+    }
+  ]
+}

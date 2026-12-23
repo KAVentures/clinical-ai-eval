@@ -85,7 +85,7 @@ def check(directory,*,services_stopped=False,expect_restored=False):
     root=backup._path(directory)
     buyer.load(root)
     before=backup._inventory(root)
-    backup._sqlite_check(root)
+    protected_checkpoint=backup._sqlite_check(root)
     path=root/"institution"/"access.sqlite3"
     if not path.is_file() or path.is_symlink():
         raise access.AccessDenied("institutional access database is missing")
@@ -119,5 +119,6 @@ def check(directory,*,services_stopped=False,expect_restored=False):
     return {"schema":"institution-lifecycle-preflight/1","ok":ok,
             "storage_integrity_checked":True,"foreign_keys_ok":foreign_keys_ok,
             "ledgers":ledgers,"authorization_counts":authorization,
+            "protected_metadata_checkpoint":protected_checkpoint,
             "expect_restored":expect_restored,"restored_authorization_cleared":restored_ok,
             "source_payloads_replayed":False,"decision_grade":False,"deployment_authorized":False}

@@ -1,0 +1,189 @@
+name: Issue 160 fresh wheelhouse custody rehearsal
+on:
+  push:
+    branches:
+      - integration/issue-160-fresh-release-rehearsal
+    paths:
+      - .github/workflows/issue160-fresh-release-rehearsal.yml
+      - tools/issue160_fresh_release_rehearsal.py
+      - tests_unit/test_issue160_fresh_release_rehearsal.py
+      - docs/issue160/frozen-fresh-rehearsal-181.json
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: issue160-fresh-release-rehearsal-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  focused:
+    if: github.ref == 'refs/heads/integration/issue-160-fresh-release-rehearsal'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install existing development dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+      - name: Fresh rehearsal and original custody regression
+        run: python -m pytest -q tests_unit/test_issue160_fresh_release_rehearsal.py tests_unit/test_issue160_wheelhouse_custody.py tests_unit/test_issue160_install_record_audit_native.py
+  rehearsal:
+    if: github.ref == 'refs/heads/integration/issue-160-fresh-release-rehearsal'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: review-tooling
+          persist-credentials: false
+      - name: Retrieve exact frozen 181 merge checkout
+        uses: actions/checkout@v4
+        with:
+          ref: refs/pull/181/merge
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Refuse moved source or historical archive specification
+        working-directory: review-tooling
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -m 700 "$RUNNER_TEMP/issue160-fresh"
+          test "$(git -C ../candidate rev-parse HEAD)" = "953cf69b7b109a80747b7bf9040bab9f0120851e"
+          python - <<'PY'
+          from tools import issue160_integration_gate as gate
+          from tools import issue160_fresh_release_rehearsal as review
+          spec = gate.read_json("docs/issue160/frozen-fresh-rehearsal-181.json")
+          assert gate.digest(review.normalize(spec)) == "771bdf4f88000bbe9d8a4b443c31b7b2eafb508f10d1c2e7a750bbb35f3c0809"
+          PY
+      - name: Read exact historical payload archive, with read-only credential
+        working-directory: review-tooling
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          dest="$RUNNER_TEMP/issue160-fresh"
+          # The credential is scoped to this read-only step. Neither
+          # candidate build nor disposable installation receives it.
+          gh api --method GET "repos/KAVentures/clinical-ai-eval/actions/runs/47311132909/artifacts?per_page=100&page=1" > "$dest/artifacts.json"
+          gh api --method GET repos/KAVentures/clinical-ai-eval/actions/artifacts/15829156522/zip > "$dest/historical.zip"
+          python - "$dest" <<'PY'
+          from pathlib import Path
+          import sys
+          from tools import issue160_integration_gate as gate
+          from tools import issue160_payload_receipts as receipts
+          from tools import issue160_fresh_release_rehearsal as review
+          root = Path(sys.argv[1])
+          spec = review.normalize(gate.read_json("docs/issue160/frozen-fresh-rehearsal-181.json"))
+          metadata = gate.read_json(root / "artifacts.json")
+          review._historical(spec, metadata, receipts.archive_bytes(root / "historical.zip"))
+          PY
+      - name: Build fresh application and resolve two disposable wheelhouses
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          umask 077
+          dest="$RUNNER_TEMP/issue160-fresh"
+          python -m pip install --upgrade pip build
+          python tools/bundle_data.py
+          python -m build --wheel
+          mkdir -m 700 "$dest/core-original" "$dest/signing-original"
+          python -m pip download --only-binary=:all: --dest "$dest/core-original" dist/*.whl
+          python -m pip download --only-binary=:all: --dest "$dest/signing-original" dist/*.whl 'cryptography>=41'
+          python -c 'from caeval.version import __version__; print(__version__)' > "$dest/version.txt"
+      - name: Prepare, pack twice, restore, install fresh profiles without package index
+        working-directory: review-tooling
+        run: |
+          set -euo pipefail
+          umask 077
+          python - "$RUNNER_TEMP/issue160-fresh" <<'PY'
+          import sys
+          from pathlib import Path
+          from tools import issue160_fresh_release_rehearsal as review
+          from tools import issue160_integration_gate as gate
+          from tools import issue160_wheelhouse_custody as custody
+          from tools import offline_release as release
+          root = Path(sys.argv[1])
+          spec = review.normalize(gate.read_json("docs/issue160/frozen-fresh-rehearsal-181.json"))
+          source = spec["ci_plan"]["identity"]["checkout_sha"]
+          version = (root / "version.txt").read_text().strip()
+          profiles, pins = {}, {}
+          for profile in review.PROFILES:
+              original = root / (profile + "-original")
+              restored = root / (profile + "-restored")
+              a, b = root / (profile + "-original-install"), root / (profile + "-restored-install")
+              archive, second = root / (profile + ".zip"), root / (profile + "-second.zip")
+              # These IDs are generated and trusted for this isolated
+              # rehearsal only. Never copy them into a historical plan.
+              rid = release.prepare(original, version, source)["release_id"]
+              packed = custody.pack(original, rid, archive)
+              repeated = custody.pack(original, rid, second)
+              assert packed == repeated
+              assert release._copy_hash(archive) == release._copy_hash(second)
+              second.unlink()
+              pin = packed["payload"]["archive_sha256"]
+              assert custody.inspect(archive, pin, rid, restored) == packed
+              assert custody.verify(packed, packed["sha256"], archive, pin, rid) == packed
+              # Existing installer uses only the approved local wheel
+              # copies, --no-index and a new side-by-side venv.
+              release.install(original, rid, a, confirmed=True)
+              release.install(restored, rid, b, confirmed=True)
+              profiles[profile] = dict(zip((*review.ROOTS, "archive"), map(str, (original, restored, a, b, archive))))
+              pins[profile] = {"release_id": rid, "archive_sha256": pin, "custody_report_sha256": packed["sha256"]}
+          gate.write_json(root / "profiles.json", profiles)
+          gate.write_json(root / "fresh-pins.json", pins)
+          PY
+      - name: Read-only native source and selected installed payload reconciliation
+        working-directory: review-tooling
+        run: |
+          set -euo pipefail
+          umask 077
+          dest="$RUNNER_TEMP/issue160-fresh"
+          plan_pin="$(python -m tools.issue160_fresh_release_rehearsal freeze \
+            --spec docs/issue160/frozen-fresh-rehearsal-181.json \
+            --spec-sha256 771bdf4f88000bbe9d8a4b443c31b7b2eafb508f10d1c2e7a750bbb35f3c0809 \
+            --fresh-pins "$dest/fresh-pins.json" --confirm-private-custody --output "$dest/plan.json")"
+          common=(--plan "$dest/plan.json" --plan-sha256 "$plan_pin" --repository ../candidate
+                  --profiles "$dest/profiles.json" --artifact-metadata "$dest/artifacts.json"
+                  --historical-archive "$dest/historical.zip" --confirm-private-custody
+                  --confirm-stopped-disposable-installations)
+          pin="$(python -m tools.issue160_fresh_release_rehearsal capture "${common[@]}" --output "$dest/report.json")"
+          python -m tools.issue160_fresh_release_rehearsal verify "${common[@]}" \
+            --report "$dest/report.json" --report-sha256 "$pin" --output "$dest/replayed.json"
+          cmp "$dest/report.json" "$dest/replayed.json"
+          python - "$dest/report.json" <<'PY'
+          import json, sys
+          from tools import issue160_fresh_release_rehearsal as review
+          from tools import issue160_integration_gate as gate
+          value = gate.read_json(sys.argv[1])
+          p = gate.open_envelope(value, review.REPORT, value["sha256"])
+          assert all(p[key] is False for key in review.FLAGS)
+          # Only a bounded, source-free summary is logged. Keep the
+          # actual generated manifests, raw reports and wheelhouse bytes
+          # out of public logs and artifacts.
+          summary = {k:v for k,v in p.items() if k != "historical_to_fresh_comparisons"}
+          summary["historical_to_fresh_comparisons"] = [
+              {k:v for k,v in row.items() if k != "distribution_delta"}
+              for row in p["historical_to_fresh_comparisons"]]
+          print("ISSUE160_FRESH_RELEASE_REHEARSAL_SHA256=" + value["sha256"])
+          print("ISSUE160_FRESH_RELEASE_REHEARSAL=" + json.dumps(summary, sort_keys=True, separators=(",", ":")))
+          PY
+      - name: Remove disposable installations and private rehearsal bytes
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/issue160-fresh"
+      # No raw wheelhouse, source, test or provider archive publication.
+      # This job is not original #181 CI and has no clinical authority.

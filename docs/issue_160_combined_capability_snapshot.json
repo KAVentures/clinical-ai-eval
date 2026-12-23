@@ -1,0 +1,1050 @@
+{
+  "schema": "issue160-capability-source-snapshot/2",
+  "payload": {
+    "issue": 160,
+    "candidate_commit": "644af01079c492bdc179493402db54016a42be19",
+    "object_format": "sha1",
+    "complete_tree_sha256": "f981b4a62fbd19ff21076859c9ff797a7694327602820e703ec4946eedded0b1",
+    "complete_tree_path_count": 839,
+    "spec_sha256": "507276d121f87051f6ee5769bc83329336f7be1f02d00c092f95828a93115ecb",
+    "scope_note": "Curated selected source anchors for the combined issue-160 candidate, expanded from the historical 26-row inventory. Not a complete requirement decomposition or verified execution; no clinical, release or deployment authority. Owner roles are proposed, not assigned.",
+    "capability_row_count": 32,
+    "capability_row_states": {
+      "present_selected_sources_only": 32,
+      "selected_source_missing": 0,
+      "selected_source_wrong_type": 0
+    },
+    "unique_selected_artifact_count": 210,
+    "unique_selected_artifact_states": {
+      "present": 210,
+      "missing": 0,
+      "wrong_type": 0
+    },
+    "selected_artifact_reference_count": 259,
+    "requirements": [
+      {
+        "id": "integration-baseline",
+        "stage": "A",
+        "requirement": "§12 A / consolidation",
+        "capability": "native integration baseline",
+        "owner_role_proposed": "Integration owner",
+        "remaining_gate": "Combined source candidate preserves both branch histories. Run full exact combined CI, independently review the five shared-file reconciliations, verify installed release and native acceptance before merging.",
+        "gate_categories": [
+          "integration_review",
+          "runtime_acceptance"
+        ],
+        "artifacts": [
+          {"path": "caeval/evaluator_native_mcp_acceptance.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "de9dc9f581f9fe4a47695c4008b71b56c0c152f4"}, "state": "present"},
+          {"path": "caeval/hospital_launch_acceptance.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "02f14319b671801de8ae9c4128d652e275a6127a"}, "state": "present"},
+          {"path": "caeval/unified_coverage_contract.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "03c354b5a0609205b46f00c2f90a6fcd112b1a53"}, "state": "present"},
+          {"path": "docs/ISSUE_160_COMBINED_CANDIDATE.md", "kind": "documentation", "entry": {"mode": "100644", "type": "blob", "oid": "457ba22da33d8d2eaad034e29e262752e2a20cea"}, "state": "present"},
+          {"path": "pyproject.toml", "kind": "configuration", "entry": {"mode": "100644", "type": "blob", "oid": "8477a8e4de67050d1f5473326488bd1a1ff08c9f"}, "state": "present"},
+          {"path": "tests_unit/test_evaluator_native_mcp_acceptance.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "60c41e1d1bce2f40c0dae4e120818b718e609a0c"}, "state": "present"},
+          {"path": "tests_unit/test_hospital_launch_acceptance.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "3fd175b393a982fdd842cbbb2b566bf4babea7e2"}, "state": "present"},
+          {"path": "tests_unit/test_issue160_combined_lifecycle.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "afeea0a72ab6e71b110f888099686da92c39837e"}, "state": "present"},
+          {"path": "tests_unit/test_issue160_integration_gate.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "646a80479a2033c453206ab3f67f951d1e9a7aa0"}, "state": "present"},
+          {"path": "tests_unit/test_unified_coverage_contract.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "a5075990947c594e8d8e1f8f29fb45f05d5e435f"}, "state": "present"},
+          {"path": "tools/issue160_integration_gate.py", "kind": "tool", "entry": {"mode": "100644", "type": "blob", "oid": "af1d0715d7f214f9f88191d812de0813d481b219"}, "state": "present"}
+        ],
+        "state": "present_selected_sources_only",
+        "artifact_counts": {
+          "present": 11,
+          "missing": 0,
+          "wrong_type": 0
+        },
+        "runtime_acceptance": "not_assessed_by_inventory",
+        "scientific_maturity": "not_established_by_source_inventory"
+      },
+      {
+        "id": "federation-custody-review",
+        "stage": "B",
+        "requirement": "§2 / independently signed evidence and provenance",
+        "capability": "Federation custody registration, selective delivery and report admission",
+        "owner_role_proposed": "Native institutional owner",
+        "remaining_gate": "Execute exact terminal history and role-separated source/key review in combined CI. Obtain independent key ownership, source truth, governance, and site authorization. Signatures alone do not prove clinical validity.",
+        "gate_categories": [
+          "external_governance",
+          "independent_security_review",
+          "research_method_review",
+          "runtime_acceptance"
+        ],
+        "artifacts": [
+          {"path": "caeval/oversight_federation_custody_delivery.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "a5f459b38a87fe40b42269b7e3822f219c34b41c"}, "state": "present"},
+          {"path": "caeval/oversight_federation_custody_review.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "98fafc64f78ffe55cc50c0fab4f67744381d4f4b"}, "state": "present"},
+          {"path": "caeval/oversight_native_custody_registry.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "3227df06a88c37e5170cba8e57ff4c41e4ad60f7"}, "state": "present"},
+          {"path": "caeval/oversight_native_federation_custody.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "55f4b57a9e3f0f10409b2dd21898bd89065e0e78"}, "state": "present"},
+          {"path": "caeval/oversight_native_federation_custody_cli.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "826d8b08e8e3305a006fae404d7d745773d24fd3"}, "state": "present"},
+          {"path": "caeval/oversight_native_federation_lock.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "189c28fe63f7165f382f146ee729b9ca63254ba2"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_federation_custody_delivery.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "e7e08c6ad9c31cb645052488451cc92b666e7e2f"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_federation_custody_review.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "4e469651d750bb86571feca950a9591551ee965c"}, "state": "present"}
+        ],
+        "state": "present_selected_sources_only",
+        "artifact_counts": {
+          "present": 8,
+          "missing": 0,
+          "wrong_type": 0
+        },
+        "runtime_acceptance": "not_assessed_by_inventory",
+        "scientific_maturity": "not_established_by_source_inventory"
+      },
+      {
+        "id": "native-evidence-gaps",
+        "stage": "B",
+        "requirement": "§2 / explicit missing evidence and handoff",
+        "capability": "Canonical gap projection and longitudinal administrative evidence review",
+        "owner_role_proposed": "Native assurance owner",
+        "remaining_gate": "Execute gap projection, longitudinal review, portable replay and native browser/agent acceptance; absent or supplementary evidence must not satisfy canonical clinical requirements.",
+        "gate_categories": [
+          "clinical_study",
+          "integration_review",
+          "runtime_acceptance"
+        ],
+        "artifacts": [
+          {"path": "caeval/institution_gap_handoff.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "a22d66ab7df807c5afc148c988d7c78b96e2e10b"}, "state": "present"},
+          {"path": "caeval/institution_gap_review.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "d5e249842c0d2aa680807073d197248b7cba4df3"}, "state": "present"},
+          {"path": "caeval/institution_gap_review_web.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "9ba152ac6b87eb71f32837307a3ec80e95cc507d"}, "state": "present"},
+          {"path": "caeval/unified_coverage_contract.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "03c354b5a0609205b46f00c2f90a6fcd112b1a53"}, "state": "present"},
+          {"path": "caeval/unified_gap_handoff.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "d2aa21f287dbb95e19c2f5cf3160a2b5c88780b6"}, "state": "present"},
+          {"path": "tests_unit/test_gap_projection_acceptance.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "a14f53b55054a065f2991858f172010c0797bc72"}, "state": "present"},
+          {"path": "tests_unit/test_institution_gap_handoff.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "8bebb706bd04b3c0a6b99791ed1edb889090b550"}, "state": "present"},
+          {"path": "tests_unit/test_institution_gap_review.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "44e03d619f7fd9fda9937f5a7cac50bef8ab3a61"}, "state": "present"},
+          {"path": "tests_unit/test_unified_coverage_contract.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "a5075990947c594e8d8e1f8f29fb45f05d5e435f"}, "state": "present"}
+        ],
+        "state": "present_selected_sources_only",
+        "artifact_counts": {
+          "present": 9,
+          "missing": 0,
+          "wrong_type": 0
+        },
+        "runtime_acceptance": "not_assessed_by_inventory",
+        "scientific_maturity": "not_established_by_source_inventory"
+      },
+      {
+        "id": "native-study-governance",
+        "stage": "B",
+        "requirement": "§2 / registered study and source provenance",
+        "capability": "Native protected study registration, reviewer and source delivery provenance",
+        "owner_role_proposed": "Native institutional owner",
+        "remaining_gate": "Verify exact independent review assignments, source projection, chronology and real reviewer/source custody. External preregistration is not proved by local audit order.",
+        "gate_categories": [
+          "external_governance",
+          "independent_security_review",
+          "research_method_review",
+          "runtime_acceptance"
+        ],
+        "artifacts": [
+          {"path": "caeval/oversight_native_audit.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "b12c48b128c6d3ab3cff6648ffdc93d94a90209d"}, "state": "present"},
+          {"path": "caeval/oversight_native_audit_inventory.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "4f3575f91445c1a35512b20001d736becd82929f"}, "state": "present"},
+          {"path": "caeval/oversight_native_source.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "fdc880923ca6b7b7f82faae256c5d6ee698de8c5"}, "state": "present"},
+          {"path": "caeval/oversight_native_source_dossier.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "8b854fad8c4745e3ed039c0871d7e5a2cd272cf6"}, "state": "present"},
+          {"path": "caeval/oversight_native_study_lock.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "f4823e07a7d516a7da6f1ba666419603db7a5abc"}, "state": "present"},
+          {"path": "caeval/oversight_source_projection.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "25eb894b236a8ede5c752358b4d98538a8de3f73"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_native_audit.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "865b2acb51c430fd65038e12f5a25219c11246dd"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_native_source.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "8c104c9002a9dc8840f2f28543fa95917130814b"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_native_source_dossier.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "210ebab2bb35878d16d11b4a9f6f8eb550e19f29"}, "state": "present"}
+        ],
+        "state": "present_selected_sources_only",
+        "artifact_counts": {
+          "present": 9,
+          "missing": 0,
+          "wrong_type": 0
+        },
+        "runtime_acceptance": "not_assessed_by_inventory",
+        "scientific_maturity": "not_established_by_source_inventory"
+      },
+      {
+        "id": "offline-replay",
+        "stage": "B",
+        "requirement": "§2 / offline reproduction",
+        "capability": "native and protected replay",
+        "owner_role_proposed": "Research workbench owner",
+        "remaining_gate": "Execute native-method and protected replay acceptance; verify runtime lock, signed release, source custody, independent reproducibility and role parity.",
+        "gate_categories": [
+          "integration_review",
+          "research_method_review",
+          "runtime_acceptance"
+        ],
+        "artifacts": [
+          {"path": "caeval/experimental_evidence.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "731f83fabceed3b364ae01500ff2eb0c0e5ad2d8"}, "state": "present"},
+          {"path": "caeval/oversight_federation_replay_bridge.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "9edd78b15d9cbef8871bba8d4af6b214058581c1"}, "state": "present"},
+          {"path": "caeval/oversight_replay_batch.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "6c18c71c05c1de3e4508cfbd3348e50367e5233e"}, "state": "present"},
+          {"path": "caeval/oversight_replay_io.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "7b115f8214fb4443b40cd1377759ff7d48b167a7"}, "state": "present"},
+          {"path": "caeval/oversight_replay_package.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "27c68de5081d165a1690101005e8631e54b93e78"}, "state": "present"},
+          {"path": "caeval/oversight_replay_registry.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "d7a999024badde907a1e2d73efe0993efe97cde7"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_federation_replay_bridge.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "777b985f75c193e33deef6efe1526d9bdd6a22d2"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_replay.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "ac05cec1bc777c292ed4dd8641f15071aa060c42"}, "state": "present"}
+        ],
+        "state": "present_selected_sources_only",
+        "artifact_counts": {
+          "present": 8,
+          "missing": 0,
+          "wrong_type": 0
+        },
+        "runtime_acceptance": "not_assessed_by_inventory",
+        "scientific_maturity": "not_established_by_source_inventory"
+      },
+      {
+        "id": "research-handoff",
+        "stage": "B",
+        "requirement": "§2 / evidence and scope association",
+        "capability": "research handoff metadata",
+        "owner_role_proposed": "Native institutional owner",
+        "remaining_gate": "Native route, association custody, independent acknowledgement and committee projection exist in combined source. Execute native role, source, release, agent and retention checks; no clinical suite promotion.",
+        "gate_categories": [
+          "external_governance",
+          "integration_review",
+          "runtime_acceptance"
+        ],
+        "artifacts": [
+          {"path": "caeval/oversight_agent_metadata.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "ead0924a12f2d0ed1b0f34ab72756782f6c12ec6"}, "state": "present"},
+          {"path": "caeval/oversight_committee_release.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "5c06b207177a71f630db914a42ca2bf04afce008"}, "state": "present"},
+          {"path": "caeval/oversight_institution_handoff.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "7da15c0123106dd1f9dbcab7e171e9127686667a"}, "state": "present"},
+          {"path": "caeval/oversight_institution_routes.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "fcb88f10aa7f64a95c1ed8abbe61de18bcfaeb09"}, "state": "present"},
+          {"path": "caeval/oversight_institution_store.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "e6d54abba9b2a9768603f60735f9cb6636f9ce5e"}, "state": "present"},
+          {"path": "caeval/oversight_institution_web.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "678d6ad62e955b8c53ca58134f929edd7e13b6f3"}, "state": "present"},
+          {"path": "caeval/research_buyer_coverage.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "20c2d5bc94099774f64218bbf62fd8882e6f5381"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_committee_release.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "6697f2a483600bf259f3d287eeae11c671a93a85"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_institution_acceptance.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "1f1ad03f93d009b0788cd4b9178bb07442dd6d95"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_institution_handoff.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "b5334c85c85cf3f91029506d7d9b0e9763357ea1"}, "state": "present"},
+          {"path": "tests_unit/test_research_buyer_coverage.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "2f3006840a082a14238a11890a4bb9f80367c6f8"}, "state": "present"}
+        ],
+        "state": "present_selected_sources_only",
+        "artifact_counts": {
+          "present": 11,
+          "missing": 0,
+          "wrong_type": 0
+        },
+        "runtime_acceptance": "not_assessed_by_inventory",
+        "scientific_maturity": "not_established_by_source_inventory"
+      },
+      {
+        "id": "scope-and-claims",
+        "stage": "B",
+        "requirement": "§2 / intended use and claim",
+        "capability": "native scope and claim authority",
+        "owner_role_proposed": "Native assurance owner",
+        "remaining_gate": "Extend canonical graph and signed role/identity provenance; verify no alternate claim authority.",
+        "gate_categories": [
+          "clinical_study",
+          "external_governance",
+          "integration_review",
+          "runtime_acceptance"
+        ],
+        "artifacts": [
+          {"path": "caeval/buyer_plan.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "4c38696a0c248fc406c1ee500d36526bca2cf2b5"}, "state": "present"},
+          {"path": "caeval/claim.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "1ad965bff3d2ebb9e23330f134c24de78e13f5b0"}, "state": "present"},
+          {"path": "caeval/intake.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "53b845a37d7f56421ec5c781ed7938cb2ab27b08"}, "state": "present"},
+          {"path": "caeval/manifest.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "604c154e6d82e37d0b8d8cbd8cefbf5e015ad1f5"}, "state": "present"},
+          {"path": "caeval/selection.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "5e7689d9903058ae4b28382323e321a0f9bc9921"}, "state": "present"},
+          {"path": "tests_unit/test_claim_binding.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "4eb9bc02e89f0cd2dd29866c6047c3a0ad070d5c"}, "state": "present"}
+        ],
+        "state": "present_selected_sources_only",
+        "artifact_counts": {
+          "present": 6,
+          "missing": 0,
+          "wrong_type": 0
+        },
+        "runtime_acceptance": "not_assessed_by_inventory",
+        "scientific_maturity": "not_established_by_source_inventory"
+      },
+      {
+        "id": "joint-evaluator-qualification",
+        "stage": "C",
+        "requirement": "§3 / shared evaluator errors",
+        "capability": "joint and paired evaluator qualification",
+        "owner_role_proposed": "Research methods owner",
+        "remaining_gate": "Qualify actual evaluator versions and assess blinded independent cases, provider bias, calibration and reference accuracy.",
+        "gate_categories": [
+          "clinical_study",
+          "research_method_review",
+          "runtime_acceptance"
+        ],
+        "artifacts": [
+          {"path": "caeval/oversight_paired_evaluator.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "ca75971530054d33fb473d847b23ba46d98cfbc1"}, "state": "present"},
+          {"path": "caeval/oversight_panel_analysis.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "a00256f1c4cdd4693e62d44123b3665014c7a618"}, "state": "present"},
+          {"path": "caeval/oversight_panel_contrasts.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "a64e3fa5df1c23bedc334b898ca44e4839e6b483"}, "state": "present"},
+          {"path": "caeval/oversight_panel_protocol.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "e11a5592be5d2841a9fed262c920a25795a08f23"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_paired_evaluator.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "aeb29dddb94691711f34c7b6ffc453f8579b9d3e"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_panel.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "0d399ce37d4b7ff9c3d1cb861038e8c04a8cfaa6"}, "state": "present"}
+        ],
+        "state": "present_selected_sources_only",
+        "artifact_counts": {
+          "present": 6,
+          "missing": 0,
+          "wrong_type": 0
+        },
+        "runtime_acceptance": "not_assessed_by_inventory",
+        "scientific_maturity": "not_established_by_source_inventory"
+      },
+      {
+        "id": "physician-qualification",
+        "stage": "C",
+        "requirement": "§3 / physician study",
+        "capability": "qualification methodology and independent study dependency",
+        "owner_role_proposed": "Clinical research lead",
+        "remaining_gate": "Existing external physician-validation programme must be separately locked, executed and reported; no completed study asserted.",
+        "gate_categories": [
+          "clinical_study",
+          "external_governance",
+          "research_method_review",
+          "runtime_acceptance"
+        ],
+        "artifacts": [
+          {"path": "caeval/oversight_evaluator_qualification.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "11f25cf30fb295b289e3f919715adbe1885f4893"}, "state": "present"},
+          {"path": "caeval/oversight_holdout_bridge.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "14bb1be630320fd5544afa1acc6bac76f4b092d7"}, "state": "present"},
+          {"path": "caeval/portable_calibration.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "60f1c441b891e1c5456249dcc0c50b0b8cfcc32f"}, "state": "present"},
+          {"path": "caeval/review_calibration.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "e2911a17177b8683d1ece950731ed9af809a56e2"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_holdout_evaluator.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "d41f1ce28665655cd86bc35508c6bd18a6c37e7c"}, "state": "present"},
+          {"path": "tests_unit/test_portable_calibration.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "e035077847b9bf7e20c2ae869e0d6c8b217f0727"}, "state": "present"},
+          {"path": "tests_unit/test_review_calibration.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "8940a071ae2f72e4100cfae72de7032ca2dcae36"}, "state": "present"}
+        ],
+        "state": "present_selected_sources_only",
+        "artifact_counts": {
+          "present": 7,
+          "missing": 0,
+          "wrong_type": 0
+        },
+        "runtime_acceptance": "not_assessed_by_inventory",
+        "scientific_maturity": "not_established_by_source_inventory"
+      },
+      {
+        "id": "subgroup-holdout",
+        "stage": "C",
+        "requirement": "§3 / subgroup and leakage",
+        "capability": "protected holdout and subgroup screening",
+        "owner_role_proposed": "Data and clinical research lead",
+        "remaining_gate": "Use independently governed linkage, unseen targets, actual exposure history, and representative site/subgroup cohorts.",
+        "gate_categories": [
+          "clinical_study",
+          "external_governance",
+          "research_method_review",
+          "runtime_acceptance"
+        ],
+        "artifacts": [
+          {"path": "caeval/oversight_holdout_bridge.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "14bb1be630320fd5544afa1acc6bac76f4b092d7"}, "state": "present"},
+          {"path": "caeval/oversight_subgroup_qualification.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "babdbf8778ab8b6fadcb7d09cb10d60ab14568fe"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_holdout_evaluator.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "d41f1ce28665655cd86bc35508c6bd18a6c37e7c"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_subgroup_qualification.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "faa97eb0db729a5f57e66f16ac37017032fb8d5b"}, "state": "present"}
+        ],
+        "state": "present_selected_sources_only",
+        "artifact_counts": {
+          "present": 4,
+          "missing": 0,
+          "wrong_type": 0
+        },
+        "runtime_acceptance": "not_assessed_by_inventory",
+        "scientific_maturity": "not_established_by_source_inventory"
+      },
+      {
+        "id": "probability-audit",
+        "stage": "D",
+        "requirement": "§4 / representative risk",
+        "capability": "protected fixed-frame probability audit",
+        "owner_role_proposed": "Research methods owner",
+        "remaining_gate": "Integrate native governed reviewer queue and representative independently labelled clinical frame.",
+        "gate_categories": [
+          "clinical_study",
+          "research_method_review",
+          "runtime_acceptance"
+        ],
+        "artifacts": [
+          {"path": "caeval/oversight_audit.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "e6cdcf85b842b723bd2f5f00e013a7ad10a1adc4"}, "state": "present"},
+          {"path": "caeval/oversight_finite_population.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "55e3e2ba40e6479fa3e39af6b872bde9ebd3c1a5"}, "state": "present"},
+          {"path": "caeval/oversight_study_ledger.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "f5db883032efa158efddf07e0af89b3b6efb2ba4"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_audit.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "df48f9b45390b6a89850764f0ebd9bfe6841f274"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_finite_population.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "4ae9ce97ce81c8f0fac3caea33680a156f81e685"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_study_ledger.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "fab21d5baa0410e885e750b42787fadad5c51bb2"}, "state": "present"}
+        ],
+        "state": "present_selected_sources_only",
+        "artifact_counts": {
+          "present": 6,
+          "missing": 0,
+          "wrong_type": 0
+        },
+        "runtime_acceptance": "not_assessed_by_inventory",
+        "scientific_maturity": "not_established_by_source_inventory"
+      },
+      {
+        "id": "rare-event-design",
+        "stage": "D",
+        "requirement": "§4 / rare event design",
+        "capability": "exact allocation and design power",
+        "owner_role_proposed": "Research methods owner",
+        "remaining_gate": "Independently choose clinically justified margins, feasible sample sizes and realistic event/cluster assumptions.",
+        "gate_categories": [
+          "clinical_study",
+          "research_method_review",
+          "runtime_acceptance"
+        ],
+        "artifacts": [
+          {"path": "caeval/oversight_allocation.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "d4b4c6873dbf556f4d825fcd26ededb85895af18"}, "state": "present"},
+          {"path": "caeval/oversight_stratified_power.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "132be056a9080fa7da49508978114d6766ae7aa9"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_research.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "a5643ac6248033a58de3cac86d786ed69fa4010a"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_stratified_power.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "c64dc7f0c537cef5640e3ee8b2a5a8a2a91b8692"}, "state": "present"}
+        ],
+        "state": "present_selected_sources_only",
+        "artifact_counts": {
+          "present": 4,
+          "missing": 0,
+          "wrong_type": 0
+        },
+        "runtime_acceptance": "not_assessed_by_inventory",
+        "scientific_maturity": "not_established_by_source_inventory"
+      },
+      {
+        "id": "sequential-inference",
+        "stage": "D",
+        "requirement": "§4 / sequential and model assisted",
+        "capability": "protected repeated looks and auxiliary prediction",
+        "owner_role_proposed": "Research methods owner",
+        "remaining_gate": "Independent statistical review, full simulation suite, prospective locks and no adaptive unregistered stopping.",
+        "gate_categories": [
+          "clinical_study",
+          "research_method_review",
+          "runtime_acceptance"
+        ],
+        "artifacts": [
+          {"path": "caeval/oversight_inference_family.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "e4161da2ae395d497b84ae3bac0d5121a96f12bb"}, "state": "present"},
+          {"path": "caeval/oversight_model_assisted.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "a6424d6e671c1a09d1f44153eac5e91f7aa9233d"}, "state": "present"},
+          {"path": "caeval/oversight_sequential.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "67f3b58549dfd5951185cfea5528a6db3c50fb12"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_advanced_inference.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "d2f8c41de5d6d66b1add207430bac15f242be509"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_inference_family.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "4e7d4f0c82b2f6a3e3943ed4ba2da6a8a7f7d3c0"}, "state": "present"}
+        ],
+        "state": "present_selected_sources_only",
+        "artifact_counts": {
+          "present": 5,
+          "missing": 0,
+          "wrong_type": 0
+        },
+        "runtime_acceptance": "not_assessed_by_inventory",
+        "scientific_maturity": "not_established_by_source_inventory"
+      },
+      {
+        "id": "transport-sensitivity",
+        "stage": "D",
+        "requirement": "§4 / bias and transport",
+        "capability": "reference-error and transport sensitivity",
+        "owner_role_proposed": "Research methods owner",
+        "remaining_gate": "Validate assumptions externally; compare against native clinical statistics and do not infer generalization from conjectured caps.",
+        "gate_categories": [
+          "clinical_study",
+          "research_method_review",
+          "runtime_acceptance"
+        ],
+        "artifacts": [
+          {"path": "caeval/oversight_reference_sensitivity.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "7bd063b3e67261bb9aa4a3d5f19152518a29fd57"}, "state": "present"},
+          {"path": "caeval/oversight_transport_sensitivity.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "2ee78e6eeb8cdb3a9633968c8fe88be687167306"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_advanced_inference.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "d2f8c41de5d6d66b1add207430bac15f242be509"}, "state": "present"}
+        ],
+        "state": "present_selected_sources_only",
+        "artifact_counts": {
+          "present": 3,
+          "missing": 0,
+          "wrong_type": 0
+        },
+        "runtime_acceptance": "not_assessed_by_inventory",
+        "scientific_maturity": "not_established_by_source_inventory"
+      },
+      {
+        "id": "workload-trial",
+        "stage": "D",
+        "requirement": "§5 / review budget and workload",
+        "capability": "selection benchmark and measured randomized trial",
+        "owner_role_proposed": "Clinical research lead",
+        "remaining_gate": "Run independent physician workload study with real review time, overhead, utility and residual harms; integrate native queue/expertise/override.",
+        "gate_categories": [
+          "clinical_study",
+          "external_governance",
+          "research_method_review",
+          "runtime_acceptance"
+        ],
+        "artifacts": [
+          {"path": "caeval/oversight_policy_benchmark.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "ceae27aea2d0cea977e62f3c7d977e5fd30d8bc1"}, "state": "present"},
+          {"path": "caeval/oversight_workload_inference.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "61bab92e6b78c542b800c516c54f7f76ae56bba7"}, "state": "present"},
+          {"path": "caeval/oversight_workload_measurement.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "16c447a58a4c7957bdffe63700ad2f5ccd0ba6ed"}, "state": "present"},
+          {"path": "caeval/oversight_workload_protocol.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "cc700f880a8a34dff95e97e9b5981fa92a09818b"}, "state": "present"},
+          {"path": "caeval/oversight_workload_reference.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "a18638a60887c681ebb20caafa7ddce565abb2df"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_research.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "a5643ac6248033a58de3cac86d786ed69fa4010a"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_workload.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "ff14fa9835a3489d5c592d1137803e4bdc2d29ce"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_workload_reference.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "4371ad76b0451cc3331cad5777728d073b03db13"}, "state": "present"}
+        ],
+        "state": "present_selected_sources_only",
+        "artifact_counts": {
+          "present": 8,
+          "missing": 0,
+          "wrong_type": 0
+        },
+        "runtime_acceptance": "not_assessed_by_inventory",
+        "scientific_maturity": "not_established_by_source_inventory"
+      },
+      {
+        "id": "challenge-qualification",
+        "stage": "E",
+        "requirement": "§6 / challenge qualification",
+        "capability": "separate construct and paired response research",
+        "owner_role_proposed": "Clinical research lead",
+        "remaining_gate": "Connect exact native casepacks and source artifacts; independent reviewers and untouched clinical challenges remain required.",
+        "gate_categories": [
+          "clinical_study",
+          "research_method_review",
+          "runtime_acceptance"
+        ],
+        "artifacts": [
+          {"path": "caeval/oversight_challenge_analysis.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "23aed3d9dcd5b12df3c98e3a25075f9c428540a1"}, "state": "present"},
+          {"path": "caeval/oversight_challenge_construct.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "9193ed1b50dbd77d4498c0b91db8be5938fc4ddc"}, "state": "present"},
+          {"path": "caeval/oversight_challenge_protocol.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "5a906215be789805c406ea346e62e8f5b9e136a5"}, "state": "present"},
+          {"path": "caeval/oversight_challenge_response.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "2f94f6dd0a8fcf73718e86b1bd5439bbae12af1c"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_challenge.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "bdf06048d95c51c485e243fa69a37d39d0b57176"}, "state": "present"}
+        ],
+        "state": "present_selected_sources_only",
+        "artifact_counts": {
+          "present": 5,
+          "missing": 0,
+          "wrong_type": 0
+        },
+        "runtime_acceptance": "not_assessed_by_inventory",
+        "scientific_maturity": "not_established_by_source_inventory"
+      },
+      {
+        "id": "family-coverage",
+        "stage": "E",
+        "requirement": "§6 / family coverage",
+        "capability": "native hazard, test family and validity contracts",
+        "owner_role_proposed": "Native family owner",
+        "remaining_gate": "Audit every runnable family end to end; complete clinician-reviewed hazard ontology and approved source-specific packs.",
+        "gate_categories": [
+          "clinical_study",
+          "research_method_review",
+          "runtime_acceptance"
+        ],
+        "artifacts": [
+          {"path": "caeval/family_sdk.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "6c2cd7c7612a738f0566075567c4e9c26cab63b9"}, "state": "present"},
+          {"path": "caeval/hazards.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "381087f87798128b74faa10af6e0005c39784b52"}, "state": "present"},
+          {"path": "caeval/reference_actions.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "684bc0eda4d4cb5990f65da99d7279c1d87a659d"}, "state": "present"},
+          {"path": "caeval/validity.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "6fb31bfb51b5bc7c386cc35e0b4757267151173a"}, "state": "present"},
+          {"path": "tests_unit/test_hazard_statistical_assurance.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "5ac47a676180c920e47f61fe5e6482752876372c"}, "state": "present"},
+          {"path": "tests_unit/test_reference_actions.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "57f19a5139bd292f5958ff12d4d449d13e731148"}, "state": "present"}
+        ],
+        "state": "present_selected_sources_only",
+        "artifact_counts": {
+          "present": 6,
+          "missing": 0,
+          "wrong_type": 0
+        },
+        "runtime_acceptance": "not_assessed_by_inventory",
+        "scientific_maturity": "not_established_by_source_inventory"
+      },
+      {
+        "id": "responsibility-contracts",
+        "stage": "E",
+        "requirement": "§7 / responsibility contracts",
+        "capability": "synthetic responsibility rehearsal",
+        "owner_role_proposed": "Native governance owner",
+        "remaining_gate": "Map to canonical safety case, approved enforced workflow, human-factors evidence and externally signed committee decisions.",
+        "gate_categories": [
+          "clinical_study",
+          "external_governance",
+          "research_method_review",
+          "runtime_acceptance"
+        ],
+        "artifacts": [
+          {"path": "caeval/oversight_responsibility_contract.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "0869b949d775d7f7eba48fe17b3d9da8698d92fe"}, "state": "present"},
+          {"path": "caeval/oversight_responsibility_rehearsal.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "fbcf685cb7a0e97dabccf64a736cd82cbb1c0242"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_responsibility.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "b53cf43ba61ad411512c435798a17fcf02b6b85b"}, "state": "present"}
+        ],
+        "state": "present_selected_sources_only",
+        "artifact_counts": {
+          "present": 3,
+          "missing": 0,
+          "wrong_type": 0
+        },
+        "runtime_acceptance": "not_assessed_by_inventory",
+        "scientific_maturity": "not_established_by_source_inventory"
+      },
+      {
+        "id": "external-replication",
+        "stage": "F",
+        "requirement": "§8 / external replication",
+        "capability": "locked external cohorts",
+        "owner_role_proposed": "Clinical research lead",
+        "remaining_gate": "Actual untouched independent hospitals, versions, verified source linkage and site-specific results; no generalization yet.",
+        "gate_categories": [
+          "clinical_study",
+          "external_governance",
+          "research_method_review",
+          "runtime_acceptance"
+        ],
+        "artifacts": [
+          {"path": "caeval/oversight_panel_replication.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "d182f416678d336279d5639eb4fa2d83403e1de6"}, "state": "present"},
+          {"path": "caeval/oversight_transport_sensitivity.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "2ee78e6eeb8cdb3a9633968c8fe88be687167306"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_panel_replication.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "e1debb5bb4e66ec5eddfd330c2d25eb5d252c520"}, "state": "present"}
+        ],
+        "state": "present_selected_sources_only",
+        "artifact_counts": {
+          "present": 3,
+          "missing": 0,
+          "wrong_type": 0
+        },
+        "runtime_acceptance": "not_assessed_by_inventory",
+        "scientific_maturity": "not_established_by_source_inventory"
+      },
+      {
+        "id": "later-evidence-holds",
+        "stage": "F",
+        "requirement": "§8 / reassessment and invalidation",
+        "capability": "Post-review administrative holds and withdrawal",
+        "owner_role_proposed": "Native assurance owner",
+        "remaining_gate": "Run full role-separated, multi-hold, stale-head, tamper, current/historical projection and recovery acceptance. No automatic clinical control or investigation verification.",
+        "gate_categories": [
+          "external_governance",
+          "independent_security_review",
+          "integration_review",
+          "runtime_acceptance"
+        ],
+        "artifacts": [
+          {"path": "caeval/oversight_agent_metadata.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "ead0924a12f2d0ed1b0f34ab72756782f6c12ec6"}, "state": "present"},
+          {"path": "caeval/oversight_committee_release.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "5c06b207177a71f630db914a42ca2bf04afce008"}, "state": "present"},
+          {"path": "caeval/oversight_native_custody_holds.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "680ff9e2ff770afaeef15edca0c9cfbb4fbae635"}, "state": "present"},
+          {"path": "caeval/oversight_native_federation_custody_cli.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "826d8b08e8e3305a006fae404d7d745773d24fd3"}, "state": "present"},
+          {"path": "tests_unit/test_issue160_combined_lifecycle.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "afeea0a72ab6e71b110f888099686da92c39837e"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_native_custody_holds.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "fecc2b11405801c2b4c262a1e08917e8bb94da1e"}, "state": "present"}
+        ],
+        "state": "present_selected_sources_only",
+        "artifact_counts": {
+          "present": 6,
+          "missing": 0,
+          "wrong_type": 0
+        },
+        "runtime_acceptance": "not_assessed_by_inventory",
+        "scientific_maturity": "not_established_by_source_inventory"
+      },
+      {
+        "id": "version-retest",
+        "stage": "F",
+        "requirement": "§8 / version identity and retest",
+        "capability": "native retest and protected change impact",
+        "owner_role_proposed": "Native lifecycle owner",
+        "remaining_gate": "Integrate native change triggers and dependency invalidation; execute fresh cases and compare actual savings vs full requalification.",
+        "gate_categories": [
+          "clinical_study",
+          "integration_review",
+          "research_method_review",
+          "runtime_acceptance"
+        ],
+        "artifacts": [
+          {"path": "caeval/matched_version_regression.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "d246a398c0530928bd29d05f5ca7110491fe5756"}, "state": "present"},
+          {"path": "caeval/oversight_change_identity.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "e723e66e631ca427a461f4863ccce7566b6ff3df"}, "state": "present"},
+          {"path": "caeval/oversight_change_impact.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "f8dd1f9a53de78560c746c3a523e2d1038cf4a37"}, "state": "present"},
+          {"path": "caeval/oversight_paired_target.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "b57d2805e0e627307d057290cf00866c686eac0e"}, "state": "present"},
+          {"path": "caeval/oversight_retest_progress.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "d03797543ab37afae8f9c555a202700e03bd2989"}, "state": "present"},
+          {"path": "caeval/version_retest.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "516deac063746b6586a4c804149dfdee1d1b35f4"}, "state": "present"},
+          {"path": "tests_unit/test_matched_version_regression.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "2393909b634a829ae6b9d832a3143d74530516e4"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_change_impact.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "7b37d5b5807e8fc9085dc94d1c2f05720237e6ff"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_paired_target.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "e5968849b13290f2ac77568ca7394fb0e2d4ace5"}, "state": "present"}
+        ],
+        "state": "present_selected_sources_only",
+        "artifact_counts": {
+          "present": 9,
+          "missing": 0,
+          "wrong_type": 0
+        },
+        "runtime_acceptance": "not_assessed_by_inventory",
+        "scientific_maturity": "not_established_by_source_inventory"
+      },
+      {
+        "id": "assisted-study",
+        "stage": "G",
+        "requirement": "§9 / human assistance",
+        "capability": "native assisted-study path",
+        "owner_role_proposed": "Native research owner",
+        "remaining_gate": "Execute approved assisted study after integration acceptance; validate clinically meaningful endpoints, utility, independent reference and human factors.",
+        "gate_categories": [
+          "clinical_study",
+          "external_governance",
+          "research_method_review",
+          "runtime_acceptance"
+        ],
+        "artifacts": [
+          {"path": "caeval/predictive_assisted_coordinator.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "b6e0925066bb693ef6daa1091bdcf90c5423366f"}, "state": "present"},
+          {"path": "caeval/predictive_assisted_reader.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "177114176822df3165bd6b138a48cf272d80b67a"}, "state": "present"},
+          {"path": "caeval/predictive_assisted_trial.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "491110f104674b4c39e32ebbdc5b3bc3da25eb7c"}, "state": "present"},
+          {"path": "caeval/predictive_reference_handoff.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "6dab238ba9f14d35ba1d8b884f07219659fae7ab"}, "state": "present"},
+          {"path": "caeval/predictive_reference_panel.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "7feaec9aeace173d32d680a932878281cf6c7fd7"}, "state": "present"},
+          {"path": "tests_unit/test_predictive_assisted_coordinator.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "6318c4d12269df697756c57236c9a1ed448200f5"}, "state": "present"},
+          {"path": "tests_unit/test_predictive_assisted_reader.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "e360a45f7a8f45051156e32d46bdcac8c5a8f3e7"}, "state": "present"},
+          {"path": "tests_unit/test_predictive_assisted_trial.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "cf8e885935711a4a014b44ae6e583e30512833df"}, "state": "present"},
+          {"path": "tests_unit/test_predictive_reference_panel.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "10d2795b35093d95f46082c9f75ee8e6379e7322"}, "state": "present"}
+        ],
+        "state": "present_selected_sources_only",
+        "artifact_counts": {
+          "present": 9,
+          "missing": 0,
+          "wrong_type": 0
+        },
+        "runtime_acceptance": "not_assessed_by_inventory",
+        "scientific_maturity": "not_established_by_source_inventory"
+      },
+      {
+        "id": "monitoring-pipeline",
+        "stage": "G",
+        "requirement": "§9 / monitor and incident delivery",
+        "capability": "native monitoring and operational pipeline",
+        "owner_role_proposed": "Native lifecycle owner",
+        "remaining_gate": "Run complete combined CI, durable outbox, outage/restore, grant revocation and approved clinical continuity exercises. External monitoring authorization and source truth remain separate.",
+        "gate_categories": [
+          "external_governance",
+          "independent_security_review",
+          "integration_review",
+          "runtime_acceptance"
+        ],
+        "artifacts": [
+          {"path": "caeval/institution_lifecycle.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "fecd7373dc4207971a07c2a764fafe894b211086"}, "state": "present"},
+          {"path": "caeval/institution_lifecycle_monitor.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "52cd92e7622b4cd25e60001a72e26a130a4d7f85"}, "state": "present"},
+          {"path": "caeval/institution_lifecycle_preflight.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "de87fae3257e93a110221e915426c56be6270828"}, "state": "present"},
+          {"path": "caeval/institution_monitor_notifications.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "c6d58e1a1f77b5b81f6f1b91ebfa2a67fed9ad8f"}, "state": "present"},
+          {"path": "caeval/institution_monitoring.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "a352f1390bdba61eb333c1ff8f1717d008df2dcb"}, "state": "present"},
+          {"path": "caeval/monitor_alert_health.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "da5346133df8fe0c2aa12fab48ca21132d6b8a6c"}, "state": "present"},
+          {"path": "caeval/monitor_alert_outbox.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "ac9d2d69d04d55b0cc929d7112afde833bc52681"}, "state": "present"},
+          {"path": "caeval/monitor_alert_relay.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "28658eb51fe0c4931837032de898aa3fbcf39ecd"}, "state": "present"},
+          {"path": "caeval/monitor_alert_worker.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "3c57653d8e6e70e4877b02223097728a45a0b070"}, "state": "present"},
+          {"path": "caeval/monitor_deployment.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "9a4b520cde1384b7f32f48d97370faa9d6272b76"}, "state": "present"},
+          {"path": "caeval/monitor_ingestion.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "e0168053158d50b075374bce9cd640586678675e"}, "state": "present"},
+          {"path": "caeval/monitor_pipeline_health.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "8209129dc8c033988498134043ebc5f9bf7c1ab9"}, "state": "present"},
+          {"path": "caeval/monitor_reassessment.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "da13ccc85081e0223beb715ef74aa9cf64176603"}, "state": "present"},
+          {"path": "tests_unit/test_institution_lifecycle.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "6463bae1521bdf38c3190d0bfae2c0c73a8c1c25"}, "state": "present"},
+          {"path": "tests_unit/test_institution_monitoring.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "c600ce0d1d968c14fc76557a848bc6933c54144e"}, "state": "present"},
+          {"path": "tests_unit/test_issue160_combined_lifecycle.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "afeea0a72ab6e71b110f888099686da92c39837e"}, "state": "present"},
+          {"path": "tests_unit/test_lifecycle_recovery.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "adf9236554036b0c2d82fc84ad8eda01812addd7"}, "state": "present"},
+          {"path": "tests_unit/test_monitor_alert_outbox.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "529cdf46889f356271ea9c37984bf96261b31384"}, "state": "present"},
+          {"path": "tests_unit/test_monitor_alert_worker.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "aa020e6fd744fc8b4ed3c212caedbc111a07c3b7"}, "state": "present"},
+          {"path": "tests_unit/test_monitor_ingestion.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "aa74585f48bd616276bc443ff84f781a1f09d836"}, "state": "present"},
+          {"path": "tests_unit/test_monitor_pipeline_acceptance.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "684e2626a3498e1220632383db3b6f404340c371"}, "state": "present"},
+          {"path": "tests_unit/test_monitor_reassessment.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "f7f901da7e6e21f0b9ecdef3634321a296141908"}, "state": "present"}
+        ],
+        "state": "present_selected_sources_only",
+        "artifact_counts": {
+          "present": 22,
+          "missing": 0,
+          "wrong_type": 0
+        },
+        "runtime_acceptance": "not_assessed_by_inventory",
+        "scientific_maturity": "not_established_by_source_inventory"
+      },
+      {
+        "id": "prospective-shadow",
+        "stage": "G",
+        "requirement": "§9 / shadow study",
+        "capability": "prospective protocol, journal and delayed outcomes",
+        "owner_role_proposed": "Native surveillance and clinical lead",
+        "remaining_gate": "Connect approved real feed, native authenticated references, monitor controls and actual outcome governance; no causal claim.",
+        "gate_categories": [
+          "clinical_study",
+          "external_governance",
+          "research_method_review",
+          "runtime_acceptance"
+        ],
+        "artifacts": [
+          {"path": "caeval/oversight_shadow_ledger.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "eaf1bfe7f81f7e5d20b98663eab101711a3aa224"}, "state": "present"},
+          {"path": "caeval/oversight_shadow_performance.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "1fb5f7d1519ad396aaa2a898dce830e6e43aee8f"}, "state": "present"},
+          {"path": "caeval/oversight_shadow_protocol.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "c14548548766bcfd67de224d32e45d8c0a354c5a"}, "state": "present"},
+          {"path": "caeval/oversight_shadow_report.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "4cab918d41c074183edad6913362d34cff057ea2"}, "state": "present"},
+          {"path": "caeval/oversight_shadow_review.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "8af1965606291c85e387ffb6957f91aac0ee0f1e"}, "state": "present"},
+          {"path": "caeval/oversight_shadow_signal.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "ca23e1ad9494f9634337806f1297bfd72b6b36e8"}, "state": "present"},
+          {"path": "caeval/oversight_shadow_store.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "955a2faa49bc66c04bf6aeb1b2fcc51a8fd8e3b1"}, "state": "present"},
+          {"path": "caeval/prospective_research.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "7d5a1004676fc20b2c52fdbe7d30e772b6d773b4"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_shadow.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "82552643903225abb08e2459fe892c80703e3a12"}, "state": "present"},
+          {"path": "tests_unit/test_prospective_research.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "cac572fc10d34aa66a7c11178390ae6e771dea9c"}, "state": "present"}
+        ],
+        "state": "present_selected_sources_only",
+        "artifact_counts": {
+          "present": 10,
+          "missing": 0,
+          "wrong_type": 0
+        },
+        "runtime_acceptance": "not_assessed_by_inventory",
+        "scientific_maturity": "not_established_by_source_inventory"
+      },
+      {
+        "id": "signed-multisite-shadow",
+        "stage": "G",
+        "requirement": "§9 / multisite prospective observation",
+        "capability": "Independent site journals and signed restricted federation",
+        "owner_role_proposed": "Clinical research lead",
+        "remaining_gate": "Execute multisite synthetic and actual independently approved studies. No pooled risk or clinical generalization from released administrative receipts. Independent source/identity governance remains required.",
+        "gate_categories": [
+          "clinical_study",
+          "external_governance",
+          "independent_security_review",
+          "research_method_review",
+          "runtime_acceptance"
+        ],
+        "artifacts": [
+          {"path": "caeval/oversight_federation_replay_bridge.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "9edd78b15d9cbef8871bba8d4af6b214058581c1"}, "state": "present"},
+          {"path": "caeval/oversight_shadow_federation.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "23f3574220f2551090ebac4e71a2b72a3e38317a"}, "state": "present"},
+          {"path": "caeval/oversight_shadow_federation_signatures.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "abe245aca0f406224d86a800919b0752f2eff4c1"}, "state": "present"},
+          {"path": "caeval/oversight_shadow_federation_signed_store.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "7057cde9dae367bac666e8a1af5cd84fbc0fce25"}, "state": "present"},
+          {"path": "caeval/oversight_shadow_federation_store.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "8ad963e5a4e725b55628293974b438be2e29d694"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_federation_replay_bridge.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "777b985f75c193e33deef6efe1526d9bdd6a22d2"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_shadow_federation.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "0856b5a4ad9a0cbcdf1d70464210000b1fd3b33f"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_shadow_federation_signatures.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "9ffc0c086bf5e257998370a7bde5f4077f71ee71"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_shadow_federation_signed_store.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "5b862a953ddeaabb0978cb7eea2ce09824be0196"}, "state": "present"}
+        ],
+        "state": "present_selected_sources_only",
+        "artifact_counts": {
+          "present": 9,
+          "missing": 0,
+          "wrong_type": 0
+        },
+        "runtime_acceptance": "not_assessed_by_inventory",
+        "scientific_maturity": "not_established_by_source_inventory"
+      },
+      {
+        "id": "structured-feed",
+        "stage": "G",
+        "requirement": "§9 / structured feeds",
+        "capability": "native FHIR readiness",
+        "owner_role_proposed": "Institution IT and clinical data lead",
+        "remaining_gate": "Actual consent, patient linkage, version, units/timestamps, provenance and approved feed integration; synthetic readiness is not production.",
+        "gate_categories": [
+          "clinical_study",
+          "external_governance",
+          "independent_security_review",
+          "runtime_acceptance"
+        ],
+        "artifacts": [
+          {"path": "caeval/fhir_readiness.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "c2f94a030d8dc51d5c7ad0cb26c43ab275371ec8"}, "state": "present"},
+          {"path": "caeval/institution_fhir.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "4779007317c8db5f667adc347e16553d87a6e5ce"}, "state": "present"},
+          {"path": "tests_unit/test_fhir_readiness.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "d7bcfc10eb7d4eb4e62d0ccd950994d7d0b95470"}, "state": "present"}
+        ],
+        "state": "present_selected_sources_only",
+        "artifact_counts": {
+          "present": 3,
+          "missing": 0,
+          "wrong_type": 0
+        },
+        "runtime_acceptance": "not_assessed_by_inventory",
+        "scientific_maturity": "not_established_by_source_inventory"
+      },
+      {
+        "id": "agent-interop",
+        "stage": "H",
+        "requirement": "§10 / agent interoperability",
+        "capability": "native scoped CLI/MCP and gateway",
+        "owner_role_proposed": "Native agent owner",
+        "remaining_gate": "Run combined native CLI/MCP/browser parity and approved agent scope checks; verify protected research metadata cannot authorize unscoped source execution.",
+        "gate_categories": [
+          "external_governance",
+          "independent_security_review",
+          "integration_review",
+          "runtime_acceptance"
+        ],
+        "artifacts": [
+          {"path": "caeval/agent_grants.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "d952ec52f986abc83058fb47213c3e4d880e1940"}, "state": "present"},
+          {"path": "caeval/agent_live.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "fe7fe7088b77255990453133346e2f5d2abcce85"}, "state": "present"},
+          {"path": "caeval/agent_mcp.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "a7f3469e980bfde37cccba3293e9f54c005adcaa"}, "state": "present"},
+          {"path": "caeval/evaluator_agent_gateway.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "f8ab2c48a24b51745a1737a8d85c13805950afc2"}, "state": "present"},
+          {"path": "caeval/evaluator_native_mcp_acceptance.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "de9dc9f581f9fe4a47695c4008b71b56c0c152f4"}, "state": "present"},
+          {"path": "caeval/evaluator_remote_mcp.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "734ecb358159602b8d6fba30efa982a66c2a10d0"}, "state": "present"},
+          {"path": "caeval/oversight_agent_metadata.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "ead0924a12f2d0ed1b0f34ab72756782f6c12ec6"}, "state": "present"},
+          {"path": "tests_unit/test_agent_live.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "acd671d8f48fd936140f25283995691ba495a82f"}, "state": "present"},
+          {"path": "tests_unit/test_agent_mcp.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "0b1e1d6b524451d9ecdb618a1eda13a7c81ef82c"}, "state": "present"},
+          {"path": "tests_unit/test_evaluator_agent_gateway.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "22a7b1fc7f7082d7a0af4aec4bf58a150f897b48"}, "state": "present"},
+          {"path": "tests_unit/test_evaluator_native_mcp_acceptance.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "60c41e1d1bce2f40c0dae4e120818b718e609a0c"}, "state": "present"},
+          {"path": "tests_unit/test_evaluator_remote_mcp.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "a617c9b7095b16e1d8720bac6e6e6c2280db3d08"}, "state": "present"}
+        ],
+        "state": "present_selected_sources_only",
+        "artifact_counts": {
+          "present": 12,
+          "missing": 0,
+          "wrong_type": 0
+        },
+        "runtime_acceptance": "not_assessed_by_inventory",
+        "scientific_maturity": "not_established_by_source_inventory"
+      },
+      {
+        "id": "browser-and-identity",
+        "stage": "H",
+        "requirement": "§10 / native browser and identity",
+        "capability": "institution access and native release",
+        "owner_role_proposed": "Institution platform owner",
+        "remaining_gate": "Both protected and operational routes are in the combined source. Execute native browser and installed acceptance, independent security review, real IT pilot and localization.",
+        "gate_categories": [
+          "external_governance",
+          "independent_security_review",
+          "integration_review",
+          "runtime_acceptance"
+        ],
+        "artifacts": [
+          {"path": "caeval/hospital_launch_acceptance.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "02f14319b671801de8ae9c4128d652e275a6127a"}, "state": "present"},
+          {"path": "caeval/institution_access.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "f95726bf986cb3bb913941b95d69ff45723d3e73"}, "state": "present"},
+          {"path": "caeval/institution_retention.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "69ac37034493563d9975073e573c30069c785edc"}, "state": "present"},
+          {"path": "caeval/institution_web.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "7f029dd4166cbd15366ed409852d8d9bc11712c1"}, "state": "present"},
+          {"path": "caeval/oversight_native_audit_web.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "f47b665e7e481f87ec391b867e9550686536d108"}, "state": "present"},
+          {"path": "caeval/oversight_native_source.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "fdc880923ca6b7b7f82faae256c5d6ee698de8c5"}, "state": "present"},
+          {"path": "tests_unit/test_hospital_launch_acceptance.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "3fd175b393a982fdd842cbbb2b566bf4babea7e2"}, "state": "present"},
+          {"path": "tests_unit/test_institution_acceptance.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "21c75af35db3f9d2f0307b411b01066b56fcb322"}, "state": "present"},
+          {"path": "tests_unit/test_institution_access.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "15d0ec1507d6f63cc105b8ae1cbca94d3f324ee2"}, "state": "present"},
+          {"path": "tests_unit/test_institutional_release.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "3d48757b2c9634dcbb7aa9fb07e84400f24a827c"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_native_audit.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "865b2acb51c430fd65038e12f5a25219c11246dd"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_native_source.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "8c104c9002a9dc8840f2f28543fa95917130814b"}, "state": "present"}
+        ],
+        "state": "present_selected_sources_only",
+        "artifact_counts": {
+          "present": 12,
+          "missing": 0,
+          "wrong_type": 0
+        },
+        "runtime_acceptance": "not_assessed_by_inventory",
+        "scientific_maturity": "not_established_by_source_inventory"
+      },
+      {
+        "id": "combined-acceptance",
+        "stage": "H",
+        "requirement": "§13 / end-to-end software acceptance",
+        "capability": "partial native and protected fixtures",
+        "owner_role_proposed": "Integration owner",
+        "remaining_gate": "Combined source contains native, protected and cross-feature synthetic acceptance. Execute complete exact candidate tests, installed wheel/agent/browser acceptance and independently governed clinical and operational drills.",
+        "gate_categories": [
+          "external_governance",
+          "independent_security_review",
+          "integration_review",
+          "runtime_acceptance"
+        ],
+        "artifacts": [
+          {"path": "caeval/evaluator_native_mcp_acceptance.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "de9dc9f581f9fe4a47695c4008b71b56c0c152f4"}, "state": "present"},
+          {"path": "caeval/hospital_launch_acceptance.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "02f14319b671801de8ae9c4128d652e275a6127a"}, "state": "present"},
+          {"path": "caeval/oversight_advanced_rehearsal.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "bf801293e9b1ede5817d4c81afc1ed700c00548c"}, "state": "present"},
+          {"path": "caeval/oversight_federation_acceptance.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "30773b51f047ea9b59dac6d57ef1b024dd1bc9d6"}, "state": "present"},
+          {"path": "caeval/oversight_institution_acceptance.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "db5c92df069568aed2fac644eb73606bea7341af"}, "state": "present"},
+          {"path": "caeval/oversight_replay_rehearsal.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "ade68847933b273474bcd5aa53cbf32e81f2f1bb"}, "state": "present"},
+          {"path": "tests_unit/test_evaluator_native_mcp_acceptance.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "60c41e1d1bce2f40c0dae4e120818b718e609a0c"}, "state": "present"},
+          {"path": "tests_unit/test_hospital_launch_acceptance.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "3fd175b393a982fdd842cbbb2b566bf4babea7e2"}, "state": "present"},
+          {"path": "tests_unit/test_issue160_combined_lifecycle.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "afeea0a72ab6e71b110f888099686da92c39837e"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_advanced_rehearsal.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "d2c097d39666f9b3936353ef081e7f08d12c9968"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_federation_acceptance.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "778e6127c39cd72860697082a91265575d916ade"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_institution_acceptance.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "1f1ad03f93d009b0788cd4b9178bb07442dd6d95"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_replay.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "ac05cec1bc777c292ed4dd8641f15071aa060c42"}, "state": "present"}
+        ],
+        "state": "present_selected_sources_only",
+        "artifact_counts": {
+          "present": 13,
+          "missing": 0,
+          "wrong_type": 0
+        },
+        "runtime_acceptance": "not_assessed_by_inventory",
+        "scientific_maturity": "not_established_by_source_inventory"
+      },
+      {
+        "id": "combined-recovery",
+        "stage": "H",
+        "requirement": "§10 / operational recovery and data retention",
+        "capability": "Protected registry and monitor grant restore boundary",
+        "owner_role_proposed": "Integration owner",
+        "remaining_gate": "Run native combined restored-workspace acceptance, preserve exact historical evidence, revoke copied live authorizations and externally verify real service continuity and approved recovery.",
+        "gate_categories": [
+          "external_governance",
+          "independent_security_review",
+          "integration_review",
+          "runtime_acceptance"
+        ],
+        "artifacts": [
+          {"path": "caeval/institution_backup.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "794c5594d601f83cf72f84a384228e3d8be4a63a"}, "state": "present"},
+          {"path": "caeval/institution_lifecycle_preflight.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "de87fae3257e93a110221e915426c56be6270828"}, "state": "present"},
+          {"path": "caeval/institution_retention.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "69ac37034493563d9975073e573c30069c785edc"}, "state": "present"},
+          {"path": "caeval/monitor_ingestion.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "e0168053158d50b075374bce9cd640586678675e"}, "state": "present"},
+          {"path": "caeval/oversight_native_custody_holds.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "680ff9e2ff770afaeef15edca0c9cfbb4fbae635"}, "state": "present"},
+          {"path": "caeval/oversight_native_custody_registry.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "3227df06a88c37e5170cba8e57ff4c41e4ad60f7"}, "state": "present"},
+          {"path": "tests_unit/test_issue160_combined_lifecycle.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "afeea0a72ab6e71b110f888099686da92c39837e"}, "state": "present"},
+          {"path": "tests_unit/test_lifecycle_recovery.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "adf9236554036b0c2d82fc84ad8eda01812addd7"}, "state": "present"}
+        ],
+        "state": "present_selected_sources_only",
+        "artifact_counts": {
+          "present": 8,
+          "missing": 0,
+          "wrong_type": 0
+        },
+        "runtime_acceptance": "not_assessed_by_inventory",
+        "scientific_maturity": "not_established_by_source_inventory"
+      },
+      {
+        "id": "research-execution",
+        "stage": "H",
+        "requirement": "§11 R0–R6 / scientific execution",
+        "capability": "research infrastructure; actual outcomes external",
+        "owner_role_proposed": "Clinical research lead",
+        "remaining_gate": "Execute separately preregistered studies with independent review and external replication; publish negative findings and actual costs.",
+        "gate_categories": [
+          "clinical_study",
+          "external_governance",
+          "research_method_review",
+          "runtime_acceptance"
+        ],
+        "artifacts": [
+          {"path": "caeval/oversight_panel_replication.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "d182f416678d336279d5639eb4fa2d83403e1de6"}, "state": "present"},
+          {"path": "caeval/oversight_replay_package.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "27c68de5081d165a1690101005e8631e54b93e78"}, "state": "present"},
+          {"path": "caeval/oversight_workload_inference.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "61bab92e6b78c542b800c516c54f7f76ae56bba7"}, "state": "present"},
+          {"path": "caeval/research_collection.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "c1b0b146e1bc3a21b0a8988760a27abd0fc93e29"}, "state": "present"},
+          {"path": "caeval/research_comparison.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "3a11db767a97dbc86ae133092a1f083fe6a3db49"}, "state": "present"},
+          {"path": "caeval/research_program.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "3827cb7524c04e596f95701f9023e778b2673e4e"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_replay.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "ac05cec1bc777c292ed4dd8641f15071aa060c42"}, "state": "present"},
+          {"path": "tests_unit/test_research_collection.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "c3a57a1685e839383e276dd1739fd7211bc6af36"}, "state": "present"},
+          {"path": "tests_unit/test_research_comparison.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "2afe1e485e0e8f658629e5a64f36ec09bf00be19"}, "state": "present"},
+          {"path": "tests_unit/test_research_program.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "f573c0187407a53816af494c82cea401cf07fa63"}, "state": "present"}
+        ],
+        "state": "present_selected_sources_only",
+        "artifact_counts": {
+          "present": 10,
+          "missing": 0,
+          "wrong_type": 0
+        },
+        "runtime_acceptance": "not_assessed_by_inventory",
+        "scientific_maturity": "not_established_by_source_inventory"
+      },
+      {
+        "id": "storage-and-release",
+        "stage": "H",
+        "requirement": "§10 / retention and release",
+        "capability": "native storage and release acceptance",
+        "owner_role_proposed": "Institution platform and security owner",
+        "remaining_gate": "Verify exact protected registry and operational authorization preservation during backup/restore, retention and migrations. Review installed dependency closure, signing, encryption, key custody and representative load.",
+        "gate_categories": [
+          "external_governance",
+          "independent_security_review",
+          "integration_review",
+          "runtime_acceptance"
+        ],
+        "artifacts": [
+          {"path": "caeval/evaluator_package_release.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "df4a3c47cea1aff6d01a115d355be5b728500b2d"}, "state": "present"},
+          {"path": "caeval/hospital_launch_acceptance.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "02f14319b671801de8ae9c4128d652e275a6127a"}, "state": "present"},
+          {"path": "caeval/institution_backup.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "794c5594d601f83cf72f84a384228e3d8be4a63a"}, "state": "present"},
+          {"path": "caeval/institution_lifecycle_preflight.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "de87fae3257e93a110221e915426c56be6270828"}, "state": "present"},
+          {"path": "caeval/institution_retention.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "69ac37034493563d9975073e573c30069c785edc"}, "state": "present"},
+          {"path": "caeval/oversight_institution_inventory.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "3298ca08aecc319d7390e499e84a49afb76c58ec"}, "state": "present"},
+          {"path": "caeval/oversight_native_custody_holds.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "680ff9e2ff770afaeef15edca0c9cfbb4fbae635"}, "state": "present"},
+          {"path": "caeval/oversight_native_custody_registry.py", "kind": "implementation", "entry": {"mode": "100644", "type": "blob", "oid": "3227df06a88c37e5170cba8e57ff4c41e4ad60f7"}, "state": "present"},
+          {"path": "tests_unit/test_evaluator_package_release.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "65555bbf8a0e0626ad4d1b3f236d49d0ef2896c2"}, "state": "present"},
+          {"path": "tests_unit/test_institution_retention.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "9b965b17959204a13ef52d178871ae87cd5dfe50"}, "state": "present"},
+          {"path": "tests_unit/test_institutional_release.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "3d48757b2c9634dcbb7aa9fb07e84400f24a827c"}, "state": "present"},
+          {"path": "tests_unit/test_lifecycle_recovery.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "adf9236554036b0c2d82fc84ad8eda01812addd7"}, "state": "present"},
+          {"path": "tests_unit/test_offline_release.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "d327253b84477788162604c6cd891db484a1918c"}, "state": "present"},
+          {"path": "tests_unit/test_oversight_native_custody_holds.py", "kind": "test", "entry": {"mode": "100644", "type": "blob", "oid": "fecc2b11405801c2b4c262a1e08917e8bb94da1e"}, "state": "present"}
+        ],
+        "state": "present_selected_sources_only",
+        "artifact_counts": {
+          "present": 14,
+          "missing": 0,
+          "wrong_type": 0
+        },
+        "runtime_acceptance": "not_assessed_by_inventory",
+        "scientific_maturity": "not_established_by_source_inventory"
+      }
+    ],
+    "full_integration_tests_verified": false,
+    "clinical_validation": false,
+    "scientific_maturity_established": false,
+    "release_authorized": false,
+    "deployment_authorized": false,
+    "requirement_completeness_established": false
+  },
+  "sha256": "65c65e38a32aabf8831d14adf3ce8a16eba3fcd0af9215fddc013672755f0318"
+}

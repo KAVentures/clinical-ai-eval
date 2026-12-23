@@ -3,6 +3,7 @@ import json
 from datetime import datetime,timezone
 from . import lifecycle_monitor as m, diagnostic_imaging as d
 from . import institution_access as access, unified_assessment as u
+from . import institution_worker_write as writes
 
 MAX_MONITORS=60
 FROZEN="lifecycle-monitor-frozen"
@@ -70,9 +71,15 @@ def freeze(directory,actor,spec,approval,*,confirmed=False):
         if p["digest"]!=approval or conn.execute("SELECT count(*) FROM lifecycle_monitors").fetchone()[0]>=MAX_MONITORS:
             raise access.AccessDenied("registration differs from approval or limit reached")
         ident=spec["monitor_id"]
-        seq=u._audit(conn,actor,FROZEN,ident+":"+approval)
-        conn.execute("INSERT INTO lifecycle_monitors VALUES(?,?,?,?,?,?,?)",
-                     (ident,spec["programme_id"],spec["vendor_id"],json.dumps(p),approval,actor["user_id"],seq))
+        obj=ident+":"+approval
+        seq=writes.audit(conn,actor["user_id"],FROZEN,obj,append=lambda:u._audit(conn,actor,FROZEN,obj))
+        expected=(ident,spec["programme_id"],spec["vendor_id"],json.dumps(p),approval,actor["user_id"],seq)
+        def verify():
+            row=conn.execute("SELECT id,programme,vendor,payload,digest,actor,audit_seq"
+                             " FROM lifecycle_monitors WHERE id=?",(ident,)).fetchone()
+            return row is not None and tuple(row)==expected
+        writes.one(conn,"INSERT INTO lifecycle_monitors VALUES(?,?,?,?,?,?,?)",expected,verify,
+                   label="lifecycle monitor registration")
         return ident
 
 
@@ -156,9 +163,16 @@ def _event_locked(directory,conn,actor,ident,kind,doc):
     records[kind].append(sealed)
     m.assess(p,records["report"],records["incident"],records["action"],today)
     digest=sealed["digest"]
-    seq=u._audit(conn,actor,EVENT,ident+":"+kind+":"+item+":"+digest)
-    conn.execute("INSERT INTO lifecycle_monitor_events VALUES(?,?,?,?,?,?,?)",
-                 (ident,kind,item,json.dumps(sealed),digest,actor["user_id"],seq))
+    obj=ident+":"+kind+":"+item+":"+digest
+    seq=writes.audit(conn,actor["user_id"],EVENT,obj,append=lambda:u._audit(conn,actor,EVENT,obj))
+    expected=(ident,kind,item,json.dumps(sealed),digest,actor["user_id"],seq)
+    def verify():
+        row=conn.execute("SELECT monitor,kind,item,payload,digest,actor,audit_seq"
+                         " FROM lifecycle_monitor_events WHERE monitor=? AND kind=? AND item=?",
+                         (ident,kind,item)).fetchone()
+        return row is not None and tuple(row)==expected
+    writes.one(conn,"INSERT INTO lifecycle_monitor_events VALUES(?,?,?,?,?,?,?)",expected,verify,
+               label="lifecycle monitor event")
     return digest
 
 

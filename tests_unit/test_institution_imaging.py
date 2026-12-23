@@ -90,6 +90,59 @@ class ImagingBrowserTests(unittest.TestCase):
         self.assertNotIn("private_nonce",json.dumps(rows))
         self.assertFalse(committee.snapshot(self.root,self.actors["observer"],old)["current"])
 
+    def test_freeze_and_submission_require_exact_audit_and_record(self):
+        admin=self.actors["admin"]
+        operator=self.actors["operator"]
+        s=spec()
+        p=service.preview(self.root,admin,s)
+        for clause in (
+            "BEFORE INSERT ON diagnostic_imaging_studies BEGIN SELECT RAISE(IGNORE);",
+            "AFTER INSERT ON diagnostic_imaging_studies BEGIN UPDATE diagnostic_imaging_studies SET actor='changed' WHERE id=NEW.id;",
+            "BEFORE INSERT ON audit WHEN NEW.action='"+service.FROZEN+"' BEGIN SELECT RAISE(IGNORE);",
+        ):
+            with self.subTest(clause=clause):
+                with access.db(self.root) as db:
+                    db.execute("CREATE TRIGGER fixture_fault "+clause+" END")
+                with self.assertRaises(access.AccessDenied):
+                    service.freeze(self.root,admin,s,p["approval_digest"],confirmed=True)
+                with access.db(self.root) as db:
+                    self.assertEqual(db.execute("SELECT count(*) FROM diagnostic_imaging_studies").fetchone()[0],0)
+                    self.assertEqual(db.execute("SELECT count(*) FROM audit WHERE action=?",(service.FROZEN,)).fetchone()[0],0)
+                    db.execute("DROP TRIGGER fixture_fault")
+        ident=service.freeze(self.root,admin,s,p["approval_digest"],confirmed=True)
+        doc=self.template(ident)
+        with access.db(self.root) as db:
+            db.execute("CREATE TRIGGER fixture_fault BEFORE INSERT ON diagnostic_imaging_submissions BEGIN SELECT RAISE(IGNORE); END")
+        with self.assertRaises(access.AccessDenied):
+            service.submit(self.root,operator,ident,doc,confirmed=True)
+        with access.db(self.root) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM audit WHERE action=?",(service.SUBMITTED,)).fetchone()[0],0)
+            db.execute("DROP TRIGGER fixture_fault")
+        service.submit(self.root,operator,ident,doc,confirmed=True)
+
+    def test_seal_and_private_export_refuse_suppressed_audit(self):
+        ident=self.freeze()
+        admin=self.actors["admin"]
+        operator=self.actors["operator"]
+        service.submit(self.root,operator,ident,self.template(ident),confirmed=True)
+        p=service.seal_preview(self.root,admin,ident)
+        with access.db(self.root) as db:
+            db.execute("CREATE TRIGGER fixture_fault BEFORE INSERT ON diagnostic_imaging_seals BEGIN SELECT RAISE(IGNORE); END")
+        with self.assertRaises(access.AccessDenied):
+            service.seal(self.root,admin,ident,p["approval_digest"],confirmed=True,allow_incomplete=True)
+        with access.db(self.root) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM audit WHERE action=?",(service.SEALED,)).fetchone()[0],0)
+            db.execute("DROP TRIGGER fixture_fault")
+        digest=service.seal(self.root,admin,ident,p["approval_digest"],confirmed=True,allow_incomplete=True)
+        with access.db(self.root) as db:
+            db.execute("""CREATE TRIGGER fixture_fault BEFORE INSERT ON audit
+               WHEN NEW.action='diagnostic-imaging-private-evidence-exported' BEGIN SELECT RAISE(IGNORE); END""")
+        with self.assertRaises(access.AccessDenied):
+            service.export(self.root,admin,ident,digest,confirmed=True)
+        with access.db(self.root) as db:
+            db.execute("DROP TRIGGER fixture_fault")
+        self.assertEqual(service.export(self.root,admin,ident,digest,confirmed=True)["digest"],digest)
+
     def test_audit_inventory_loss_fails_closed(self):
         ident=self.freeze()
         service.submit(self.root,self.actors["operator"],ident,self.template(ident),confirmed=True)
@@ -99,6 +152,31 @@ class ImagingBrowserTests(unittest.TestCase):
             service.detail(self.root,self.actors["admin"],ident)
         with self.assertRaises(access.AccessDenied):
             service.overview(self.root,self.actors["observer"],committee=True)
+
+    def test_native_payload_projection_rejects_malformed_and_oversize_evidence(self):
+        ident=self.freeze()
+        with access.db(self.root) as db:
+            original=db.execute("SELECT payload FROM diagnostic_imaging_studies WHERE id=?",(ident,)).fetchone()[0]
+        self.assertIn('"decision_grade":false',original)
+        for raw in (b"\xff","[]","x"*(imaging.MAX_FILE+1),
+                    original.replace('"decision_grade":false','"decision_grade":false,"decision_grade":false')):
+            with self.subTest(length=len(raw)):
+                with access.db(self.root) as db:
+                    db.execute("UPDATE diagnostic_imaging_studies SET payload=? WHERE id=?",(raw,ident))
+                with self.assertRaises(access.AccessDenied):
+                    service.detail(self.root,self.actors["admin"],ident)
+                self.assertEqual(service.overview(self.root,self.actors["observer"],committee=True)[0]["state"],"unavailable")
+        with access.db(self.root) as db:
+            db.execute("UPDATE diagnostic_imaging_studies SET payload=? WHERE id=?",(original,ident))
+        self.assertEqual(service.detail(self.root,self.actors["admin"],ident)["state"],"collecting")
+
+    def test_bounded_audit_inventory_rejects_excess_without_releasing_cases(self):
+        ident=self.freeze()
+        with access.db(self.root) as db:
+            for n in range(service.MAX_STUDIES):
+                access._audit(db,"admin",service.FROZEN,"fixture-"+str(n))
+        with self.assertRaisesRegex(access.AccessDenied,"inventory exceeds"):
+            service.download(self.root,self.actors["operator"],ident,"a","exchange")
 
     def test_private_plan_tampering_unavailable(self):
         ident=self.freeze()

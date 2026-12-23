@@ -72,6 +72,41 @@ class AssessmentHandoffTests(unittest.TestCase):
         with self.assertRaises(buyer.BuyerError):
             assess.check(self.root, result["assessment_id"])
 
+    def test_pack_drift_between_manual_replay_and_assessment_snapshot_is_refused(self):
+        original=manual._pack_bytes
+        calls=[]
+        def drift(directory,pack_id):
+            calls.append(1)
+            if len(calls)==3:
+                path=self.root/"approved-packs"/"fixture"/"cases.json"
+                cases=json.loads(path.read_text())
+                cases[0]["input_text"]+=" Changed after manual replay."
+                path.write_text(json.dumps(cases))
+            return original(directory,pack_id)
+        with patch.object(manual,"_pack_bytes",side_effect=drift):
+            with self.assertRaises(buyer.BuyerError):
+                self.prepare()
+        self.assertGreaterEqual(len(calls),3)
+        self.assertFalse((self.root/"prepared-assessments").exists())
+
+    def test_prepared_file_oversize_and_symlink_are_refused(self):
+        result=self.prepare()
+        path=self.root/"prepared-assessments"/result["assessment_id"]/"responses.json"
+        original=path.read_bytes()
+        path.write_bytes(original+b" ")
+        with self.assertRaises(buyer.BuyerError):
+            assess.check(self.root,result["assessment_id"])
+        path.write_bytes(original)
+        replacement=path.with_name("replacement.json")
+        replacement.write_bytes(original)
+        path.unlink()
+        try:
+            path.symlink_to(replacement)
+        except (OSError,NotImplementedError):
+            self.skipTest("symlinks unavailable")
+        with self.assertRaises(buyer.BuyerError):
+            assess.check(self.root,result["assessment_id"])
+
     def test_panel_drift_is_rejected(self):
         result = self.prepare()
         self.panel.write_bytes(self.panel.read_bytes() + b"\n# changed\n")
@@ -88,6 +123,34 @@ class AssessmentHandoffTests(unittest.TestCase):
         incomplete = manual.import_response(self.root, json.dumps(self.template).encode())
         with self.assertRaises(buyer.BuyerError):
             assess.prepare(self.root, incomplete["submission_id"], "mock", self.gov)
+
+    def test_execution_verifier_consumes_exact_captured_response_and_panel(self):
+        from caeval import buyer_jobs as jobs,buyer_research
+        result=self.prepare()
+        prepared=self.root/"prepared-assessments"/result["assessment_id"]
+        response=prepared/"responses.json"
+        original=json.loads(response.read_text())
+        read=buyer_research._bounded_read
+        def replace_after_read(path,*,max_bytes=None):
+            raw=read(path,max_bytes=max_bytes)
+            if path==response:
+                response.write_text(json.dumps({key:"changed" for key in original}))
+            return raw
+        with patch.object(buyer_research,"_bounded_read",side_effect=replace_after_read):
+            cfg,panel,cases,desc,responses=jobs._read_inputs(prepared,result)
+        self.assertEqual(responses,original)
+        self.assertEqual(cfg.mode,result["mode"])
+        self.assertTrue(panel["judges"])
+        with self.assertRaisesRegex(buyer.BuyerError,"execution input changed"):
+            jobs._read_inputs(prepared,result)
+
+    def test_execution_verifier_refuses_incomplete_definition_inventory(self):
+        from caeval import buyer_jobs as jobs
+        result=self.prepare()
+        prepared=self.root/"prepared-assessments"/result["assessment_id"]
+        invalid={**result,"scientific_definitions":{}}
+        with self.assertRaisesRegex(buyer.BuyerError,"definition inventory changed"):
+            jobs._read_inputs(prepared,invalid)
 
     def test_queue_and_execute_canonical_candidate_assessment_then_review(self):
         from caeval import buyer_jobs as jobs, buyer_physician_review as reviews
@@ -141,6 +204,107 @@ class AssessmentHandoffTests(unittest.TestCase):
             self.assertEqual(jobs.execute(self.root, job["id"])["status"], "failed")
             with self.assertRaises(buyer.BuyerError):
                 jobs.execute(self.root, job["id"])
+
+    def test_queue_creation_and_cancellation_refuse_trigger_side_effects(self):
+        from caeval import buyer_jobs as jobs
+        bound=self.prepare()
+        for timing,body in (
+            ("BEFORE","SELECT RAISE(IGNORE);"),
+            ("AFTER","UPDATE jobs SET real_judges=1 WHERE id=NEW.id;"),
+        ):
+            with self.subTest(timing=timing):
+                with jobs._db(self.root) as db:
+                    db.execute("CREATE TRIGGER fixture_fault "+timing+" INSERT ON jobs BEGIN "+body+" END")
+                    db.commit()
+                with self.assertRaisesRegex(buyer.BuyerError,"queue reservation"):
+                    jobs.enqueue(self.root,bound["assessment_id"])
+                self.assertEqual(jobs.list_jobs(self.root),[])
+                with jobs._db(self.root) as db:
+                    db.execute("DROP TRIGGER fixture_fault")
+                    db.commit()
+        job=jobs.enqueue(self.root,bound["assessment_id"])
+        with jobs._db(self.root) as db:
+            db.execute("""CREATE TRIGGER fixture_fault AFTER UPDATE OF status ON jobs
+              WHEN NEW.status='cancelled' BEGIN UPDATE jobs SET mode='changed' WHERE id=NEW.id; END""")
+            db.commit()
+        with self.assertRaisesRegex(buyer.BuyerError,"queue transition"):
+            jobs.cancel(self.root,job["id"])
+        self.assertEqual(jobs.status(self.root,job["id"]),job)
+        with jobs._db(self.root) as db:
+            db.execute("DROP TRIGGER fixture_fault")
+            db.commit()
+        self.assertEqual(jobs.cancel(self.root,job["id"])["status"],"cancelled")
+
+    def test_malformed_network_flag_never_invokes_runner(self):
+        from caeval import buyer_jobs as jobs
+        job=jobs.enqueue(self.root,self.prepare()["assessment_id"])
+        with jobs._db(self.root) as db:
+            db.execute("UPDATE jobs SET real_judges=2 WHERE id=?",(job["id"],))
+            db.commit()
+        with patch.object(jobs.subprocess,"run") as runner:
+            with self.assertRaisesRegex(buyer.BuyerError,"network policy"):
+                jobs.execute(self.root,job["id"],allow_model_calls=True)
+            runner.assert_not_called()
+
+    def test_suppressed_or_modified_job_claim_never_invokes_runner(self):
+        from caeval import buyer_jobs as jobs
+        bound=self.prepare()
+        for body in ("SELECT RAISE(IGNORE);",
+                     "UPDATE jobs SET mode='changed' WHERE id=NEW.id;",
+                     "UPDATE jobs SET status='queued' WHERE id=NEW.id;"):
+            with self.subTest(body=body):
+                job=jobs.enqueue(self.root,bound["assessment_id"])
+                timing="BEFORE" if "IGNORE" in body else "AFTER"
+                with jobs._db(self.root) as db:
+                    db.execute("CREATE TRIGGER claim_fault "+timing+
+                               " UPDATE OF status ON jobs WHEN NEW.status='running' BEGIN "+body+" END")
+                    db.commit()
+                with patch.object(jobs.subprocess,"run") as runner:
+                    with self.assertRaisesRegex(buyer.BuyerError,"queue transition"):
+                        jobs.execute(self.root,job["id"])
+                    runner.assert_not_called()
+                self.assertEqual(jobs.status(self.root,job["id"]),job)
+                self.assertFalse((self.root/"evaluation-jobs"/job["id"]).exists())
+                with jobs._db(self.root) as db:
+                    db.execute("DROP TRIGGER claim_fault")
+                    db.commit()
+
+    def test_changed_claim_before_subprocess_refuses_execution(self):
+        from caeval import buyer_jobs as jobs
+        bound=self.prepare()
+        job=jobs.enqueue(self.root,bound["assessment_id"])
+        original=jobs.assessment._material
+
+        def change(*args,**kwargs):
+            result=original(*args,**kwargs)
+            with jobs._db(self.root) as db:
+                db.execute("UPDATE jobs SET started_at='changed' WHERE id=?",(job["id"],))
+                db.commit()
+            return result
+
+        with patch.object(jobs.assessment,"_material",side_effect=change), \
+             patch.object(jobs.subprocess,"run") as runner:
+            with self.assertRaisesRegex(buyer.BuyerError,"running queue claim"):
+                jobs.execute(self.root,job["id"])
+            runner.assert_not_called()
+        self.assertEqual(jobs.status(self.root,job["id"])["status"],"running")
+
+    def test_suppressed_terminal_write_leaves_explicit_interrupted_job(self):
+        from caeval import buyer_jobs as jobs
+        job=jobs.enqueue(self.root,self.prepare()["assessment_id"])
+        with jobs._db(self.root) as db:
+            db.execute("""CREATE TRIGGER finish_fault BEFORE UPDATE OF status ON jobs
+              WHEN NEW.status='failed' BEGIN SELECT RAISE(IGNORE); END""")
+            db.commit()
+        with patch.object(jobs.subprocess,"run") as runner:
+            runner.return_value.returncode=1
+            with self.assertRaisesRegex(buyer.BuyerError,"queue transition"):
+                jobs.execute(self.root,job["id"])
+            runner.assert_called_once()
+            with self.assertRaises(buyer.BuyerError):
+                jobs.execute(self.root,job["id"])
+            runner.assert_called_once()
+        self.assertEqual(jobs.status(self.root,job["id"])["status"],"running")
 
     def test_real_judge_requires_explicit_permission(self):
         from caeval import buyer_jobs as jobs

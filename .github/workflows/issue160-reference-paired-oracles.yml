@@ -1,0 +1,226 @@
+name: Issue 160 independent reference and paired oracles
+on:
+  push:
+    branches: [integration/issue-160-independent-reference-and-paired-oracles]
+    paths:
+      - .github/workflows/issue160-reference-paired-oracles.yml
+      - tests_unit/test_issue160_reference_error_enumeration.py
+      - tests_unit/test_issue160_paired_joint_cell_enumeration.py
+      - tests_unit/test_issue160_small_frame_coverage_campaign.py
+      - tests_unit/test_issue160_reference_paired_cli_parity.py
+      - tests_unit/test_issue160_allocation_power_handoff_oracle.py
+      - tests_unit/test_issue160_ledger_schema_recovery.py
+      - tests_unit/test_issue160_native_event_storage_bounds.py
+      - tests_unit/test_issue160_shared_event_storage.py
+      - tests_unit/test_issue160_native_study_projection_bounds.py
+      - tests_unit/test_oversight_study_ledger.py
+      - tests_unit/test_oversight_native_audit.py
+      - caeval/oversight_native_audit.py
+      - caeval/oversight_event_storage.py
+      - caeval/oversight_native_audit_inventory.py
+      - caeval/oversight_allocation.py
+      - caeval/oversight_stratified_power.py
+      - caeval/oversight_study_ledger.py
+      - tests_unit/test_issue160_backup_stream_integrity.py
+      - tests_unit/test_issue160_backup_pin.py
+      - tests_unit/test_hardening_v20.py
+      - tests_unit/test_institution_backup.py
+      - tests_unit/test_monitor_ingestion.py
+      - tests_unit/test_institution_monitoring.py
+      - tests_unit/test_research_collection.py
+      - tests_unit/test_evaluator_service.py
+      - caeval/monitor_ingestion.py
+      - caeval/institution_lifecycle_monitor.py
+      - tests_unit/test_lifecycle_monitor.py
+      - caeval/institution_monitoring.py
+      - caeval/research_collection.py
+      - caeval/institution_worker_write.py
+      - caeval/evaluator_service.py
+      - caeval/agent_grants.py
+      - caeval/institution_access.py
+      - caeval/institution_conversation.py
+      - tests_unit/test_institution_conversation.py
+      - caeval/institution_committee.py
+      - caeval/institution_imaging.py
+      - caeval/institution_rag_storage.py
+      - caeval/institution_native_storage.py
+      - tests_unit/test_issue160_native_storage.py
+      - caeval/institution_governance_storage.py
+      - caeval/institution_matched_regression.py
+      - caeval/institution_hospital_referral.py
+      - tests_unit/test_matched_version_regression.py
+      - tests_unit/test_hospital_referral.py
+      - caeval/institution_rag.py
+      - caeval/institution_rag_grounding.py
+      - caeval/institution_rag_collection.py
+      - caeval/rag_collection.py
+      - caeval/institution_rag_comparison.py
+      - caeval/rag_paired_analysis.py
+      - tests_unit/test_rag_paired_analysis.py
+      - caeval/rag_grounding.py
+      - caeval/institution_rag_trace.py
+      - caeval/hospital_referral.py
+      - caeval/matched_version_regression.py
+      - tests_unit/test_institution_rag_trace.py
+      - tests_unit/test_rag_grounding.py
+      - tests_unit/test_rag_collection.py
+      - caeval/diagnostic_imaging.py
+      - tests_unit/test_diagnostic_imaging.py
+      - caeval/institution_imaging_reference.py
+      - caeval/institution_imaging_transport.py
+      - caeval/imaging_transport.py
+      - tests_unit/test_institution_imaging.py
+      - tests_unit/test_imaging_reference.py
+      - tests_unit/test_imaging_transport.py
+      - caeval/committee_portable.py
+      - tests_unit/test_institution_committee.py
+      - tests_unit/test_committee_portable.py
+      - caeval/institution_analysis.py
+      - caeval/institution_review_storage.py
+      - caeval/buyer_research.py
+      - caeval/buyer_physician_review.py
+      - caeval/formal_review.py
+      - caeval/review_packets.py
+      - caeval/adjudicate.py
+      - tests_unit/test_issue160_review_signing_key.py
+      - tests_unit/test_formal_review.py
+      - caeval/buyer_manual.py
+      - caeval/buyer_plan.py
+      - caeval/buyer_agent.py
+      - caeval/buyer_questionnaire.py
+      - tests_unit/test_buyer_agent.py
+      - tests_unit/test_buyer_questionnaire.py
+      - tests_unit/test_buyer_plan.py
+      - tests_unit/test_buyer_manual.py
+      - tests_unit/test_issue160_blinded_review_integrity.py
+      - tests_unit/test_buyer_research.py
+      - tests_unit/test_institution_analysis.py
+      - caeval/institution_federation.py
+      - tests_unit/test_institution_access.py
+      - tests_unit/test_institution_federation.py
+      - tests_unit/test_agent_live.py
+      - caeval/buyer_queue_transition.py
+      - caeval/buyer_jobs.py
+      - caeval/buyer_connector.py
+      - caeval/validation_cohort.py
+      - caeval/guided_onboarding.py
+      - tests_unit/test_guided_onboarding.py
+      - tests_unit/test_validation_cohort.py
+      - tests_unit/test_buyer_assessment.py
+      - tests_unit/test_buyer_connector.py
+      - tests_unit/test_institution_retention.py
+      - tests_unit/test_fhir_readiness.py
+      - caeval/institution_fhir.py
+      - caeval/institution_synthetic_storage.py
+      - caeval/institution_hl7.py
+      - caeval/institution_image_text.py
+      - tests_unit/test_hl7_readiness.py
+      - tests_unit/test_image_text_readiness.py
+      - tests_unit/test_unified_assessment.py
+      - tests_unit/test_issue160_shared_synthetic_storage.py
+      - caeval/unified_assessment.py
+      - caeval/institution_retention.py
+      - caeval/institution_backup.py
+      - tests_unit/test_issue160_inventory_snapshot.py
+      - caeval/oversight_inventory_snapshot.py
+      - caeval/oversight_native_inventory_checkpoint.py
+      - tests_unit/test_issue160_protected_json_ingress.py
+      - tests_unit/test_issue160_atomic_evidence_publication.py
+      - tests_unit/test_oversight_audit_cli.py
+      - tests_unit/test_oversight_replay.py
+      - caeval/oversight_atomic_publish.py
+      - caeval/oversight_audit_cli.py
+      - caeval/oversight_replay_io.py
+      - caeval/oversight_audit.py
+      - caeval/oversight_reference_sensitivity.py
+      - caeval/oversight_paired_evaluator.py
+      - caeval/oversight_evaluator_qualification.py
+      - caeval/oversight_finite_population.py
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: issue160-reference-paired-oracles-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  focused:
+    if: github.ref == 'refs/heads/integration/issue-160-independent-reference-and-paired-oracles'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -e ".[dev]"
+      - name: Replay independent finite-frame statistical acceptance
+        run: |
+          set -euo pipefail
+          python -m pytest -q \
+            tests_unit/test_issue160_reference_error_enumeration.py \
+            tests_unit/test_issue160_paired_joint_cell_enumeration.py \
+            tests_unit/test_issue160_small_frame_coverage_campaign.py \
+            tests_unit/test_issue160_reference_paired_cli_parity.py \
+            tests_unit/test_issue160_allocation_power_handoff_oracle.py \
+            tests_unit/test_issue160_ledger_schema_recovery.py \
+            tests_unit/test_issue160_native_event_storage_bounds.py \
+            tests_unit/test_issue160_shared_event_storage.py \
+            tests_unit/test_issue160_native_study_projection_bounds.py \
+            tests_unit/test_oversight_study_ledger.py \
+            tests_unit/test_oversight_native_audit.py \
+            tests_unit/test_issue160_backup_stream_integrity.py \
+            tests_unit/test_issue160_backup_pin.py \
+            tests_unit/test_hardening_v20.py \
+            tests_unit/test_institution_backup.py \
+            tests_unit/test_monitor_ingestion.py \
+            tests_unit/test_lifecycle_monitor.py \
+            tests_unit/test_institution_monitoring.py \
+            tests_unit/test_research_collection.py \
+            tests_unit/test_evaluator_service.py \
+            tests_unit/test_agent_live.py \
+            tests_unit/test_institution_access.py \
+            tests_unit/test_institution_conversation.py \
+            tests_unit/test_institution_committee.py \
+            tests_unit/test_institution_imaging.py \
+            tests_unit/test_institution_rag_trace.py \
+            tests_unit/test_rag_grounding.py \
+            tests_unit/test_rag_paired_analysis.py \
+            tests_unit/test_rag_collection.py \
+            tests_unit/test_matched_version_regression.py \
+            tests_unit/test_hospital_referral.py \
+            tests_unit/test_issue160_native_storage.py \
+            tests_unit/test_diagnostic_imaging.py \
+            tests_unit/test_imaging_reference.py \
+            tests_unit/test_imaging_transport.py \
+            tests_unit/test_committee_portable.py \
+            tests_unit/test_institution_analysis.py \
+            tests_unit/test_buyer_research.py \
+            tests_unit/test_buyer_manual.py \
+            tests_unit/test_buyer_plan.py \
+            tests_unit/test_buyer_agent.py \
+            tests_unit/test_buyer_questionnaire.py \
+            tests_unit/test_issue160_blinded_review_integrity.py \
+            tests_unit/test_formal_review.py \
+            tests_unit/test_issue160_review_signing_key.py \
+            tests_unit/test_institution_federation.py \
+            tests_unit/test_buyer_assessment.py \
+            tests_unit/test_buyer_connector.py \
+            tests_unit/test_validation_cohort.py \
+            tests_unit/test_guided_onboarding.py \
+            tests_unit/test_institution_retention.py \
+            tests_unit/test_fhir_readiness.py \
+            tests_unit/test_hl7_readiness.py \
+            tests_unit/test_image_text_readiness.py \
+            tests_unit/test_unified_assessment.py \
+            tests_unit/test_issue160_shared_synthetic_storage.py \
+            tests_unit/test_issue160_inventory_snapshot.py \
+            tests_unit/test_issue160_protected_json_ingress.py \
+            tests_unit/test_issue160_atomic_evidence_publication.py \
+            tests_unit/test_oversight_audit_cli.py \
+            tests_unit/test_oversight_replay.py

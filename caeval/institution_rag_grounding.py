@@ -1,5 +1,6 @@
 """Institution-controlled prospective RAG grounding research ledger."""
 import json
+from . import institution_rag_storage as store
 from . import (rag_grounding as g, diagnostic_imaging as d, institution_rag_collection as collection,
                institution_access as access, unified_assessment as u, institution_rag_comparison as comparison)
 
@@ -27,17 +28,12 @@ def _schema(conn):
 
 
 def _inventory(conn):
-    for table,event,keys in (
-        ("rag_grounding_studies",FROZEN,("id","digest")),
-        ("rag_grounding_traces",TRACE,("study","item","digest")),
-        ("rag_grounding_reviews",REVIEW,("study","item","digest")),
-        ("rag_grounding_seals",SEAL,("study","digest"))):
-        rows=conn.execute("SELECT audit_seq,actor,"+",".join(keys)+" FROM "+table).fetchall()
-        expected={(r["audit_seq"],r["actor"],":".join(r[k] for k in keys)) for r in rows}
-        actual={(r["seq"],r["actor"],r["object_id"]) for r in conn.execute(
-            "SELECT seq,actor,object_id FROM audit WHERE action=? AND outcome='ok'",(event,))}
-        if len(expected)!=len(rows) or actual!=expected:
-            raise access.AccessDenied("RAG grounding audit inventory mismatch")
+    for table,event,keys,maximum in (
+        ("rag_grounding_studies",FROZEN,("id","digest"),MAX_STUDIES),
+        ("rag_grounding_traces",TRACE,("study","item","digest"),MAX_STUDIES*g.MAX_CANDIDATES),
+        ("rag_grounding_reviews",REVIEW,("study","item","digest"),MAX_STUDIES*2),
+        ("rag_grounding_seals",SEAL,("study","digest"),MAX_STUDIES)):
+        store.inventory(conn,table,event,keys,maximum)
     collection.inventory(conn)
     comparison.inventory(conn)
 
@@ -49,17 +45,18 @@ def _roles(conn,plan):
 
 def _get(conn,ident):
     d._require(d._token(ident),"invalid grounding study identifier")
-    row=conn.execute("SELECT * FROM rag_grounding_studies WHERE id=?",(ident,)).fetchone()
-    if not row:
+    rows=store.rows(conn,"rag_grounding_studies",ident,1)
+    if not rows:
         raise access.AccessDenied("unknown grounding study")
-    plan=json.loads(row["payload"])
+    row=rows[0]
+    plan=store.payload(row["payload"])
     g.verify_plan(plan)
     if plan["digest"]!=row["digest"] or plan["spec"]["study_id"]!=ident:
         raise access.AccessDenied("grounding study binding mismatch")
     docs=[]
     seq=row["audit_seq"]
-    for r in conn.execute("SELECT * FROM rag_grounding_traces WHERE study=? ORDER BY item",(ident,)):
-        doc=json.loads(r["payload"])
+    for r in sorted(store.rows(conn,"rag_grounding_traces",ident,g.MAX_CANDIDATES),key=lambda r:r["item"]):
+        doc=store.payload(r["payload"])
         if d._digest(doc)!=r["digest"] or doc["candidate"]["id"]!=r["item"] or r["audit_seq"]<=row["audit_seq"]:
             raise access.AccessDenied("grounding trace integrity mismatch")
         docs.append(doc)
@@ -70,12 +67,12 @@ def _get(conn,ident):
     reviews={}
     packet=None
     last=seq
-    for r in conn.execute("SELECT * FROM rag_grounding_reviews WHERE study=? ORDER BY item",(ident,)):
+    for r in sorted(store.rows(conn,"rag_grounding_reviews",ident,2),key=lambda r:r["item"]):
         if r["item"]!=r["actor"] or r["item"] not in plan["spec"]["reviewers"] or r["audit_seq"]<=seq:
             raise access.AccessDenied("grounding review role or order mismatch")
         if packet is None:
             packet=g.review_packet(plan,docs,r["item"])
-        doc=json.loads(r["payload"])
+        doc=store.payload(r["payload"])
         if d._digest(doc)!=r["digest"]:
             raise access.AccessDenied("grounding review digest mismatch")
         g._review(packet,doc)
@@ -127,9 +124,8 @@ def freeze(directory,actor,spec,approval,*,confirmed=False):
         if conn.execute("SELECT count(*) FROM rag_grounding_studies").fetchone()[0]>=MAX_STUDIES:
             raise access.AccessDenied("grounding study limit reached")
         plan=g.freeze(spec,confirmed=True)
-        seq=u._audit(conn,actor,FROZEN,ident+":"+plan["digest"])
-        conn.execute("INSERT INTO rag_grounding_studies VALUES(?,?,?,?,?)",
-                     (ident,json.dumps(plan),plan["digest"],actor["user_id"],seq))
+        seq=store.audit(conn,actor,FROZEN,ident+":"+plan["digest"])
+        store.insert(conn,"rag_grounding_studies",(ident,json.dumps(plan),plan["digest"],actor["user_id"],seq))
         return ident
 
 
@@ -182,15 +178,14 @@ def candidate_download(directory,actor,ident,candidate,kind):
         if reviews or evidence or candidate in {x["candidate"]["id"] for x in docs}:
             raise access.AccessDenied("candidate already locked or review started")
         doc=(g.exchange if kind=="exchange" else g.template)(plan,candidate)
-        u._audit(conn,actor,"rag-grounding-candidate-exported",ident+":"+candidate+":"+kind+":"+d._digest(doc))
+        store.audit(conn,actor,"rag-grounding-candidate-exported",ident+":"+candidate+":"+kind+":"+d._digest(doc))
         return doc
 
 
 def _insert(conn,actor,table,event,ident,item,doc):
     digest=d._digest(doc)
-    seq=u._audit(conn,actor,event,ident+":"+item+":"+digest)
-    conn.execute("INSERT INTO "+table+" VALUES(?,?,?,?,?,?)",
-                 (ident,item,json.dumps(doc),digest,actor["user_id"],seq))
+    seq=store.audit(conn,actor,event,ident+":"+item+":"+digest)
+    store.insert(conn,table,(ident,item,json.dumps(doc),digest,actor["user_id"],seq))
     return digest
 
 
@@ -208,11 +203,11 @@ def submit(directory,actor,ident,doc,*,confirmed=False,receipt=None):
         normalized=g.locked_traces(plan,[doc])[0]
         cid=normalized["candidate"]["id"]
         if receipt is not None:
-            if collection.validate(plan,receipt)!=cid or receipt["trace"]!=normalized:
+            if collection.validate(plan,receipt)!=cid or d._digest(receipt["trace"])!=d._digest(normalized):
                 raise access.AccessDenied("receipt does not match submitted trace")
         for old in docs:
             if old["candidate"]["id"]==cid:
-                if old!=normalized:
+                if d._digest(old)!=d._digest(normalized):
                     raise access.AccessDenied("candidate trace cannot be replaced")
                 prior=conn.execute("SELECT digest FROM rag_grounding_collection_receipts WHERE study=? AND item=?",(ident,cid)).fetchone()
                 if (prior["digest"] if prior else None)!=(receipt["digest"] if receipt is not None else None):
@@ -238,7 +233,7 @@ def review_download(directory,actor,ident,kind):
             raise access.AccessDenied("review already locked")
         packet=g.review_packet(plan,docs,uid)
         result=packet if kind=="packet" else g.review_template(packet)
-        u._audit(conn,actor,"rag-grounding-review-exported",ident+":"+kind+":"+d._digest(result))
+        store.audit(conn,actor,"rag-grounding-review-exported",ident+":"+kind+":"+d._digest(result))
         return result
 
 
@@ -283,9 +278,8 @@ def seal(directory,actor,ident,approval,*,confirmed=False):
         evidence=g.package(plan,docs,reviews)
         if prior or evidence["digest"]!=approval:
             raise access.AccessDenied("study already sealed or evidence changed")
-        seq=u._audit(conn,actor,SEAL,ident+":"+approval)
-        conn.execute("INSERT INTO rag_grounding_seals VALUES(?,?,?,?)",
-                     (ident,approval,actor["user_id"],seq))
+        seq=store.audit(conn,actor,SEAL,ident+":"+approval)
+        store.insert(conn,"rag_grounding_seals",(ident,approval,actor["user_id"],seq))
         return approval
 
 
@@ -300,5 +294,5 @@ def export(directory,actor,ident,approval,*,confirmed=False):
         _,_,_,evidence=_get(conn,ident)
         if not evidence or evidence["digest"]!=approval:
             raise access.AccessDenied("exact sealed grounding evidence required")
-        u._audit(conn,actor,"rag-grounding-private-evidence-exported",ident+":"+approval)
+        store.audit(conn,actor,"rag-grounding-private-evidence-exported",ident+":"+approval)
         return evidence

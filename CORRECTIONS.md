@@ -1,5 +1,20 @@
 # Corrections log
 
+## Unreleased — citation and decision checks were usable but undiscoverable (2026-12)
+
+The citation, decision, scribe and robustness protocols already ran through
+`experimental-project`, but the main guide never mentioned them, no starting
+specification was offered, every refusal said only "operation refused", and the
+review step needed undocumented `python -m caeval.*` modules.
+
+`experimental-project` now has `starter-specs`, `review-export` and
+`review-submit`, and states the reason for operator errors. The guide covers the
+lane and the self-service rehearsal runs it with planted defects. No scoring,
+maturity or canonical coverage changed: both families remain outside `run`.
+
+The Poppler-gated PDF test passed an incomplete evidence record to the loader and
+failed wherever `pdftotext` is installed; CI skips it. The product was correct.
+
 ## v0.22.1 — patient-facing products could not be connected (2026-11)
 
 The conversational connector used by the patient-facing families took only the

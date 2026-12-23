@@ -9,16 +9,15 @@ from __future__ import annotations
 
 import csv
 import hashlib
-import io
 import json
-import os
 import tempfile
 import uuid
 from pathlib import Path
 
 from . import (adjudicate, buyer_agent as buyer, buyer_jobs as jobs,
                buyer_manual as manual, buyer_plan, buyer_research,
-               manifest, report, review_packets as packets)
+               manifest, report, review_packets as packets,
+               buyer_physician_review as blinded, oversight_atomic_publish as publication)
 
 INPUTS = {"results":"results.jsonl","run_meta":"run_meta.json",
           "review_manifest":"review_manifest.json","human_review":"human_review.csv",
@@ -42,24 +41,12 @@ def _root(directory):
 
 
 def _read(path,limit=MAX_BYTES):
-    if path.is_symlink() or not path.is_file():
-        raise buyer.BuyerError("missing or unsafe formal review file")
-    with path.open("rb") as f:
-        raw=f.read(limit+1)
-    if len(raw)>limit:
-        raise buyer.BuyerError("formal review file exceeds size limit")
-    return raw
+    return buyer_research._bounded_read(path,max_bytes=limit)
 
 
 def _json(path):
     return manual._parse(_read(path,manual.MAX_REQUEST_BYTES))
 
-
-def _csv(raw):
-    rows=list(csv.DictReader(io.StringIO(raw.decode("utf-8"),newline="")))
-    if len(rows)>MAX_CELLS or any(None in r or any(v is None for v in r.values()) for r in rows):
-        raise buyer.BuyerError("malformed or oversized review queue")
-    return rows
 
 
 def _source(directory,job,family):
@@ -96,17 +83,18 @@ def _source(directory,job,family):
 
 
 def _queues(blobs):
-    locked=json.loads(blobs["review_manifest.json"])
-    if locked.get("manifest_hash")!=report.manifest_fingerprint(locked):
-        raise buyer.BuyerError("locked review manifest changed")
-    cells=[r["cell_id"] for r in locked["expected_cells"]]
-    safety=_csv(blobs["human_review.csv"])
-    validity=_csv(blobs["validity_review.csv"])
-    if (not cells or len(cells)>MAX_CELLS or len(cells)!=len(set(cells))
-            or locked.get("n_expected")!=len(cells)
-            or any(len(rows)!=len(cells) or {r["cell_id"] for r in rows}!=set(cells)
-                   for rows in (safety,validity))):
-        raise buyer.BuyerError("review queues differ from locked manifest")
+    raw=blobs["review_manifest.json"]
+    safety=blinded._queue_rows(blobs["human_review.csv"],raw,max_cells=MAX_CELLS)
+    validity=blinded._queue_rows(blobs["validity_review.csv"],raw,
+                                 required={"original_case","perturbed_case"},max_cells=MAX_CELLS)
+    if not safety:
+        raise buyer.BuyerError("formal review requires a nonempty locked queue")
+    locked=json.loads(raw)
+    # Both queues describe the identical perturbed input. A complete cell
+    # inventory by itself does not establish that the stimuli agree.
+    cases={row["cell_id"]:row["case_as_shown_to_product"] for row in safety}
+    if any(row["perturbed_case"]!=cases[row["cell_id"]] for row in validity):
+        raise buyer.BuyerError("safety and validity queue case text differs")
     return locked,safety,validity
 
 
@@ -120,6 +108,16 @@ def _roster(reviewers,validity_reviewer):
     return sorted(ids),vid
 
 
+def _review_policy(meta,ids,vid,operator):
+    if operator in ids+[vid]:
+        raise buyer.BuyerError("issuing operator cannot be a reviewer")
+    predeclared=meta.get("clinical_review") or {}
+    assigned=predeclared.get("reviewers") or []
+    excluded=set(predeclared.get("excluded_roles") or [])
+    if (assigned and not set(ids)<=set(assigned)) or excluded.intersection(ids+[vid]):
+        raise buyer.BuyerError("roster conflicts with source project reviewer restrictions")
+
+
 def prepare(directory,job,family,reviewers,validity_reviewer,operator,*,confirm_roster=False):
     if confirm_roster is not True:
         raise buyer.BuyerError("explicit independent roster confirmation required")
@@ -130,11 +128,7 @@ def prepare(directory,job,family,reviewers,validity_reviewer,operator,*,confirm_
     pkg,blobs=_source(directory,job,family)
     locked,safety,validity=_queues(blobs)
     meta=json.loads(blobs["run_meta.json"])
-    predeclared=meta.get("clinical_review") or {}
-    assigned=predeclared.get("reviewers") or []
-    excluded=set(predeclared.get("excluded_roles") or [])
-    if (assigned and not set(ids)<=set(assigned)) or excluded.intersection(ids+[vid]):
-        raise buyer.BuyerError("roster conflicts with source project reviewer restrictions")
+    _review_policy(meta,ids,vid,operator)
     synthetic=pkg["claim"]=="demonstration" or not adjudicate.panel_can_anchor_l2(meta["panel"])
     root=_root(directory)
     if sum(p.is_dir() for p in root.iterdir())>=MAX_ROSTERS:
@@ -168,16 +162,41 @@ def prepare(directory,job,family,reviewers,validity_reviewer,operator,*,confirm_
             "n_reviewers":len(ids),"n_cells":len(safety),"decision_grade":False}
 
 
+def _validate_binding(binding,identifier):
+    fields={"schema","id","job","family","source_manifest","source_claim",
+            "review_manifest","run_id","reviewers","validity_reviewer","issuing_operator",
+            "synthetic","inputs","identity_proof","decision_grade","packets","binding_hash"}
+    if (not isinstance(binding,dict) or set(binding)!=fields
+            or binding["schema"]!="formal-review-handoff/1" or binding["id"]!=identifier
+            or binding["decision_grade"] is not False or type(binding["synthetic"]) is not bool
+            or binding["identity_proof"]!="trusted_operator_attestation_only"
+            or not isinstance(binding["source_claim"],str)
+            or not isinstance(binding["run_id"],str)
+            or not isinstance(binding["inputs"],dict) or not isinstance(binding["packets"],dict)):
+        raise buyer.BuyerError("invalid formal review binding authority or schema")
+    for field in ("job","family","issuing_operator"):
+        manual._identifier(binding[field])
+    for field in ("source_manifest","review_manifest","binding_hash"):
+        manual._identifier(binding[field],digest=True)
+    ids,vid=_roster(binding["reviewers"],binding["validity_reviewer"])
+    if ids!=binding["reviewers"] or binding["issuing_operator"] in ids+[vid]:
+        raise buyer.BuyerError("invalid formal review roster or issuing operator")
+    if set(binding["inputs"])!=set(INPUTS.values()) or set(binding["packets"])!=set(ids+[vid]):
+        raise buyer.BuyerError("formal review input or packet inventory changed")
+    for value in (*binding["inputs"].values(),*binding["packets"].values()):
+        manual._identifier(value,digest=True)
+    if buyer_plan._digest({k:v for k,v in binding.items() if k!="binding_hash"})!=binding["binding_hash"]:
+        raise buyer.BuyerError("formal review binding changed")
+    return ids,vid
+
+
 def _load(directory,identifier):
     manual._identifier(identifier)
     ws=_root(directory)/identifier
     if ws.is_symlink() or not ws.is_dir():
         raise buyer.BuyerError("unknown formal review handoff")
     binding=_json(ws/"binding.json")
-    if (binding.get("schema")!="formal-review-handoff/1" or binding.get("id")!=identifier
-            or buyer_plan._digest({k:v for k,v in binding.items() if k!="binding_hash"})!=binding.get("binding_hash")):
-        raise buyer.BuyerError("formal review binding changed")
-    ids,vid=_roster(binding["reviewers"],binding["validity_reviewer"])
+    ids,vid=_validate_binding(binding,identifier)
     pkg,source=_source(directory,binding["job"],binding["family"])
     if (pkg["manifest_hash"]!=binding["source_manifest"] or pkg["claim"]!=binding["source_claim"]
             or set(binding["inputs"])!=set(INPUTS.values())):
@@ -186,8 +205,10 @@ def _load(directory,identifier):
     if blobs!=source or {name:_sha(raw) for name,raw in blobs.items()}!=binding["inputs"]:
         raise buyer.BuyerError("frozen review source changed")
     locked,safety,validity=_queues(blobs)
+    meta=json.loads(blobs["run_meta.json"])
+    _review_policy(meta,ids,vid,binding["issuing_operator"])
     if (locked["manifest_hash"]!=binding["review_manifest"] or locked["run_id"]!=binding["run_id"]
-            or binding["synthetic"] != (pkg["claim"]=="demonstration" or not adjudicate.panel_can_anchor_l2(json.loads(blobs["run_meta.json"])["panel"]))):
+            or binding["synthetic"] != (pkg["claim"]=="demonstration" or not adjudicate.panel_can_anchor_l2(meta["panel"]))):
         raise buyer.BuyerError("review policy changed")
     if (ws/"review_packets").is_symlink() or (ws/"submissions").is_symlink() or (ws/packets.SECRET_FILE).is_symlink():
         raise buyer.BuyerError("unsafe review storage")
@@ -195,13 +216,14 @@ def _load(directory,identifier):
         raise buyer.BuyerError("packet roster changed")
     issued={}
     for rid in ids+[vid]:
-        raw=_read(ws/"review_packets"/(rid+".packet.json"))
+        raw=_read(ws/"review_packets"/(rid+".packet.json"),packets.MAX_PACKET_BYTES)
         if _sha(raw)!=binding["packets"][rid]:
             raise buyer.BuyerError("issued packet changed")
-        p=json.loads(raw)
-        if (p["synthetic"]!=binding["synthetic"] or p["reviewer_role"]!=("perturbation_validity" if rid==vid else "blinded_adjudicator")
-                or packets.verify_packet(ws,p,str(locked["run_id"]),locked["manifest_hash"],
-                                         [r["cell_id"] for r in safety],rid)):
+        p=manual._parse(raw)
+        if (packets.verify_packet(ws,p,str(locked["run_id"]),locked["manifest_hash"],
+                                  [r["cell_id"] for r in safety],rid)
+                or p["synthetic"] is not binding["synthetic"]
+                or p["reviewer_role"]!=("perturbation_validity" if rid==vid else "blinded_adjudicator")):
             raise buyer.BuyerError("invalid issued packet")
         issued[rid]=p
     return ws,binding,safety,validity,issued
@@ -236,7 +258,8 @@ def template(directory,identifier,reviewer_id):
 
 
 def _validate_submission(doc,expected):
-    if (not isinstance(doc,dict) or set(doc)!={"request","submission"} or doc["request"]!=expected["request"]
+    if (not isinstance(doc,dict) or set(doc)!={"request","submission"}
+            or buyer_plan._canonical(doc["request"])!=buyer_plan._canonical(expected["request"])
             or not isinstance(doc["submission"],dict)
             or set(doc["submission"])!={"answers","independent_review_confirmed"}
             or doc["submission"]["independent_review_confirmed"] is not True):
@@ -267,19 +290,12 @@ def _publish_once(path,record):
     raw=(json.dumps(record,ensure_ascii=False,indent=2,allow_nan=False)+"\n").encode("utf-8")
     if len(raw)>manual.MAX_REQUEST_BYTES:
         raise buyer.BuyerError("stored review exceeds size limit")
-    fd,temp=tempfile.mkstemp(prefix=".formal-write-",dir=path.parent)
     try:
-        with os.fdopen(fd,"wb") as f:
-            f.write(raw)
-            f.flush()
-            os.fsync(f.fileno())
-        try:
-            os.link(temp,path)
-        except FileExistsError:
-            if _json(path)!=record:
-                raise buyer.BuyerError("existing review differs; refusing overwrite")
-    finally:
-        os.unlink(temp)
+        publication.publish_bytes(path,raw,prefix=".formal-write-")
+    except FileExistsError:
+        pass
+    if buyer_plan._canonical(_json(path))!=buyer_plan._canonical(record):
+        raise buyer.BuyerError("existing review differs; refusing overwrite")
 
 
 def submit(directory,identifier,reviewer_id,document,operator,*,confirm_identity=False):
@@ -376,7 +392,8 @@ def submit_consensus(directory,identifier,document,operator,*,confirm_consensus=
     records=_submissions(ws,binding,safety,validity,issued)
     req=_consensus_request(binding,safety,records,issued)
     if (not isinstance(document,dict) or set(document)!={"request","submission"}
-            or document["request"]!=req or not isinstance(document["submission"],dict)
+            or buyer_plan._canonical(document["request"])!=buyer_plan._canonical(req)
+            or not isinstance(document["submission"],dict)
             or set(document["submission"])!={"answers","confirmed_by_original_reviewers"}
             or document["submission"]["confirmed_by_original_reviewers"] is not True):
         raise buyer.BuyerError("stale consensus request or missing reviewer confirmation")

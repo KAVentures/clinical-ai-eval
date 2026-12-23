@@ -157,6 +157,109 @@ class CohortTests(unittest.TestCase):
         ident=c.freeze(*args,p["digest"],panel_id="mock",connector_id="fixture",confirmed=True)
         return admin,p,ident,path
 
+    def test_uncommitted_collection_attempt_never_transmits(self):
+        from caeval import buyer_connector as connector
+        admin,p,ident,path=self._controlled()
+        row=c.reserve_collection(self.root,admin,ident,confirmed=True)
+        with access.db(self.root) as db:
+            db.execute("CREATE TRIGGER fixture_fault BEFORE INSERT ON audit WHEN NEW.action='"+
+                       c.START+"' BEGIN SELECT RAISE(IGNORE); END")
+        with patch.object(connector,"_call") as call:
+            with self.assertRaisesRegex(access.AccessDenied,"audit append differs"):
+                connector.execute(self.root,row["id"],row["binding_hash"],"operator")
+            call.assert_not_called()
+        self.assertEqual(connector.status(self.root,row["id"])["state"],"queued")
+        with access.db(self.root) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM audit WHERE action=?",(c.START,)).fetchone()[0],0)
+            db.execute("DROP TRIGGER fixture_fault")
+        with patch.object(connector,"_call",return_value="Synthetic answer") as call:
+            result=connector.execute(self.root,row["id"],row["binding_hash"],"operator")
+            self.assertEqual(result["state"],"complete_unscored")
+            self.assertEqual(call.call_count,p["cohort"]["collection_binding"]["n_expected"])
+
+    def test_freeze_and_audit_commit_together(self):
+        for uid,role in (("admin","admin"),("a","reviewer"),("b","reviewer"),("v","reviewer")):
+            access.provision(self.root,uid,role,"Synthetic long password")
+        admin={"user_id":"admin","role":"admin"}
+        family=self.plan["plan"]["selection"]["runnable_suites"][0]
+        args=(self.root,admin,self.plan["plan_id"],"fixture",family,["a","b"],"v")
+        p=c.preview(*args,panel_id="mock")
+        for clause in (
+            "BEFORE INSERT ON validation_cohorts BEGIN SELECT RAISE(IGNORE);",
+            "AFTER INSERT ON validation_cohorts BEGIN UPDATE validation_cohorts SET digest='changed' WHERE id=NEW.id;",
+            "BEFORE INSERT ON audit WHEN NEW.action='"+c.EVENT+"' BEGIN SELECT RAISE(IGNORE);",
+        ):
+            with self.subTest(clause=clause):
+                with access.db(self.root) as db:
+                    db.execute("CREATE TRIGGER fixture_fault "+clause+" END")
+                with self.assertRaises(access.AccessDenied):
+                    c.freeze(*args,p["digest"],panel_id="mock",confirmed=True)
+                with access.db(self.root) as db:
+                    self.assertEqual(db.execute("SELECT count(*) FROM validation_cohorts").fetchone()[0],0)
+                    self.assertEqual(db.execute("SELECT count(*) FROM audit WHERE action=?",(c.EVENT,)).fetchone()[0],0)
+                    db.execute("DROP TRIGGER fixture_fault")
+        self.assertEqual(c.freeze(*args,p["digest"],panel_id="mock",confirmed=True),p["cohort"]["id"])
+
+    def test_cohort_capture_checks_exact_pack_and_generated_prompt_material(self):
+        admin,p,ident,path=self._controlled()
+        d=p["cohort"]
+        args=(self.root,d["plan_id"],d["pack_id"],d["family_id"],d["reviewers"],d["validity_reviewer"])
+        original=manual._pack
+        calls=[]
+        def changed(directory,pack_id):
+            cases,descriptor=original(directory,pack_id)
+            calls.append(1)
+            if len(calls)==2:
+                return cases,{**descriptor,"content_hash":"changed"}
+            return cases,descriptor
+        with patch.object(manual,"_pack",side_effect=changed):
+            with self.assertRaisesRegex(manual.buyer.BuyerError,"pack changed"):
+                c._material(*args,panel_id="mock")
+        self.assertEqual(len(calls),2)
+        original_generate=c.pipeline.generate_responses
+        def change_prompt(callback,family,cases):
+            rows=original_generate(callback,family,cases)
+            # Exchange building consumes its callback, not these returned
+            # rows; the prospective denominator must still match prompts.
+            return [{**row,"input_text":row["input_text"]+" altered"} for row in rows]
+        with patch.object(c.pipeline,"generate_responses",side_effect=change_prompt):
+            with self.assertRaisesRegex(manual.buyer.BuyerError,"prompts differ"):
+                c._material(*args,panel_id="mock")
+
+    def test_cohort_storage_rejects_malformed_and_oversized_payloads(self):
+        admin,p,ident,path=self._controlled()
+        with access.db(self.root) as db:
+            original=db.execute("SELECT payload FROM validation_cohorts WHERE id=?",(ident,)).fetchone()[0]
+        for expression in ("X'FF'","CAST(X'FF' AS TEXT)","CAST(zeroblob(10000000) AS TEXT)","'[]'"):
+            with self.subTest(expression=expression):
+                with access.db(self.root) as db:
+                    db.execute("UPDATE validation_cohorts SET payload="+expression+" WHERE id=?",(ident,))
+                with self.assertRaisesRegex(access.AccessDenied,"cohort payload"):
+                    with access.db(self.root) as db:
+                        c._read(db,ident)
+        with access.db(self.root) as db:
+            db.execute("UPDATE validation_cohorts SET payload=? WHERE id=?",(original,ident))
+            self.assertEqual(c._read(db,ident),p["cohort"])
+
+    def test_missing_attempt_audit_during_run_stops_further_transmission(self):
+        from caeval import buyer_connector as connector
+        admin,p,ident,path=self._controlled()
+        row=c.reserve_collection(self.root,admin,ident,confirmed=True)
+        def remove_attempt(*args):
+            with access.db(self.root) as db:
+                db.execute("DELETE FROM audit WHERE action=?",(c.START,))
+            return "Synthetic answer"
+        with patch.object(connector,"_call",side_effect=remove_attempt) as call, \
+             patch.object(manual,"import_response") as handoff:
+            result=connector.execute(self.root,row["id"],row["binding_hash"],"operator")
+            self.assertEqual(result["state"],"failed")
+            call.assert_called_once()
+            handoff.assert_not_called()
+        with patch.object(connector,"_call") as call:
+            with self.assertRaises(access.AccessDenied):
+                connector.execute(self.root,row["id"],row["binding_hash"],"operator")
+            call.assert_not_called()
+
     def test_controlled_collection_and_no_substitution(self):
         from caeval import buyer_connector as connector
         admin,p,ident,path=self._controlled()

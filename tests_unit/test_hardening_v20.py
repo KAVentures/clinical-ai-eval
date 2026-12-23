@@ -87,6 +87,23 @@ class TestVerificationIsReadOnly(unittest.TestCase):
             self.assertTrue(any("must not modify" in p for p in problems), problems)
             self.assertFalse((ws / rp.SECRET_FILE).exists())
 
+    def test_malformed_complete_packet_reports_missing_key_without_minting_one(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws=Path(tmp)
+            packet={f:"x" for f in rp.PACKET_FIELDS}
+            packet["signature"]="deadbeef"
+            problems=rp.verify_packet(ws,packet,"run","mh",[])
+            self.assertTrue(any("invalid signed field types" in p for p in problems))
+            self.assertTrue(any("must not modify" in p for p in problems))
+            self.assertEqual(list(ws.iterdir()),[])
+            key=rp.ensure_run_secret(ws)
+            before=(ws/rp.SECRET_FILE).read_bytes()
+            self.assertEqual(key,before)
+            problems=rp.verify_packet(ws,packet,"run","mh",[])
+            self.assertTrue(any("invalid signed field types" in p for p in problems))
+            self.assertFalse(any("must not modify" in p for p in problems))
+            self.assertEqual((ws/rp.SECRET_FILE).read_bytes(),before)
+
     def test_read_run_secret_returns_none_rather_than_creating(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertIsNone(rp.read_run_secret(Path(tmp)))

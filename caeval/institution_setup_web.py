@@ -42,6 +42,7 @@ def render(directory,actor):
             continue
         body+="<p>"+esc(plan["target"]["name"])+" "+esc(plan["target"]["version"])+" · "+("Current definitions" if plan["current"] else "Stale definitions")+"</p>"
         body+="<p><a href='/version-reassessment?plan_id="+esc(plan["id"])+"'>Plan version reassessment and review history</a></p>"
+        body+="<p><a href='/protected-replay-coverage?plan_id="+esc(plan["id"])+"'>Protected research replay evidence</a></p>"
         if plan["current"]:
             if len(plan["profiles"])>1:
                 body+="<p><a href='/mixed-evaluation?plan_id="+esc(plan["id"])+"'>Mixed-profile evaluation programme</a></p>"

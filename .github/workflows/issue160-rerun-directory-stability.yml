@@ -1,0 +1,125 @@
+name: Issue 160 rerun directory stability
+on:
+  pull_request:
+    branches: [integration/issue-160-independent-reference-and-paired-oracles]
+    paths:
+      - tools/issue160_local_rerun_batch.py
+      - tools/issue160_private_combined_replay.py
+      - tests_unit/test_issue160_private_combined_replay.py
+      - tools/issue160_local_rerun_batch_directory.py
+      - tests_unit/test_issue160_local_rerun_batch_directory.py
+      - tests_unit/test_issue160_local_rerun_acceptance.py
+      - tests_unit/test_issue160_retained_observation_invariants.py
+      - tools/issue160_private_review_directory.py
+      - tools/issue160_private_review_batch.py
+      - tests_unit/test_issue160_private_review_directory.py
+      - tests_unit/test_issue160_private_review_batch.py
+      - tools/issue160_private_review_notes.py
+      - tools/issue160_cross_pr_review_queue_directory.py
+      - tools/issue160_provider_refresh_directory.py
+      - tests_unit/test_issue160_private_review_notes.py
+      - tests_unit/test_issue160_cross_pr_review_queue_directory.py
+      - tests_unit/test_issue160_provider_refresh_directory.py
+      - tools/issue160_private_provider_collection.py
+      - tests_unit/test_issue160_private_provider_collection.py
+      - tools/issue160_cross_pr_review_directory.py
+      - tools/issue160_private_content_accounting_directory.py
+      - tests_unit/test_issue160_cross_pr_review_directory.py
+      - tests_unit/test_issue160_private_content_accounting_directory.py
+      - tools/issue160_integration_gate.py
+      - tools/issue160_installed_acceptance.py
+      - tools/issue160_ci_evidence.py
+      - tests_unit/test_issue160_ci_evidence.py
+      - tests_unit/test_issue160_integration_gate.py
+      - tools/issue160_ci_pytest_raw_replay.py
+      - tools/issue160_ci_pytest_matrix.py
+      - tests_unit/test_issue160_ci_pytest_raw_replay.py
+      - tests_unit/test_issue160_ci_pytest_matrix.py
+      - tools/issue160_native_collection_assembly.py
+      - tools/issue160_cross_pr_test_assurance.py
+      - tests_unit/test_issue160_native_collection_assembly.py
+      - tests_unit/test_issue160_cross_pr_test_assurance.py
+      - tools/issue160_native_replay_history.py
+      - tests_unit/test_issue160_native_replay_history.py
+      - tools/issue160_citation_ci_evidence.py
+      - tools/issue160_payload_receipts.py
+      - tools/issue160_local_rerun_handoff_package.py
+      - tests_unit/test_issue160_citation_ci_evidence.py
+      - tests_unit/test_issue160_payload_receipts.py
+      - tests_unit/test_issue160_local_rerun_handoff_package.py
+      - tests_unit/test_issue160_zip_preflight.py
+      - tests_unit/test_issue160_json_custody.py
+      - tools/issue160_release_payload.py
+      - tools/issue160_dependency_payload.py
+      - tools/issue160_install_record_audit.py
+      - tests_unit/test_issue160_release_payload.py
+      - tests_unit/test_issue160_dependency_payload.py
+      - tests_unit/test_issue160_install_record_audit.py
+      - tools/issue160_pytest_event_junit.py
+      - tests_unit/test_issue160_pytest_event_junit.py
+      - tools/issue160_retained_pytest_report.py
+      - tests_unit/test_issue160_retained_pytest_report.py
+      - .github/workflows/issue160-rerun-directory-stability.yml
+permissions:
+  contents: read
+concurrency:
+  group: issue160-rerun-directory-stability-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  focused:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -e ".[dev]"
+      - name: Check exact-roster and zero-read budget regressions
+        run: |
+          python -m pytest -q \
+            tests_unit/test_issue160_ci_pytest_raw_replay.py::test_raw_report_directory_rejects_same_size_wrong_digest_before_replay \
+            tests_unit/test_issue160_ci_pytest_raw_replay.py::test_raw_report_preflight_rejects_oversized_aggregate_before_read \
+            tests_unit/test_issue160_local_rerun_acceptance.py::test_loose_read_actual_bytes_respect_aggregate_budget \
+            tests_unit/test_issue160_local_rerun_acceptance.py::test_prepared_read_actual_bytes_respect_aggregate_budget \
+            tests_unit/test_issue160_local_rerun_acceptance.py::test_loose_and_prepared_budget_rechecked_after_metadata_preflight \
+            tests_unit/test_issue160_retained_observation_invariants.py::test_workspace_manifest_and_member_budget_checked_before_any_member_read
+      - name: Replay private rerun directory custody
+        run: |
+          python -m pytest -q \
+            tests_unit/test_issue160_local_rerun_batch.py \
+            tests_unit/test_issue160_local_rerun_batch_directory.py \
+            tests_unit/test_issue160_local_rerun_return.py \
+            tests_unit/test_issue160_private_combined_replay.py \
+            tests_unit/test_issue160_private_provider_collection.py \
+            tests_unit/test_issue160_private_review_directory.py \
+            tests_unit/test_issue160_private_review_batch.py \
+            tests_unit/test_issue160_private_review_notes.py \
+            tests_unit/test_issue160_cross_pr_review_queue_directory.py \
+            tests_unit/test_issue160_provider_refresh_directory.py \
+            tests_unit/test_issue160_cross_pr_review_directory.py \
+            tests_unit/test_issue160_private_content_accounting_directory.py \
+            tests_unit/test_issue160_integration_gate.py \
+            tests_unit/test_issue160_installed_acceptance.py \
+            tests_unit/test_issue160_ci_evidence.py \
+            tests_unit/test_issue160_ci_pytest_raw_replay.py \
+            tests_unit/test_issue160_ci_pytest_matrix.py \
+            tests_unit/test_issue160_native_collection_assembly.py \
+            tests_unit/test_issue160_cross_pr_test_assurance.py \
+            tests_unit/test_issue160_native_replay_history.py \
+            tests_unit/test_issue160_citation_ci_evidence.py \
+            tests_unit/test_issue160_payload_receipts.py \
+            tests_unit/test_issue160_local_rerun_handoff_package.py \
+            tests_unit/test_issue160_zip_preflight.py \
+            tests_unit/test_issue160_json_custody.py \
+            tests_unit/test_issue160_release_payload.py \
+            tests_unit/test_issue160_dependency_payload.py \
+            tests_unit/test_issue160_install_record_audit.py \
+            tests_unit/test_issue160_pytest_event_junit.py \
+            tests_unit/test_issue160_retained_pytest_report.py

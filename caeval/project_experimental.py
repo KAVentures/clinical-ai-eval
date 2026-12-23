@@ -90,6 +90,30 @@ def build_plan(project_path, specs):
     return result
 
 
+STARTERS = {"citation":"casepacks/citation_support/public_dev/controlled_demo.json",
+            "scribe":"casepacks/scribe/public_dev/demo.json",
+            "decision":"casepacks/decision_certifiability/public_dev/demo.json",
+            "robustness":"casepacks/robustness/public_dev/demo.json"}
+
+
+def starter_specs(project_path):
+    """Fictional, editable specifications for every module this project selects.
+
+    Only the target identity comes from the project. The content stays marked
+    synthetic, so it cannot be mistaken for an assessment of the product.
+    """
+    scope = _scope(project_path)
+    if scope["audience"]!="clinician":
+        fail("these experimental modules do not measure the patient-facing audience")
+    kinds = [kind for kind in sorted(SUITES) if _related(scope,kind)]
+    if not kinds:
+        fail("no experimental module is selected by the project's declared profiles")
+    specs = {kind:{**evidence.load(repo_root()/STARTERS[kind]),"target":dict(scope["target"])}
+             for kind in kinds}
+    build_plan(project_path,specs)
+    return specs
+
+
 def verify_plan(project_path, frozen, approved_digest):
     _check_digest(frozen)
     if frozen["digest"] != approved_digest or frozen.get("schema")!=PLAN_SCHEMA:
@@ -136,6 +160,27 @@ def prepare_review(project_path, frozen, approved_digest, kind, responses, desti
     if validity_reviewers:
         fail("separate validity roster is only supported for paired robustness")
     return mod.prepare(plan,responses,destination,reviewers,operator,confirmed=confirmed)
+
+
+def _review_module(project_path, frozen, approved_digest, kind, workspace):
+    plan = module_plan(project_path,frozen,approved_digest,kind)
+    if kind=="decision":
+        fail("native decision assessment has no human review workspace")
+    mod = evidence.MODULES[kind]
+    if not inspection.canonical_equal(mod._load(Path(workspace))[1],plan):
+        fail("review workspace does not belong to frozen project module")
+    return mod
+
+
+def review_packet(project_path, frozen, approved_digest, kind, workspace, reviewer):
+    """One predeclared reviewer's packet, from the native module."""
+    return _review_module(project_path,frozen,approved_digest,kind,workspace).template(workspace,reviewer)
+
+
+def submit_review(project_path, frozen, approved_digest, kind, workspace, reviewer,
+                  document, operator, *, confirmed=False):
+    mod = _review_module(project_path,frozen,approved_digest,kind,workspace)
+    return mod.submit(workspace,reviewer,document,operator,confirmed=confirmed)
 
 
 def complete_module(project_path, frozen, approved_digest, kind, source, *, confirmed=False):

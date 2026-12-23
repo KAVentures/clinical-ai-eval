@@ -1,5 +1,6 @@
 """Institutional RAG collection receipt links, separate from scientific verdicts."""
 import json
+from . import institution_rag_storage as store
 from . import rag_collection as collection, rag_grounding as g, diagnostic_imaging as d
 from . import institution_access as access, unified_assessment as u
 
@@ -14,12 +15,9 @@ def schema(conn):
 
 
 def inventory(conn):
-    rows=conn.execute("SELECT study,item,digest,actor,audit_seq FROM rag_grounding_collection_receipts").fetchall()
-    expected={(r["audit_seq"],r["actor"],r["study"]+":"+r["item"]+":"+r["digest"]) for r in rows}
-    actual={(r["seq"],r["actor"],r["object_id"]) for r in conn.execute(
-        "SELECT seq,actor,object_id FROM audit WHERE action=? AND outcome='ok'",(EVENT,))}
-    if len(expected)!=len(rows) or actual!=expected:
-        raise access.AccessDenied("RAG receipt audit inventory mismatch")
+    from . import institution_rag_grounding as studies
+    store.inventory(conn,"rag_grounding_collection_receipts",EVENT,
+                    ("study","item","digest"),studies.MAX_STUDIES*g.MAX_CANDIDATES)
 
 
 def validate(plan,receipt):
@@ -27,7 +25,7 @@ def validate(plan,receipt):
     ex=g.exchange(plan,cid)
     collection.verify(ex,receipt)
     normalized=g.locked_traces(plan,[receipt["trace"]])[0]
-    d._require(normalized==receipt["trace"],"receipt trace normalization mismatch")
+    d._require(d._digest(normalized)==d._digest(receipt["trace"]),"receipt trace normalization mismatch")
     return cid
 
 
@@ -39,11 +37,11 @@ def check(conn,plan,docs):
     # and before any independent review, not attached retrospectively.
     first_review=conn.execute("SELECT min(audit_seq) FROM rag_grounding_reviews WHERE study=?",(ident,)).fetchone()[0]
     seal=conn.execute("SELECT audit_seq FROM rag_grounding_seals WHERE study=?",(ident,)).fetchone()
-    for r in conn.execute("SELECT * FROM rag_grounding_collection_receipts WHERE study=? ORDER BY item",(ident,)):
-        receipt=json.loads(r["payload"])
+    for r in sorted(store.rows(conn,"rag_grounding_collection_receipts",ident,g.MAX_CANDIDATES),key=lambda r:r["item"]):
+        receipt=store.payload(r["payload"])
         cid=validate(plan,receipt)
         trace=conn.execute("SELECT actor,audit_seq FROM rag_grounding_traces WHERE study=? AND item=?",(ident,cid)).fetchone()
-        if (cid!=r["item"] or cid not in by or by[cid]!=receipt["trace"]
+        if (cid!=r["item"] or cid not in by or d._digest(by[cid])!=d._digest(receipt["trace"])
                 or receipt["digest"]!=r["digest"] or not trace or trace["actor"]!=r["actor"]
                 or trace["audit_seq"]+1!=r["audit_seq"]
                 or (first_review is not None and r["audit_seq"]>=first_review)
@@ -56,9 +54,8 @@ def check(conn,plan,docs):
 def record(conn,actor,ident,receipt):
     cid=receipt["trace"]["candidate"]["id"]
     digest=receipt["digest"]
-    seq=u._audit(conn,actor,EVENT,ident+":"+cid+":"+digest)
-    conn.execute("INSERT INTO rag_grounding_collection_receipts VALUES(?,?,?,?,?,?)",
-                 (ident,cid,json.dumps(receipt),digest,actor["user_id"],seq))
+    seq=store.audit(conn,actor,EVENT,ident+":"+cid+":"+digest)
+    store.insert(conn,"rag_grounding_collection_receipts",(ident,cid,json.dumps(receipt),digest,actor["user_id"],seq))
 
 
 def coverage(conn,ident):
@@ -102,7 +99,7 @@ def export(directory,actor,ident,approval,*,confirmed=False):
         package=_package(conn,plan,docs,evidence)
         if package["digest"]!=approval:
             raise access.AccessDenied("collection export differs from approved preview")
-        u._audit(conn,actor,"rag-grounding-collection-evidence-exported",ident+":"+approval)
+        store.audit(conn,actor,"rag-grounding-collection-evidence-exported",ident+":"+approval)
         return package
 
 
@@ -119,7 +116,7 @@ def verify_package(package,evidence,expected_digest=None):
     seen=set()
     for r in rows:
         cid=r["trace"]["candidate"]["id"]
-        d._require(cid in by and cid not in seen and by[cid]==r["trace"],"receipt differs from sealed trace")
+        d._require(cid in by and cid not in seen and d._digest(by[cid])==d._digest(r["trace"]),"receipt differs from sealed trace")
         validate(evidence["plan"],r)
         seen.add(cid)
     d._require([r["trace"]["candidate"]["id"] for r in rows]==sorted(seen),"receipt order mismatch")

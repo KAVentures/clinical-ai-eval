@@ -1,0 +1,141 @@
+{
+  "schema": "issue160-pinned-build-history/1",
+  "payload": {
+    "build_execution_attested": false,
+    "build_lock_sha256": "65b4af4c529d9b27177b097a513d23dec77bfe009372f561cdc9c9b67af1b711",
+    "build_toolchain_bytes_independently_verified": false,
+    "clinical_qualification_established": false,
+    "closed_requirement_count": 0,
+    "complete_runtime_equivalence_established": false,
+    "cross_environment_reproducibility_established": false,
+    "cross_run_pair_count": 4,
+    "cross_run_pairs": [
+      {
+        "archive_commitments_exact": true,
+        "both_selected_sources_positive": true,
+        "build_environment_commitments_exact": true,
+        "current_archive_bytes": 1826981,
+        "current_archive_sha256": "5a2ab7344504d4f4fb30c8364cb7df671a83ea029b431978fe2256174a61d2b9",
+        "current_side": "first",
+        "logical_member_commitments_exact": true,
+        "previous_archive_bytes": 1826981,
+        "previous_archive_sha256": "5a2ab7344504d4f4fb30c8364cb7df671a83ea029b431978fe2256174a61d2b9",
+        "previous_side": "first",
+        "selected_source_state_counts_exact": true,
+        "selected_toolchain_boundary_commitments_exact": true,
+        "selected_zip_metadata_commitments_exact": true
+      },
+      {
+        "archive_commitments_exact": true,
+        "both_selected_sources_positive": true,
+        "build_environment_commitments_exact": true,
+        "current_archive_bytes": 1826981,
+        "current_archive_sha256": "5a2ab7344504d4f4fb30c8364cb7df671a83ea029b431978fe2256174a61d2b9",
+        "current_side": "second",
+        "logical_member_commitments_exact": true,
+        "previous_archive_bytes": 1826981,
+        "previous_archive_sha256": "5a2ab7344504d4f4fb30c8364cb7df671a83ea029b431978fe2256174a61d2b9",
+        "previous_side": "first",
+        "selected_source_state_counts_exact": true,
+        "selected_toolchain_boundary_commitments_exact": true,
+        "selected_zip_metadata_commitments_exact": true
+      },
+      {
+        "archive_commitments_exact": true,
+        "both_selected_sources_positive": true,
+        "build_environment_commitments_exact": true,
+        "current_archive_bytes": 1826981,
+        "current_archive_sha256": "5a2ab7344504d4f4fb30c8364cb7df671a83ea029b431978fe2256174a61d2b9",
+        "current_side": "first",
+        "logical_member_commitments_exact": true,
+        "previous_archive_bytes": 1826981,
+        "previous_archive_sha256": "5a2ab7344504d4f4fb30c8364cb7df671a83ea029b431978fe2256174a61d2b9",
+        "previous_side": "second",
+        "selected_source_state_counts_exact": true,
+        "selected_toolchain_boundary_commitments_exact": true,
+        "selected_zip_metadata_commitments_exact": true
+      },
+      {
+        "archive_commitments_exact": true,
+        "both_selected_sources_positive": true,
+        "build_environment_commitments_exact": true,
+        "current_archive_bytes": 1826981,
+        "current_archive_sha256": "5a2ab7344504d4f4fb30c8364cb7df671a83ea029b431978fe2256174a61d2b9",
+        "current_side": "second",
+        "logical_member_commitments_exact": true,
+        "previous_archive_bytes": 1826981,
+        "previous_archive_sha256": "5a2ab7344504d4f4fb30c8364cb7df671a83ea029b431978fe2256174a61d2b9",
+        "previous_side": "second",
+        "selected_source_state_counts_exact": true,
+        "selected_toolchain_boundary_commitments_exact": true,
+        "selected_zip_metadata_commitments_exact": true
+      }
+    ],
+    "current": {
+      "pins": {
+        "comparison": "69e5c957540005800b6767d3706653808fb3775d554f61b33b11069e5d78fe47",
+        "first": "082aaf713d74ceb2dec57e8969bb1809b8979954af68c2fb48b3b3c730aa6c94",
+        "plan": "89a00069b6e0f3ce0827867951d8b26ea528b6f3956e07051a2e0475b8ce6cab",
+        "second": "dabed38a2d5e90b63d6e52d3de29e798248670d3d0a78b3ef2794fcea2faf65b"
+      },
+      "run_attempt": 1,
+      "run_id": 47352848155
+    },
+    "current_within_run_reproduction_observed": true,
+    "deployment_authorized": false,
+    "exact_observation_counts": {
+      "archive_commitments_exact": 4,
+      "both_selected_sources_positive": 4,
+      "build_environment_commitments_exact": 4,
+      "logical_member_commitments_exact": 4,
+      "selected_source_state_counts_exact": 4,
+      "selected_toolchain_boundary_commitments_exact": 4,
+      "selected_zip_metadata_commitments_exact": 4
+    },
+    "full_installed_runtime_integrity_verified": false,
+    "full_interpreter_integrity_verified": false,
+    "historical_original_wheel_bytes_replayed": false,
+    "historical_original_wheelhouse_available": false,
+    "historical_release_reproduced": false,
+    "history_blockers": [],
+    "independent_provider_run_identity_verified": false,
+    "independent_review_completed": false,
+    "independent_review_required": true,
+    "limitations": [
+      "Each campaign's exact independently pinned source-free runner and comparison envelopes are replayed.",
+      "Distinct declared workflow run IDs are required; these labels and summaries are not provider execution attestations.",
+      "The source specification and exact observed build-tool wheel lock must be identical across the compared campaigns.",
+      "Archive, logical member, ZIP metadata, selected source and build-tool commitments are compared separately.",
+      "Historical raw wheel bytes, original runner state and toolchain publisher authenticity are not reconstructed.",
+      "Matching commitments from these campaigns do not establish clinical qualification or release authorization."
+    ],
+    "merge_authorized": false,
+    "network_isolation_established": false,
+    "original_build_wheels_retained": false,
+    "original_runner_bytes_replayed": false,
+    "plan_sha256": "5fe49f4e7aa1ab52c0dfe718c17b80f56ddb170b7bc2d961f8fca5588281e53b",
+    "previous": {
+      "pins": {
+        "comparison": "848f81d78f9a409f3f6f96bcfe26fe21aebfee4fb93e68cd243ce8a2297ba12b",
+        "first": "6a6c76bc6bd90e5d3664cd8c87866b3b6f8cf14a0b89192b7e9763e9f29ce6ea",
+        "plan": "aaa63e53345925f40d774f079017c4ed2be32df6990cd459449852eb6114c310",
+        "second": "be0ff9bc2f5869232588b16bc309ba2690170f9580c6249be5c67af1c5f956c3"
+      },
+      "run_attempt": 1,
+      "run_id": 47328207826
+    },
+    "previous_within_run_reproduction_observed": true,
+    "private_custody_required": true,
+    "publisher_authenticity_verified": false,
+    "release_authorized": false,
+    "runner_identity_independently_authenticated": false,
+    "selected_distinct_run_reproduction_observed": true,
+    "software_supply_chain_safety_established": false,
+    "source_date_epoch": 1796378155,
+    "source_spec_sha256": "771bdf4f88000bbe9d8a4b443c31b7b2eafb508f10d1c2e7a750bbb35f3c0809",
+    "source_tree_sha256": "c8f7d5d2d61ff6ea4bb66e43bbef872e3477d5b151a5846a026c27d35fe0efc9",
+    "toolchain_independently_approved": false,
+    "universal_reproducibility_established": false
+  },
+  "sha256": "ae233e1fa67e6fba818bf4fc11d00f778d6d1bae207dd97f92c971f4adea5698"
+}

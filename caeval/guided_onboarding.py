@@ -9,6 +9,7 @@ from . import (buyer_plan, buyer_manual as manual, buyer_connector as connector,
                buyer_agent as buyer, institution_access as access,
                institution_setup as setup, research_buyer_coverage as bridge,
                executors, candidate_protocol)
+from . import institution_worker_write as writes
 
 
 def options(directory,actor,plan_id):
@@ -67,11 +68,11 @@ def approve(directory,actor,plan_id,pack_id,connector_id,digest,*,confirmed=Fals
         if row["state"]=="invalid":
             raise access.AccessDenied("previous guided collection no longer verifies")
         obj=material["collection_binding_hash"]+":"+row["id"]
-        events=conn.execute("SELECT seq FROM audit WHERE action='guided-collection-approved' AND object_id=? AND outcome='ok'",(obj,)).fetchall()
+        events=conn.execute("SELECT seq FROM audit WHERE action='guided-collection-approved' AND object_id=? AND outcome='ok' LIMIT 2",(obj,)).fetchall()
         if len(events)>1:
             raise access.AccessDenied("duplicate guided approval audit")
         if not events:
-            access._audit(conn,actor["user_id"],"guided-collection-approved",obj)
+            writes.audit(conn,actor["user_id"],"guided-collection-approved",obj)
         return {"collection_id":row["id"],"state":row["state"],"binding_hash":row["binding_hash"],
                 "decision_grade":False,"network_authorized":False}
 
@@ -82,7 +83,7 @@ def require_approval(directory,identifier,binding_hash):
     if identifier!="collect-guided-"+binding_hash[:32]:
         raise access.AccessDenied("guided collection identifier does not match binding")
     with access.db(directory) as conn:
-        events=conn.execute("SELECT seq FROM audit WHERE action='guided-collection-approved' AND object_id=? AND outcome='ok'",
+        events=conn.execute("SELECT seq FROM audit WHERE action='guided-collection-approved' AND object_id=? AND outcome='ok' LIMIT 2",
                             (binding_hash+":"+identifier,)).fetchall()
         if len(events)!=1:
             raise access.AccessDenied("committed guided collection approval required")

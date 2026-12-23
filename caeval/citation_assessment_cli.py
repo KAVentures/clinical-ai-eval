@@ -3,7 +3,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from . import citation_assessment as audit, formal_review as formal
+from . import buyer_agent as buyer, citation_assessment as audit, formal_review as formal
 
 
 def main(argv=None):
@@ -67,6 +67,9 @@ def main(argv=None):
             result={"digest":report["digest"],"summary":report["summary"],"decision_grade":False}
         print(json.dumps(result,indent=2))
         return 0
+    except buyer.BuyerError as error:
+        print("Citation assessment refused: "+str(error),file=sys.stderr)
+        return 1
     except (OSError,ValueError,RuntimeError,KeyError,TypeError,AttributeError):
         print("Citation assessment refused; verify approved plan, trace inventory, reviewer and packet.",file=sys.stderr)
         return 1

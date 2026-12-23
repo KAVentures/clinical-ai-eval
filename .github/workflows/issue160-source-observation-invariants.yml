@@ -1,0 +1,44 @@
+name: Issue 160 retained observation invariants
+on:
+  push:
+    branches:
+      - integration/issue-160-source-observation-invariants
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: issue160-source-observation-invariants-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  focused:
+    if: github.ref == 'refs/heads/integration/issue-160-source-observation-invariants'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install existing development dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+      - name: Compile source evidence tooling
+        run: python -m compileall -q tools tests_unit
+      - name: Exercise canonical source refresh and cross-receipt invariants
+        run: |
+          python -m pytest -q \
+            tests_unit/test_issue160_dependency_branch_audit.py \
+            tests_unit/test_issue160_dependency_roster_transition.py \
+            tests_unit/test_issue160_provider_roster.py \
+            tests_unit/test_issue160_source_review_packets.py \
+            tests_unit/test_issue160_provider_refresh_review.py \
+            tests_unit/test_issue160_provider_refresh_directory.py \
+            tests_unit/test_issue160_retained_source_consistency.py \
+            tests_unit/test_issue160_retained_observation_invariants.py

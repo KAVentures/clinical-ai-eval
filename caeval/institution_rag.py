@@ -1,5 +1,6 @@
 """Institutional frozen RAG rehearsal, response lock and private replay export."""
 import json
+from . import institution_rag_storage as store
 from . import (institution_rag_trace as trace, diagnostic_imaging as d,
                institution_access as access, unified_assessment as u,
                research_buyer_coverage as bridge)
@@ -20,14 +21,8 @@ def _schema(conn):
 
 
 def _inventory(conn):
-    for table,event,key in (("institution_rag_studies",FROZEN,"id"),
-                            ("institution_rag_reports",LOCKED,"study")):
-        rows=conn.execute("SELECT * FROM "+table).fetchall()
-        expected={(r["audit_seq"],r["actor"],r[key]+(":"+r["digest"] if event==LOCKED else "")) for r in rows}
-        actual={(r["seq"],r["actor"],r["object_id"]) for r in conn.execute(
-            "SELECT seq,actor,object_id FROM audit WHERE action=? AND outcome='ok'",(event,))}
-        if len(expected)!=len(rows) or actual!=expected:
-            raise access.AccessDenied("RAG rehearsal audit inventory mismatch")
+    store.inventory(conn,"institution_rag_studies",FROZEN,("id",),MAX_STUDIES)
+    store.inventory(conn,"institution_rag_reports",LOCKED,("study","digest"),MAX_STUDIES)
 
 
 def _scope(directory,pid):
@@ -63,18 +58,18 @@ def freeze(directory,actor,pid,approval,*,confirmed=False):
             raise access.AccessDenied("RAG study limit reached")
         plan=trace.freeze(pid,vid,target)
         ident=plan["digest"]
-        seq=u._audit(conn,actor,FROZEN,ident)
-        conn.execute("INSERT INTO institution_rag_studies VALUES(?,?,?,?,?)",
-                     (ident,pid,json.dumps(plan),actor["user_id"],seq))
+        seq=store.audit(conn,actor,FROZEN,ident)
+        store.insert(conn,"institution_rag_studies",(ident,pid,json.dumps(plan),actor["user_id"],seq))
         return ident
 
 
 def _get(directory,conn,ident):
     d._require(d._hex(ident),"invalid RAG study identifier")
-    row=conn.execute("SELECT * FROM institution_rag_studies WHERE id=?",(ident,)).fetchone()
-    if not row:
+    rows=store.rows(conn,"institution_rag_studies",ident,1)
+    if not rows:
         raise access.AccessDenied("unknown RAG rehearsal")
-    plan=json.loads(row["payload"])
+    row=rows[0]
+    plan=store.payload(row["payload"])
     trace.verify_plan(plan)
     if plan["digest"]!=ident or plan["plan_id"]!=row["plan_id"]:
         raise access.AccessDenied("RAG study binding changed")
@@ -82,12 +77,13 @@ def _get(directory,conn,ident):
     vid,target=_scope(directory,row["plan_id"])
     if (vid,target)!=(plan["vendor_id"],plan["target"]):
         raise access.AccessDenied("RAG buyer identity changed")
-    report=conn.execute("SELECT * FROM institution_rag_reports WHERE study=?",(ident,)).fetchone()
+    reports=store.rows(conn,"institution_rag_reports",ident,1)
     evidence=None
-    if report:
-        evidence=json.loads(report["payload"])
+    if reports:
+        report=reports[0]
+        evidence=store.payload(report["payload"])
         trace.verify(evidence,report["digest"])
-        if evidence["plan"]!=plan or report["audit_seq"]<=row["audit_seq"]:
+        if d._digest(evidence["plan"])!=d._digest(plan) or report["audit_seq"]<=row["audit_seq"]:
             raise access.AccessDenied("RAG evidence binding or ordering changed")
     return plan,evidence
 
@@ -141,7 +137,7 @@ def download(directory,actor,ident,kind):
         if evidence:
             raise access.AccessDenied("RAG rehearsal already sealed")
         doc=(trace.exchange if kind=="exchange" else trace.template)(plan)
-        u._audit(conn,actor,"institution-rag-trace-exchange-opened",ident+":"+kind+":"+d._digest(doc))
+        store.audit(conn,actor,"institution-rag-trace-exchange-opened",ident+":"+kind+":"+d._digest(doc))
         return doc
 
 
@@ -156,12 +152,11 @@ def submit(directory,actor,ident,responses,*,confirmed=False):
         plan,prior=_get(directory,conn,ident)
         evidence=trace.package(plan,responses)
         if prior:
-            if prior!=evidence:
+            if d._digest(prior)!=d._digest(evidence):
                 raise access.AccessDenied("cannot replace sealed RAG responses")
             return prior["digest"]
-        seq=u._audit(conn,actor,LOCKED,ident+":"+evidence["digest"])
-        conn.execute("INSERT INTO institution_rag_reports VALUES(?,?,?,?,?)",
-                     (ident,evidence["digest"],json.dumps(evidence),actor["user_id"],seq))
+        seq=store.audit(conn,actor,LOCKED,ident+":"+evidence["digest"])
+        store.insert(conn,"institution_rag_reports",(ident,evidence["digest"],json.dumps(evidence),actor["user_id"],seq))
         return evidence["digest"]
 
 
@@ -176,5 +171,5 @@ def export(directory,actor,ident,expected_digest,*,confirmed=False):
         _,evidence=_get(directory,conn,ident)
         if not evidence or evidence["digest"]!=expected_digest:
             raise access.AccessDenied("exact sealed RAG evidence required")
-        u._audit(conn,actor,"institution-rag-trace-evidence-exported",ident+":"+expected_digest)
+        store.audit(conn,actor,"institution-rag-trace-evidence-exported",ident+":"+expected_digest)
         return evidence

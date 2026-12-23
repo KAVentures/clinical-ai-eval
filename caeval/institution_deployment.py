@@ -55,13 +55,17 @@ def settings(env):
 
 
 def create_app(env=None):
-    root,origin,identity,_=settings(os.environ if env is None else env)
-    return web.InstitutionApp(root,origin,identity=identity)
+    config=os.environ if env is None else env
+    root,origin,identity,_=settings(config)
+    return web.InstitutionApp(root,origin,identity=identity,
+                              protected_source_root=config.get("CAEVAL_PROTECTED_SOURCE_ROOT"))
 
 
 def preflight(env=None):
-    root,origin,identity,mode=settings(os.environ if env is None else env)
-    web.InstitutionApp(root,origin,identity=identity)
+    config=os.environ if env is None else env
+    root,origin,identity,mode=settings(config)
+    app=web.InstitutionApp(root,origin,identity=identity,
+                           protected_source_root=config.get("CAEVAL_PROTECTED_SOURCE_ROOT"))
     with access.db(root) as conn:
         if [r[0] for r in conn.execute("PRAGMA quick_check").fetchall()]!=["ok"]:
             raise access.AccessDenied("access database integrity check failed")
@@ -74,9 +78,13 @@ def preflight(env=None):
                 (identity.issuer,)).fetchone()[0]
     if not admins:
         raise access.AccessDenied("provision an active administrator for the selected authentication mode")
-    return {"configuration":"valid","auth_mode":mode,"administrator_present":True,
+    result={"configuration":"valid","auth_mode":mode,"administrator_present":True,
             "gateway_connectivity_tested":False,"mfa_policy_tested":False,
             "production_approved":False}
+    if app.protected_source_root is not None:
+        result.update(protected_source_custody_configured=True,
+                      protected_source_content_verified=False)
+    return result
 
 
 def main(argv=None):

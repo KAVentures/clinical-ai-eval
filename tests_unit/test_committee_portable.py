@@ -97,6 +97,35 @@ class PortableDossierTests(unittest.TestCase):
         with self.assertRaises(buyer.BuyerError):
             portable.verify(doc,expected_digest="0"*64)
 
+    def test_export_requires_verified_final_audit_and_unchanged_dispositions(self):
+        _,ident,_=self.evidence_fixture()
+        admin=self.actors["admin"]
+        with access.db(self.root) as db:
+            db.execute("""CREATE TRIGGER fixture_fault BEFORE INSERT ON audit
+               WHEN NEW.action='portable-committee-dossier-exported' BEGIN SELECT RAISE(IGNORE); END""")
+        with self.assertRaises(access.AccessDenied):
+            portable.export(self.root,admin,ident,confirmed=True)
+        with access.db(self.root) as db:
+            db.execute("DROP TRIGGER fixture_fault")
+        original=portable.verify
+        def change(*args,**kwargs):
+            result=original(*args,**kwargs)
+            committee.disposition(self.root,admin,ident,"defer","Late evidence concern")
+            return result
+        with patch.object(portable,"verify",side_effect=change):
+            with self.assertRaisesRegex(access.AccessDenied,"snapshot changed"):
+                portable.export(self.root,admin,ident,confirmed=True)
+        with access.db(self.root) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM audit WHERE action='portable-committee-dossier-exported'").fetchone()[0],0)
+        self.assertEqual(portable.verify(portable.export(self.root,admin,ident,confirmed=True))["n_dispositions"],1)
+
+    def test_inventory_numeric_boolean_substitution_is_rejected(self):
+        rec,ident,_=self.evidence_fixture()
+        doc=portable.export(self.root,self.actors["observer"],ident,confirmed=True)
+        doc["inventory"]["documents"][rec["evidence_id"]]["eligible"]=1
+        with self.assertRaises(buyer.BuyerError):
+            portable.verify(reseal(doc))
+
     def test_cli_and_disposition_integrity(self):
         _,snap,_=self.evidence_fixture()
         committee.disposition(self.root,self.actors["admin"],snap,"request_more_evidence","Synthetic follow-up")

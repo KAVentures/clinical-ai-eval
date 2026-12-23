@@ -1,0 +1,42 @@
+{
+  "ci_plan": {
+    "schema": "issue160-ci-evidence-plan/1",
+    "identity": {
+      "repository": "KAVentures/clinical-ai-eval",
+      "repository_id": 1308943900,
+      "pr_number": 181,
+      "head_sha": "64fb0bf04351b2866a38e3362308f2abb1ba50a8",
+      "base_sha": "ddeef492d45fbdde9c625ad803105db2854bedf5",
+      "checkout_sha": "953cf69b7b109a80747b7bf9040bab9f0120851e",
+      "checkout_tree_sha": "732d68197b2e6740b716a4acb63844b30553f598",
+      "run_id": 47311132909,
+      "run_attempt": 1
+    },
+    "workflow_id": 326159057
+  },
+  "ci_plan_sha256": "4cd04ac6ce02b63d6393b0e6c286d9e729227ee35537ba7a77ebf59a940c8a8e",
+  "source_roster_sha256": "5a2f4fc5c4369762d2771d97332780ce24260abb4e62ce2355c3e7dd077aa7ff",
+  "native_audit_sha256": "354ca4e316173c1834644560c4d8b7e8c5c3e16f04620e078c4fe8786f0d2f53",
+  "selected_archives": {
+    "original.zip": {
+      "artifact_id": 15829336130,
+      "archive_sha256": "35e3037a3b3f3621b9a11bd10ca9349ec3e6d0c1a6d8f873d44e529a56acb998"
+    },
+    "citation.zip": {
+      "artifact_id": 15829306591,
+      "archive_sha256": "30ae47554047baff02c7d03d264b71b6cef86923cc67f953efca500d94038daa"
+    },
+    "payload.zip": {
+      "artifact_id": 15829156522,
+      "archive_sha256": "14db2760015980038d75a79f73a150c6db04e8ac81495528bfb58836ea53535d"
+    },
+    "pytest-3.11.zip": {
+      "artifact_id": 15839635921,
+      "archive_sha256": "b7c2d0a699fc2d3bba82482801db803a96e1100af767727dfccbdc8abafcbc1b"
+    },
+    "pytest-3.12.zip": {
+      "artifact_id": 15838761628,
+      "archive_sha256": "69d35ae8a9fa5f3295feb04325688da753d2603d4e443a9a6ad6f1044810fb72"
+    }
+  }
+}

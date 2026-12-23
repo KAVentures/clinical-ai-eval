@@ -1,0 +1,105 @@
+{
+  "schema": "issue160-historical-contract-campaign-spec/1",
+  "repository": "KAVentures/clinical-ai-eval",
+  "issue": 160,
+  "candidate": {
+    "pr_number": 181,
+    "base_sha": "ddeef492d45fbdde9c625ad803105db2854bedf5",
+    "head_sha": "64fb0bf04351b2866a38e3362308f2abb1ba50a8",
+    "checkout_sha": "953cf69b7b109a80747b7bf9040bab9f0120851e",
+    "checkout_tree_sha": "732d68197b2e6740b716a4acb63844b30553f598",
+    "checkout_complete_tree_sha256": "c8f7d5d2d61ff6ea4bb66e43bbef872e3477d5b151a5846a026c27d35fe0efc9"
+  },
+  "cases": [
+    {
+      "dependency_pr": 162,
+      "original_head": "8827f77ca68a592370c3eceab3e13b225f178949",
+      "selected_tests": [
+        {
+          "path": "tests_unit/test_issue160_ci_evidence.py",
+          "blob_oid": "b861acc9a98af74b23b7a2c8d73c5a67b2a057c0"
+        },
+        {
+          "path": "tests_unit/test_issue160_dependency_branch_audit.py",
+          "blob_oid": "3b28f86ccd1eda4496f43d7aa87c9fb676e77777"
+        }
+      ]
+    },
+    {
+      "dependency_pr": 163,
+      "original_head": "725ea51c927553f276b85cf06873209d6265783f",
+      "selected_tests": [
+        {
+          "path": "tests_unit/test_citation_retained_detached_pair.py",
+          "blob_oid": "4891f48b91cb17b195520871c2fab78b836dff08"
+        },
+        {
+          "path": "tests_unit/test_citation_retained_study_bundle.py",
+          "blob_oid": "f0c3326d169aa58c854cb4c58c91502d4c889987"
+        },
+        {
+          "path": "tests_unit/test_citation_retained_study_bundle_cli.py",
+          "blob_oid": "0d06bdfd56c643cbcbfda24787d9d263132cd692"
+        }
+      ]
+    },
+    {
+      "dependency_pr": 168,
+      "original_head": "fe23ef5892b2886feb5cd1a2b347cacb7015e592",
+      "selected_tests": [
+        {
+          "path": "tests_unit/test_issue160_ci_pytest_transition.py",
+          "blob_oid": "cdf94b887dd4f62e00e0bd3135aa15794b23221c"
+        },
+        {
+          "path": "tests_unit/test_issue160_citation_traceability.py",
+          "blob_oid": "9084c7334a5a73f1601010d07b608981aab2dac9"
+        },
+        {
+          "path": "tests_unit/test_issue160_local_rerun_batch.py",
+          "blob_oid": "1cb4868e17fd512a502f034bf980d86974d91dab"
+        },
+        {
+          "path": "tests_unit/test_issue160_local_rerun_batch_directory.py",
+          "blob_oid": "cdf4858fd878a8ded52190408289a52e965f81f7"
+        },
+        {
+          "path": "tests_unit/test_issue160_local_rerun_return.py",
+          "blob_oid": "7658d18749ab9c6385209f122386244dee9bad43"
+        },
+        {
+          "path": "tests_unit/test_issue160_pytest_event_integration.py",
+          "blob_oid": "b7309615a99cebd6fc4f6f341a9d0ca3556c25e0"
+        },
+        {
+          "path": "tests_unit/test_issue160_pytest_event_junit.py",
+          "blob_oid": "2c1923a5a15724edf644642b31c96cf08d1aa630"
+        }
+      ]
+    },
+    {
+      "dependency_pr": 170,
+      "original_head": "7d79b541b9ee9dad39aad1e217ddf6df4e680218",
+      "selected_tests": [
+        {
+          "path": "tests_unit/test_issue160_ci_pytest_transition.py",
+          "blob_oid": "cdf94b887dd4f62e00e0bd3135aa15794b23221c"
+        },
+        {
+          "path": "tests_unit/test_issue160_pytest_event_junit.py",
+          "blob_oid": "2c1923a5a15724edf644642b31c96cf08d1aa630"
+        }
+      ]
+    },
+    {
+      "dependency_pr": 177,
+      "original_head": "f633893409d5fbcdf93ca3a04fc048cea538277d",
+      "selected_tests": [
+        {
+          "path": "tests_unit/test_issue160_private_provider_collection.py",
+          "blob_oid": "3730307f5776c167b7fa2f4db387f7a2f1210441"
+        }
+      ]
+    }
+  ]
+}
