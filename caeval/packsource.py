@@ -27,11 +27,64 @@ BUILTIN_PACKS = {
                              "synthetic patient smoke fixtures — demonstration only"),
     "builtin:demo_rag_corpus": ("rag_corpus_bound",
                                 "synthetic corpus-bound queries — demonstration only"),
+    "builtin:demo_citation_sources": ("citation_sources",
+                                      "fictional source catalogue — demonstration only"),
+    "builtin:demo_decision_rules": ("decision_rules",
+                                    "fictional rule bundle — demonstration only"),
+}
+
+
+# Packs that switch an opt-in family on. One JSON document: the protocol's
+# specification without its target, which comes from the project.
+PROTOCOL_KINDS = ("citation_sources", "decision_rules")
+PROTOCOL_FILE = "spec.json"
+_PROTOCOL_DEMOS = {
+    "builtin:demo_citation_sources": "casepacks/citation_support/public_dev/controlled_demo.json",
+    "builtin:demo_decision_rules": "casepacks/decision_certifiability/public_dev/demo.json",
 }
 
 
 class PackSourceError(RuntimeError):
     pass
+
+
+def declared_protocol_kinds(spec: dict) -> set:
+    """Opt-in pack kinds this project declares, by key or as its only pack."""
+    spec = spec or {}
+    kinds = {k for k in PROTOCOL_KINDS if isinstance(spec.get(k), dict) and spec[k].get("source")}
+    bare = BUILTIN_PACKS.get(str(spec.get("source")), (spec.get("expected_kind"),))[0]
+    return kinds | ({bare} & set(PROTOCOL_KINDS))
+
+
+def write_protocol_starter(path, kind: str) -> Path:
+    """Write the shipped fictional specification, without its target, for editing."""
+    if kind not in PROTOCOL_KINDS:
+        raise PackSourceError(f"`pack starter` writes {' or '.join(PROTOCOL_KINDS)} packs; "
+                              f"choose one with --kind")
+    doc = _load_builtin(f"builtin:demo_{kind}")[0]["protocol_spec"]
+    out = Path(path) / PROTOCOL_FILE
+    out.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with open(out, "x", encoding="utf-8") as f:          # never overwrite someone's rules
+            f.write(json.dumps({k: v for k, v in doc.items() if k != "target"}, indent=2) + "\n")
+    except FileExistsError:
+        raise PackSourceError(f"{out} already exists; it was not changed")
+    return out
+
+
+def _load_protocol_dir(path: Path):
+    f = path / PROTOCOL_FILE
+    if not f.exists():
+        raise PackSourceError(
+            f"pack {path} has no {PROTOCOL_FILE}. Write a fictional one to edit with:  "
+            f"clinical-ai-eval pack starter {path} --kind citation_sources  (or decision_rules)")
+    try:
+        doc = json.loads(f.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise PackSourceError(f"{f} is not valid JSON: {exc}") from exc
+    if not isinstance(doc, dict) or type(doc.get("synthetic")) is not bool:
+        raise PackSourceError(f"{f} must be an object that states \"synthetic\": true or false")
+    return [{"case_id": "protocol", "protocol_spec": doc}]
 
 
 def _load_patient_dir(path: Path):
@@ -92,7 +145,8 @@ def _load_clinician_dir(path: Path):
     return json.loads(f.read_text())
 
 
-def resolve(spec: dict, expected_kind: str):
+def resolve(spec: dict, expected_kind: str,
+            base: Path | None = None):
     """Return (cases, descriptor). Fails closed on anything unresolvable.
 
     One project can select families needing DIFFERENT pack kinds — a clinician-RAG
@@ -135,10 +189,15 @@ def resolve(spec: dict, expected_kind: str):
             descriptor["corpus"] = build_demo_corpus().descriptor()
     else:
         path = Path(source)
+        # Project paths are relative to the project, as for judge panels; the current
+        # directory is still accepted.
+        if base is not None and not path.is_absolute() and (Path(base) / path).is_dir():
+            path = Path(base) / path
         if not path.is_dir():
             raise PackSourceError(f"case_pack.source {source!r} is not a directory")
         kind = spec.get("expected_kind") or expected_kind
         cases = (_load_patient_dir(path) if kind == "patient_worlds"
+                 else _load_protocol_dir(path) if kind in PROTOCOL_KINDS
                  else _load_clinician_dir(path))
         meta_file = path / "pack.json"
         meta = json.loads(meta_file.read_text()) if meta_file.exists() else {}
@@ -149,7 +208,9 @@ def resolve(spec: dict, expected_kind: str):
             "visibility": meta.get("visibility", "private_qualification"),
             "is_builtin": False,
             "source": str(path),
-            "demonstration_only": False,
+            # Content its author marks synthetic can only ever demonstrate.
+            "demonstration_only": (kind in PROTOCOL_KINDS
+                                   and cases[0]["protocol_spec"]["synthetic"]),
         }
         # Review status is DERIVED from signature verification against the current
         # content, never read from the file. v0.16 trusted a `clinician_reviewed`
@@ -202,8 +263,11 @@ def _load_builtin(source: str):
     if source == "builtin:demo_rag_corpus":
         from .rag.execute import demo_queries
         return demo_queries()
-    import sys
     from .util import repo_root
+    if source in _PROTOCOL_DEMOS:
+        return [{"case_id": "protocol",
+                 "protocol_spec": json.loads((repo_root() / _PROTOCOL_DEMOS[source]).read_text())}]
+    import sys
     d = str(repo_root() / "casepacks" / "patient" / "public_dev")
     if d not in sys.path:
         sys.path.insert(0, d)

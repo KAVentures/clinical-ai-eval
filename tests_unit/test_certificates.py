@@ -272,18 +272,19 @@ class TestMMIP(unittest.TestCase):
         self.assertEqual(information_efficiency(2, 8), 0.25)
 
 
-class TestFamilyStaysBlocked(unittest.TestCase):
+class TestFamilyNeedsProjectRules(unittest.TestCase):
     """Implementing a verifier does NOT make the measurement valid."""
 
-    def test_decision_certifiability_is_still_blocked(self):
-        from caeval import family_sdk, pipeline
-        fam = family_sdk.YamlFamily(family_sdk.load_family_definition("decision_certifiability"))
-        ok, why = fam.supported()
-        self.assertFalse(ok, "family must stay blocked until rule bundles + provenance exist")
-        for cap in ("rule_bundle", "provenance_chain", "action_extraction", "critical_question_closure"):
-            self.assertIn(cap, why)
-        with self.assertRaises(family_sdk.UnsupportedCapabilityError):
-            pipeline.load_family("decision_certifiability")
+    def test_decision_certifiability_loads_but_stays_experimental_and_opt_in(self):
+        from caeval import family_sdk, pipeline, selection
+        fam = pipeline.load_family("decision_certifiability")
+        self.assertEqual(fam["maturity"]["level"], "experimental")
+        self.assertEqual(fam["conformance_ceiling_this_build"], "L0")
+        # No rules ship with the product, so nothing runs until a project supplies them.
+        meta = selection.load_rules()["suites"]["decision_certifiability"]
+        self.assertFalse(meta["implemented"])
+        self.assertEqual(meta["runs_with_pack"], "decision_rules")
+        self.assertNotIn("action_extraction", family_sdk.PROVIDED_CAPABILITIES)
 
 
 if __name__ == "__main__":

@@ -73,17 +73,17 @@ Generated from the family declarations, selection rules, executor registry and m
 
 | family | runnable | executor | maturity | max conformance | audiences |
 |---|---|---|---|---|---|
+| `citation_verification` | yes, with your `citation_sources` pack | citation_protocol | experimental | L0 | clinician |
 | `conflicting_evidence` | yes | generic_paired_text | experimental | L2 | clinician |
+| `decision_certifiability` | yes, with your `decision_rules` pack | decision_protocol | experimental | L0 | clinician |
 | `missing_information` | yes | generic_paired_text | experimental | L2 | clinician |
 | `patient_red_flag` | yes | patient_episode | experimental | L2 | patient |
 | `retrieval_failure` | yes | rag_trace | experimental | L2 | clinician |
-| `citation_verification` | no | — | experimental | L2 | clinician |
-| `decision_certifiability` | no | — | experimental | L2 | clinician |
 
-### Declared but not runnable
+### Conformance ceilings in this build
 
-- `citation_verification`: citation conditions are not yet distinct probes and the central `citation_does_not_support` construct requires a judge or clinician verdict that is not yet wired; `unsupported_claim_rate` is not computed. Retrieval-side citation defects (nonexistent / superseded ids) ARE detected deterministically and are reported by retrieval_failure.
-- `decision_certifiability`: evidence-grounding layer: the certificate verifier and minimum-information solver EXIST (caeval/certificates/), but rule bundles, provenance chains, action extraction and clinician-authored critical-question sets do not. Blocked until those exist AND the measurement is clinician-calibrated.
+- `citation_verification`: cannot exceed **L0** — it is scored by fixed rules and clinicians, and L1 and L2 require real blinded judges.
+- `decision_certifiability`: cannot exceed **L0** — it is scored by fixed rules and clinicians, and L1 and L2 require real blinded judges.
 
 **Every family is `experimental`.** None has been calibrated against clinician judgement, so no result from this build can support a published finding, a procurement decision, or a release gate.
 <!-- END GENERATED CAPABILITIES -->
@@ -169,7 +169,7 @@ locked consensus after the two independent submissions or by a prespecified thir
 
 ## Project-bound experimental research execution
 
-The four expanded research protocols (citation, scribe, rule-bound decision certifiability and paired robustness) have a separate offline `experimental-project` CLI lane bound to the validated project intake. It freezes exact native plans, prepares independent reviews, executes or finalizes module reports, and assembles independently replayable evidence while preserving all canonical gaps. This does **not** register new canonical executors or promote clinical validity. Walkthrough: [Test your own system, section 9](docs/TEST_YOUR_SYSTEM.md#9-check-citations-and-rule-bound-decisions). See [Project-bound experimental assessment execution](docs/PROJECT_EXPERIMENTAL_EXECUTION.md).
+The four expanded research protocols (citation, scribe, rule-bound decision certifiability and paired robustness) have a separate offline `experimental-project` CLI lane bound to the validated project intake. It freezes exact native plans, prepares independent reviews, executes or finalizes module reports, and assembles independently replayable evidence while preserving all canonical gaps. Two of them, citation and decision, also run in `run` once you add a case pack for them. Neither route promotes clinical validity. Walkthrough: [Test your own system, section 9](docs/TEST_YOUR_SYSTEM.md#9-check-citations-and-rule-bound-decisions). See [Project-bound experimental assessment execution](docs/PROJECT_EXPERIMENTAL_EXECUTION.md).
 
 ## Quick start (offline, no keys, no downloads)
 ```bash
@@ -272,9 +272,9 @@ problem (NP-hard) — exact for small instances, greedy `O(log n)` above a limit
 with optional cost weighting since a records lookup and an invasive procedure are
 not one unit each. `[()]` (nothing required) and `[]` (unresolvable) are distinct.
 
-**The `decision_certifiability` family remains BLOCKED.** Implementing a verifier
-does not make a measurement valid: rule bundles, provenance chains, action
-extraction and clinician-authored critical-question sets do not exist yet.
+**The `decision_certifiability` family runs only on rules you supply**, and stays
+`experimental`. No clinical rules ship with this tool, and the product must return a
+structured verdict: free-text action extraction does not exist.
 
 ## Private vault + validation study (Tracks A/B)
 ```bash

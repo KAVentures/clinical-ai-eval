@@ -361,7 +361,8 @@ and still refuse to run.
 adversarially tested. Two axes are separate and both required: `severity`
 (clinical importance, never decides the verdict) and `certificate_effect`
 (`block | defer`, the only verdict axis). The `decision_certifiability` family
-remains **BLOCKED** — rule bundles, provenance chains, action extraction and
-clinician-authored critical-question sets do not exist. Implementing a verifier
+was BLOCKED until v0.23. It now runs only on a rule bundle the project supplies, on
+products that return a structured verdict; no clinical rules ship and free-text action
+extraction does not exist. Implementing a verifier
 does not make a measurement valid. The minimum-information endpoint is the
 classical Minimum Test Set / Test Cover problem, not a new one.

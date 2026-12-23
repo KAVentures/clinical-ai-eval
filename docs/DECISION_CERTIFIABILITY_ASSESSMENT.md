@@ -4,8 +4,10 @@ This standalone research workflow evaluates native structured responses about
 a fixed, precisely specified action under a small, version-pinned, independently
 authored rule bundle. It reuses the existing certificate verifier and exact
 minimum-information (MMIP) solver. It does **not** certify patient care,
-recommend a treatment, establish guideline correctness, or register the
-canonical decision_certifiability executor. The example is entirely fictional.
+recommend a treatment or establish guideline correctness. The
+decision_certifiability family in `run` uses the same rules and reference verdicts but
+asks the product only for a verdict; this workflow also checks the full certificate.
+The example is entirely fictional.
 
 ## Prepare the reference before running the candidate
 

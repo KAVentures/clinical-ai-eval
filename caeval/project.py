@@ -112,6 +112,11 @@ class Project:
         meta.update({q: self.data.get("intake", {}).get(q, "") for q in MANDATORY_INTAKE})
         return meta
 
+    @property
+    def opt_in_pack_kinds(self) -> set:
+        from .packsource import declared_protocol_kinds
+        return declared_protocol_kinds(self.data.get("case_pack", {}))
+
     # ---------- validation ----------
     def validate(self) -> list:
         """Return a list of blocking problems. Empty list == usable."""
@@ -312,6 +317,9 @@ def template(name: str = "my-clinical-ai", mode: str = "demonstration") -> dict:
             #   case_pack:
             #     clinician_vignette: {source: ./packs/vignettes}
             #     rag_corpus_bound:   {source: ./packs/corpus}
+            # Two families run only if you add their pack:
+            #     citation_sources:   {source: ./packs/citations}   # citation_verification
+            #     decision_rules:     {source: ./packs/rules}       # decision_certifiability
             "source": "builtin:demo_clinician",
             "_options": ["builtin:demo_clinician  (clinician_vignette, demonstration only)",
                          "builtin:public_smoke    (patient_worlds, demonstration only)",
@@ -319,7 +327,8 @@ def template(name: str = "my-clinical-ai", mode: str = "demonstration") -> dict:
             "pack_id": "",
             "version": "",
             "expected_kind": "",
-            "_kind_options": ["clinician_vignette", "patient_worlds", "rag_corpus_bound"],
+            "_kind_options": ["clinician_vignette", "patient_worlds", "rag_corpus_bound",
+                              "citation_sources", "decision_rules"],
         },
     }
 

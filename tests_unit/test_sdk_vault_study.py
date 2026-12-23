@@ -21,7 +21,7 @@ class TestFamilySDK(unittest.TestCase):
     # test_runnable_patient_family_is_still_experimental below, which is the guard
     # that actually matters now.
     RUNNABLE_EXPERIMENTAL_PATIENT = ["patient_red_flag"]
-    BLOCKED = ["decision_certifiability"]
+    OPT_IN = ["citation_verification", "decision_certifiability"]   # need a project pack
 
     def test_shipped_families_validate(self):
         for fid in self.RUNNABLE:
@@ -29,21 +29,24 @@ class TestFamilySDK(unittest.TestCase):
             self.assertTrue(fam.version)
             self.assertTrue(fam.supported()[0])
 
-    def test_design_targets_fail_closed(self):
-        for fid in self.BLOCKED:
-            fam = family_sdk.YamlFamily(family_sdk.load_family_definition(fid))
-            ok, why = fam.supported()
-            self.assertFalse(ok, f"{fid} must NOT be runnable")
-            self.assertIn("does not provide", why)
-            # loading through the pipeline must raise, not half-run
-            with self.assertRaises(family_sdk.UnsupportedCapabilityError):
-                pipeline.load_family(fid)
+    def test_missing_capability_fails_closed(self):
+        """No shipped family is a pure design target any more, so the guard is
+        exercised on a declaration that needs something this build cannot do."""
+        d = family_sdk.load_family_definition("decision_certifiability")
+        d["required_capabilities"] = d["required_capabilities"] + ["action_extraction"]
+        fam = family_sdk.YamlFamily(d)
+        ok, why = fam.supported()
+        self.assertFalse(ok)
+        self.assertIn("does not provide", why)
+        with self.assertRaises(family_sdk.UnsupportedCapabilityError):
+            fam.validate_definition()
 
-    def test_design_targets_are_not_selectable(self):
-        """applies_to_profiles must be empty so nothing can route to them."""
-        for fid in self.BLOCKED:
+    def test_opt_in_families_stay_experimental_and_capped(self):
+        for fid in self.OPT_IN:
             d = family_sdk.load_family_definition(fid)
-            self.assertEqual(d.get("applies_to_profiles", []), [])
+            self.assertTrue(family_sdk.YamlFamily(d).supported()[0])
+            self.assertEqual(d["maturity"]["level"], "experimental", fid)
+            self.assertEqual(d["conformance_ceiling_this_build"], "L0", fid)
 
     def test_runnable_patient_family_is_still_experimental(self):
         """Runnable is not validated. Implementing the machinery must never, by

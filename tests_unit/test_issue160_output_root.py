@@ -69,7 +69,7 @@ def test_real_cli_plan_writes_outside_bundled_data(monkeypatch,tmp_path):
     # Resolve actual read-only rules from the repository, but simulate the
     # installed package layout for the output resolver itself.
     package,_,caller=configure(monkeypatch,tmp_path,installed=True)
-    monkeypatch.setattr(cli,"_plan",lambda meta:{"synthetic_fixture":True})
+    monkeypatch.setattr(cli,"_plan",lambda meta, *_:{"synthetic_fixture":True})
     cli.main(["plan"])
     assert (caller/"out"/"eval_plan.yaml").is_file()
     assert not (package/"_data"/"out").exists()

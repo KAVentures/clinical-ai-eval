@@ -253,9 +253,11 @@ class TestInventoriesAgree(unittest.TestCase):
         from caeval import family_sdk
         rules = yaml.safe_load((repo_root() / "selection_rules.yaml").read_text())
         for row in family_sdk.family_status():
-            declared = rules["suites"].get(row["family_id"], {}).get("implemented")
-            self.assertEqual(bool(declared), row["runnable"],
-                             f"{row['family_id']}: selection_rules says implemented={declared} "
+            meta = rules["suites"].get(row["family_id"], {})
+            # Runnable always, or runnable once the project supplies the named pack.
+            declared = bool(meta.get("implemented") or meta.get("runs_with_pack"))
+            self.assertEqual(declared, row["runnable"],
+                             f"{row['family_id']}: selection_rules says runnable={declared} "
                              f"but the capability gate says runnable={row['runnable']}")
 
     def test_blocked_families_have_a_stated_reason(self):

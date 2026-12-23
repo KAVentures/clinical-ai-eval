@@ -60,7 +60,8 @@ class PackMeta:
     notes: str = ""
 
     def __post_init__(self):
-        if self.kind not in ("clinician_vignette", "patient_worlds", "rag_corpus_bound"):
+        if self.kind not in ("clinician_vignette", "patient_worlds", "rag_corpus_bound",
+                             "citation_sources", "decision_rules"):
             raise ValueError(f"unknown pack kind {self.kind!r}")
         if self.visibility not in ("public_dev", "private_qualification"):
             raise ValueError(f"unknown visibility {self.visibility!r}")
@@ -162,9 +163,25 @@ def validate_rag_pack(cases: list) -> list:
     return issues
 
 
+def validate_protocol_pack(cases: list) -> list:
+    """Build the real questions, so a pack that validates is one `run` accepts."""
+    from . import protocol_families as pf
+    issues = []
+    for c in cases:
+        spec = c["protocol_spec"]
+        family = pf.DECISION if "rule_bundle" in spec else pf.CITATION
+        try:
+            pf.QUESTIONS[family](spec, spec.get("target") or {"name": "target", "version": "0"})
+        except pf.ProtocolError as exc:
+            issues.append(Issue(ERROR, "spec.json", str(exc), "correct the specification"))
+    return issues
+
+
 def validate(meta: PackMeta, cases: list) -> dict:
     issues = ({"patient_worlds": validate_patient_pack,
-               "rag_corpus_bound": validate_rag_pack}.get(
+               "rag_corpus_bound": validate_rag_pack,
+               "citation_sources": validate_protocol_pack,
+               "decision_rules": validate_protocol_pack}.get(
                    meta.kind, validate_clinician_pack))(cases)
     if not cases:
         issues.append(Issue(ERROR, "pack", "pack is empty", "add at least one case"))
@@ -226,6 +243,8 @@ def _canonical_case(case) -> dict:
                 "notes": getattr(w, "notes", ""),
             } for w in case.worlds), key=lambda d: d["world_id"]),
         }
+    if isinstance(case, dict) and "protocol_spec" in case:
+        return case                    # the whole document is measured, so all of it is hashed
     if isinstance(case, dict) and "supporting_doc_id" in case:
         return {"query_id": case.get("query_id"), "query": case.get("query"),
                 "supporting_doc_id": case.get("supporting_doc_id"),

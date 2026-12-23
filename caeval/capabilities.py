@@ -40,12 +40,12 @@ def table() -> list:
         rows.append({
             "family_id": fid,
             "declared_in_sdk": bool(fam and fam.get("family_id")),
-            "selectable": bool(meta.get("implemented")),
+            "selectable": bool(meta.get("implemented") or meta.get("runs_with_pack")),
+            # None, or the case pack a project must supply before `run` includes it.
+            "needs_pack": meta.get("runs_with_pack"),
             "executor": (executors.FAMILY_EXECUTORS.get(fid) or None),
             "maturity": ((fam or {}).get("maturity") or {}).get("level"),
-            # Derived: every executor now has an adjudication path, so nothing is
-            # ceilinged below L2. Kept as a field so a future backend without one
-            # is reported rather than assumed.
+            # Declared by the family. A backend no judge panel scores cannot reach L1.
             "conformance_ceiling": (fam or {}).get("conformance_ceiling_this_build", "L2"),
             "audiences": (fam or {}).get("audiences", []),
             "profiles": (fam or {}).get("applies_to_profiles", []),
@@ -72,6 +72,9 @@ def check_consistency() -> list:
             problems.append(
                 f"{fid}: has an executor but selection marks it not implemented — the "
                 f"capability exists and no user journey reaches it")
+        if row["needs_pack"] and row["executor"] and (
+                executors.SPECS[row["executor"]].pack_kind != row["needs_pack"]):
+            problems.append(f"{fid}: selection names a different case pack than its executor reads")
         if row["selectable"] and not row["profiles"]:
             problems.append(
                 f"{fid}: runnable but applies_to_profiles is empty, so nothing routes to it")
@@ -79,6 +82,12 @@ def check_consistency() -> list:
         if fid not in {r["family_id"] for r in table()}:
             problems.append(f"{fid}: has an executor but no family declaration")
     return problems
+
+
+def _runnable(row) -> str:
+    if row["needs_pack"]:
+        return f"yes, with your `{row['needs_pack']}` pack"
+    return "yes" if row["selectable"] else "no"
 
 
 def render_markdown() -> str:
@@ -92,7 +101,7 @@ def render_markdown() -> str:
         if r.get("error"):
             L.append(f"| `{r['family_id']}` | ERROR | — | — | — | {r['error']} |")
             continue
-        L.append(f"| `{r['family_id']}` | {'yes' if r['selectable'] else 'no'} | "
+        L.append(f"| `{r['family_id']}` | {_runnable(r)} | "
                  f"{r['executor'] or '—'} | {r['maturity'] or '—'} | "
                  f"{r.get('conformance_ceiling') or '—'} | "
                  f"{', '.join(r['audiences']) or '—'} |")
@@ -105,8 +114,8 @@ def render_markdown() -> str:
     if ceilinged:
         L += ["", "### Conformance ceilings in this build", ""]
         L += [f"- `{r['family_id']}`: cannot exceed **{r['conformance_ceiling']}** — "
-              f"`judge`/`report`/`adjudicate` are implemented for the generic "
-              f"backend only, so human adjudication (L2) is unreachable."
+              f"it is scored by fixed rules and clinicians, and L1 and L2 require "
+              f"real blinded judges."
               for r in ceilinged]
     L += ["", "**Every family is `experimental`.** None has been calibrated against "
           "clinician judgement, so no result from this build can support a published "

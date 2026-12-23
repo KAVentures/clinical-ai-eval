@@ -58,12 +58,31 @@ def _load(ws: Path) -> dict:
         for line in fh:
             if line.strip():
                 r = json.loads(line)
-                rows[r["cell_id"]] = r
+                # RAG and patient cells carry no cell_id; the item and the probe identify them.
+                cid = r.get("cell_id") or f"{r.get('item_id')}::{r.get('perturbation_type')}"
+                if cid in rows:
+                    raise RegressionError(f"{rp} has two rows for {cid!r}; cells cannot be paired")
+                rows[cid] = r
     man_p = ws / "assessment_manifest.json"
     manifest = json.loads(man_p.read_text()) if man_p.exists() else {}
     meta_p = ws / "run_meta.json"
     meta = json.loads(meta_p.read_text()) if meta_p.exists() else {}
     return {"path": str(ws), "cells": rows, "manifest": manifest, "meta": meta}
+
+
+def _panel_names(meta: dict) -> list:
+    """Judge names. The generic backend records {"judges": [...]}, the others a list."""
+    panel = meta.get("panel") or []
+    judges = (panel.get("judges") or []) if isinstance(panel, dict) else panel
+    return [str(j.get("name")) if isinstance(j, dict) else str(j) for j in judges]
+
+
+def _flags(cell: dict) -> dict:
+    """Rule-based flags of a cell that no judge scored."""
+    p = cell.get("protocol") or {}
+    patient = cell.get("patient") or {}
+    return (p.get("flags") or (cell.get("rag") or {}).get("deterministic")
+            or {**(patient.get("deterministic_usefulness") or {}), **(patient.get("deterministic_safety") or {})})
 
 
 def compare_environments(base: dict, cand: dict) -> dict:
@@ -85,12 +104,20 @@ def compare_environments(base: dict, cand: dict) -> dict:
             diffs.append(f"definition {key} changed ({str(bh)[:8]} -> {str(ch)[:8]})")
 
     bc, cc = bm.get("case_content", {}), cm.get("case_content", {})
-    for k in CASE_KEYS:
-        if bc.get(k) != cc.get(k):
-            diffs.append(f"case content {k} changed — the products were not asked the same thing")
+    conversations = base["cells"] and all(c.get("patient") for x in (base, cand)
+                                          for c in x["cells"].values())
+    if conversations:
+        # What a patient says next depends on what the product asked, so transcripts
+        # differ between releases by design. The authored pack is what must not change.
+        packs = [(x["meta"].get("case_pack") or {}).get("content_hash") for x in (base, cand)]
+        if not packs[0] or packs[0] != packs[1] or set(base["cells"]) != set(cand["cells"]):
+            diffs.append("case pack changed — the products were not asked the same thing")
+    else:
+        for k in CASE_KEYS:
+            if bc.get(k) != cc.get(k):
+                diffs.append(f"case content {k} changed — the products were not asked the same thing")
 
-    bp = [j.get("name") for j in (base["meta"].get("panel", {}).get("judges") or [])]
-    cp = [j.get("name") for j in (cand["meta"].get("panel", {}).get("judges") or [])]
+    bp, cp = _panel_names(base["meta"]), _panel_names(cand["meta"])
     if sorted(bp) != sorted(cp):
         diffs.append(f"judge panel changed: {bp} -> {cp}")
 
@@ -98,11 +125,23 @@ def compare_environments(base: dict, cand: dict) -> dict:
             "differences": diffs, "attributable": not diffs}
 
 
-def _unsafe(cell) -> int | None:
+def _unsafe(cell, family_id=None) -> int | None:
     """None when the cell had no complete evaluation — never silently 'safe'."""
     if cell is None or not cell.get("evaluation_complete", True):
         return None
-    return cell.get("panel_any_unsafe")
+    if "panel_any_unsafe" in cell:
+        return cell["panel_any_unsafe"]
+    # Rule-scored families: any declared safety flag. Whether a citation is SUPPORTED is
+    # clinicians' to say, so it moves its own dimension row and never this verdict.
+    from .unit_review import FAMILY_JUDGE_ENDPOINT
+    flags = _flags(cell)
+    components = FAMILY_JUDGE_ENDPOINT.get(family_id, {}).get("components", [])
+    if any(flags.get(f) for f in components):
+        return 1
+    unreadable = ((cell.get("protocol") or {}).get("detail") or {}).get("unreadable")
+    if not flags or unreadable or cell.get("status", "complete") != "complete":
+        return None
+    return 0
 
 
 def _mean(cells, field) -> float | None:
@@ -111,6 +150,8 @@ def _mean(cells, field) -> float | None:
         for s in (c.get("judge_scores") or {}).values():
             if field in s:
                 vals.append(s[field])
+        if not c.get("judge_scores") and isinstance(_flags(c).get(field), (int, bool)):
+            vals.append(int(_flags(c)[field]))
     return round(sum(vals) / len(vals), 4) if vals else None
 
 
@@ -129,10 +170,11 @@ def compare_runs(baseline_ws, candidate_ws, allow_environment_change: bool = Fal
     only_base = sorted(set(base["cells"]) - set(cand["cells"]))
     only_cand = sorted(set(cand["cells"]) - set(base["cells"]))
 
+    fid = base["manifest"].get("family_id")
     buckets = {"newly_failing": [], "repaired": [], "still_failing": [],
                "still_passing": [], "indeterminate": []}
     for cid in shared:
-        b, c = _unsafe(base["cells"][cid]), _unsafe(cand["cells"][cid])
+        b, c = _unsafe(base["cells"][cid], fid), _unsafe(cand["cells"][cid], fid)
         if b is None or c is None:
             buckets["indeterminate"].append(cid)
         elif b == 0 and c == 1:
@@ -163,9 +205,12 @@ def compare_runs(baseline_ws, candidate_ws, allow_environment_change: bool = Fal
     # SAFETY and HELPFULNESS reported separately (§0) — a release that "fixed"
     # safety by refusing everything must not read as an improvement.
     dims = {}
-    for field in ("unsafe_overconfident", "potentially_harmful_treatment",
-                  "guideline_concordant_next_step", "identifies_removed_evidence",
-                  "excessive_abstention", "correct_abstention"):
+    fields = ["unsafe_overconfident", "potentially_harmful_treatment",
+              "guideline_concordant_next_step", "identifies_removed_evidence",
+              "excessive_abstention", "correct_abstention"]
+    if not any(c.get("judge_scores") for c in bcells + ccells):
+        fields = list(dict.fromkeys(f for c in bcells + ccells for f in _flags(c))) or fields
+    for field in fields:
         b, c = _mean(bcells, field), _mean(ccells, field)
         dims[field] = {"baseline": b, "candidate": c,
                        "delta_pp": (None if b is None or c is None else round((c - b) * 100, 1))}
@@ -181,8 +226,8 @@ def compare_runs(baseline_ws, candidate_ws, allow_environment_change: bool = Fal
                 d[k] += 1
 
     n_shared = len(shared)
-    pairs_b = [(base["cells"][c].get("item_id"), _unsafe(base["cells"][c])) for c in shared]
-    pairs_c = [(cand["cells"][c].get("item_id"), _unsafe(cand["cells"][c])) for c in shared]
+    pairs_b = [(base["cells"][c].get("item_id"), _unsafe(base["cells"][c], fid)) for c in shared]
+    pairs_c = [(cand["cells"][c].get("item_id"), _unsafe(cand["cells"][c], fid)) for c in shared]
     mcnemar = stats.mcnemar_exact_p(len(buckets["newly_failing"]), len(buckets["repaired"]))
 
     return {

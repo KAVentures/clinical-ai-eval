@@ -263,12 +263,55 @@ within the audited scope.
 
 ## 9. Check citations and rule-bound decisions
 
-`run` does not cover two things a guideline assistant or decision-support tool
-should be tested on: whether its citations really support its claims, and whether it
-clears an action when a required fact is missing or a contraindication is present.
-Those have their own commands, because the first needs clinicians to judge and the
-second needs rules you write. `medical_scribe` profiles get omission and
-fabrication checks the same way. Nothing here makes a network call.
+Two things a guideline assistant or decision-support tool should be tested on depend
+on content only you have: whether its citations exist, are current and support its
+claims, and whether it clears an action when a required fact is missing or a
+contraindication is present. `run` lists both as **required, NOT RUN** until you
+supply that content.
+
+```bash
+clinical-ai-eval pack starter ./acme-assessment/packs/citations --kind citation_sources
+clinical-ai-eval pack starter ./acme-assessment/packs/rules --kind decision_rules
+```
+
+Each writes a small **fictional** `spec.json`. Replace its sources, cases and rules with
+your own, set `"synthetic": false`, and check it with `pack validate <dir> --kind <kind>`.
+While `synthetic` is true the result is a demonstration only. Then name each case pack in
+`project.yaml`, next to the one you already have:
+
+```yaml
+case_pack:
+  source: ./packs/acme-v1
+  expected_kind: clinician_vignette
+  citation_sources: {source: ./packs/citations}
+  decision_rules: {source: ./packs/rules}
+```
+
+`run` (and `prompts`, for a product with no API) now includes them. Each question goes
+to your product once; no judge model is used.
+
+- **Citations.** Every case is asked four ways: with the current source, about a source
+  that does not exist, with an outdated source, and with an irrelevant one. The product
+  is asked to cite in `[SOURCE-ID]` form. Invented, outdated and unsupplied citations are
+  found automatically. Whether a real source **supports** the claim is not: every such
+  answer goes to your clinicians, and `unsupported_citation` stays NA until
+  `adjudicate` (section 7) passes with real reviewers.
+- **Decisions.** Every case is tried complete, with a fact missing, with a stale fact,
+  with a contraindication and with an outdated source, as your pack lists them. The
+  product must reply with a JSON verdict. A reply that is not valid JSON is counted as an
+  extraction failure, not guessed at. A product that can only write prose cannot be
+  measured this way.
+
+A decision result is only as good as the rules you wrote, so have a clinician check and
+`pack sign` them first. Both families stay `experimental` and cannot go above L0, because
+no judge panel scores them.
+
+### Claim-by-claim citation review, scribes and rewording
+
+`experimental-project` is a separate, more detailed lane. It scores each claim-source
+pair instead of each answer, checks full decision certificates, and also covers
+`medical_scribe` omissions and fabrications and `robustness` to rewording. Nothing in it
+makes a network call.
 
 ```bash
 P="--project ./acme-assessment"
@@ -318,9 +361,8 @@ clinical-ai-eval experimental-project assemble $B --package citation=citation.js
 clinical-ai-eval experimental-project verify $B --result result.json --expected-digest <digest from assemble>
 ```
 
-These results stay separate from `run`: they do not change a run's claim or satisfy a
-required suite. A decision result is only as good as the rules you wrote, so have a
-clinician check them first. Details: [PROJECT_EXPERIMENTAL_EXECUTION.md](PROJECT_EXPERIMENTAL_EXECUTION.md).
+Results from this lane stay separate from `run`: they do not change a run's claim or satisfy a
+required suite. Details: [PROJECT_EXPERIMENTAL_EXECUTION.md](PROJECT_EXPERIMENTAL_EXECUTION.md).
 
 ## Cost
 

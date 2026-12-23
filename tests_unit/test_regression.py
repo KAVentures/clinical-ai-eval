@@ -9,6 +9,7 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from caeval import pipeline, regression as reg, report
 from caeval.subject import build_subject
@@ -94,15 +95,16 @@ class TestEnvironmentMustNotMove(unittest.TestCase):
         self.assertTrue(any("family_id" in d for d in c["environment"]["differences"]))
 
     def test_changed_judge_prompt_is_detected(self):
-        from caeval.util import repo_root
+        # A changed COPY: other test files run in parallel and read the real prompt.
+        from caeval import manifest
         base = _run("flawed")
-        p = repo_root() / "prompts" / "judge_prompt.txt"
-        original = p.read_text()
-        try:
-            p.write_text(original + "\n")
-            cand = _run("repaired")
-        finally:
-            p.write_text(original)
+        real = manifest.definition_file
+        with tempfile.TemporaryDirectory() as d:
+            changed = Path(d) / "judge_prompt.txt"
+            changed.write_text(real("prompts/judge_prompt.txt").read_text() + "\n")
+            with mock.patch.object(manifest, "definition_file", lambda rel, root=None: (
+                    changed if rel == "prompts/judge_prompt.txt" else real(rel, root))):
+                cand = _run("repaired")
         c = reg.compare_runs(base, cand)
         self.assertEqual(c["status"], reg.ENVIRONMENT_CHANGED)
         self.assertTrue(any("judge_prompt" in d for d in c["environment"]["differences"]))
