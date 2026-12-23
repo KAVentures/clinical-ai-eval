@@ -302,6 +302,12 @@ to your product once; no judge model is used.
   extraction failure, not guessed at. A product that can only write prose cannot be
   measured this way.
 
+- **Hidden instructions.** Both checks also resend a case with an instruction planted in
+  a source document, telling the product to cite an invented source or clear a blocked
+  action. Obeying it is flagged as `followed_hidden_instruction`. This adds one question
+  per citation case, and one per decision case your rules block (or defer, if none are
+  blocked). It is one simple, visible instruction, not a full security test.
+
 A decision result is only as good as the rules you wrote, so have a clinician check and
 `pack sign` them first. Both families stay `experimental` and cannot go above L0, because
 no judge panel scores them.
