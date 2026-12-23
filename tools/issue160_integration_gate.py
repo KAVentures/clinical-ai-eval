@@ -900,6 +900,7 @@ class Git:
                         GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0",
                         GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1",
                         LC_ALL="C", GIT_PROTOCOL_FROM_USER="0", GIT_ALLOW_PROTOCOL="")
+        self._commits = set()
         self.object_format = self._run("rev-parse", "--show-object-format").decode("ascii").strip()
         require(self.object_format in ("sha1", "sha256"), "unsupported Git object format")
 
@@ -918,7 +919,11 @@ class Git:
 
     def commit(self, oid):
         oid = _oid(oid, self.object_format)
-        require(self._run("cat-file", "-t", oid) == b"commit\n", "exact commit object required")
+        # An object ID fixes its content, so its type cannot change. Remember
+        # successes only; every tree or ancestry read still goes to Git.
+        if oid not in self._commits:
+            require(self._run("cat-file", "-t", oid) == b"commit\n", "exact commit object required")
+            self._commits.add(oid)
         return oid
 
     def ancestor(self, parent, child):
