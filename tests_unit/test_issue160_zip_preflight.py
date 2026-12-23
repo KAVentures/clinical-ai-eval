@@ -357,6 +357,28 @@ def test_invalid_local_zip64_sizes_refused():
         read_one(forged)
 
 
+def unsaturated(raw, compressed, expanded):
+    """Rewrite the local header the way Python 3.9 does: ZIP64 field plus 32-bit sizes."""
+    raw = patch(raw, 18, "<L", compressed)
+    raw = patch(raw, 22, "<L", expanded)
+    name_size = struct.unpack_from("<H", raw, 26)[0]
+    raw = patch(raw, 30 + name_size + 4, "<Q", expanded)
+    return patch(raw, 30 + name_size + 12, "<Q", compressed)
+
+
+@pytest.mark.parametrize("descriptor", [False, True])
+def test_zip64_field_with_unsaturated_sizes(descriptor):
+    payload = b"synthetic"
+    raw = one_member(payload, zipfile.ZIP_STORED, descriptor=descriptor, zip64=True)
+    size = 0 if descriptor else len(payload)
+    raw = unsaturated(raw, size, size)
+    assert read_one(raw) == payload
+    name_size = struct.unpack_from("<H", raw, 26)[0]
+    forged = patch(raw, 30 + name_size + 4, "<Q", 2)
+    with pytest.raises(gate.GateError, match="local member size"):
+        read_one(forged)
+
+
 def test_duplicate_member_local_offsets_rejected_before_stream():
     raw = pack(2)
     central = central_offset(raw)

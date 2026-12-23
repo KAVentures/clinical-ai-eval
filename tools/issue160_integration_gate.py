@@ -362,9 +362,29 @@ def _zip_read_exact(read_at, offset, size, limit):
     return raw
 
 
+def _zip64_optional_sizes(extra):
+    """(expanded, compressed) from a ZIP64 field the 32-bit sizes do not require.
+
+    Python 3.9 writes this field under force_zip64 and still fills in the 32-bit
+    sizes. Unrelated or padded extra data is not interpreted here.
+    """
+    index = 0
+    while len(extra) - index >= 4:
+        tag, length = struct.unpack_from("<HH", extra, index)
+        index += 4
+        if length > len(extra) - index:
+            return None
+        if tag == 1:
+            return struct.unpack_from("<QQ", extra, index) if length >= 16 else None
+        index += length
+    return None
+
+
 def _zip_local_sizes(extra, compressed, expanded):
     """Resolve required local ZIP64 size fields, independently of central metadata."""
     if compressed != 0xffffffff and expanded != 0xffffffff:
+        sizes = _zip64_optional_sizes(extra)
+        require(sizes in (None, (expanded, compressed)), "ZIP local member size or CRC differs")
         return compressed, expanded
     index, sizes = 0, None
     while len(extra) - index >= 4:
@@ -420,7 +440,10 @@ def _zip_member_span(archive, entry, maximum, read_at, length, *, allow_empty, m
             "ZIP local header differs from central directory")
     extra_start = offset + _ZIP_LOCAL.size + name_len
     extra = _zip_read_exact(read_at, extra_start, extra_len, limit)
-    zip64 = compressed == 0xffffffff or expanded == 0xffffffff
+    # A local ZIP64 field means 64-bit descriptor sizes, whether or not the
+    # 32-bit fields are saturated (APPNOTE 4.3.9.2).
+    zip64 = (compressed == 0xffffffff or expanded == 0xffffffff or
+             _zip64_optional_sizes(extra) is not None)
     compressed, expanded = _zip_local_sizes(extra, compressed, expanded)
     if flags & 8:
         require(crc in (0, entry.CRC) and compressed in (0, entry.compress_size) and

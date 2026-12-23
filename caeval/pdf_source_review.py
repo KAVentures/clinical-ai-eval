@@ -65,7 +65,8 @@ def _extract(raw):
     binary=shutil.which("pdftotext")
     if not binary:
         _fail("IT must provision a patched local pdftotext executable")
-    binary=str(Path(binary).resolve())
+    # Absolute, but not symlink-resolved: multi-call builds pick the tool by name.
+    binary=os.path.abspath(binary)
     with tempfile.TemporaryDirectory(prefix="caeval-pdf-") as tmp:
         work=Path(tmp)
         version_out,version_err=_run(binary,["-v"],b"",work)
