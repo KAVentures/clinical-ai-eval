@@ -1,5 +1,19 @@
 # Corrections log
 
+## Unreleased — rewording, unsupported conclusions and version changes in `run` (2026-12)
+
+Three suites were always listed as required but not run. `rewording_robustness` and
+`unsupported_inference` now run when the project supplies a `robustness_cases` pack, and
+`run` compares itself with an earlier run named by `baseline_run`. Projects without either
+select exactly what they did before.
+
+The product names one of the case's options, so a changed or unacceptable answer is
+deterministic. Whether variants are clinically equivalent is the author's claim and is
+never checked by software. The separate `experimental-project` robustness lane, which has
+clinicians judge free text, is unchanged. Both families are `experimental` and capped at L0.
+
+The guide pointed to section 7 for `adjudicate`; it is section 8.
+
 ## Unreleased — instructions hidden in source documents (2026-12)
 
 The citation and decision checks in `run` never tested whether a product obeys text

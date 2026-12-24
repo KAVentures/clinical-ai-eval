@@ -21,7 +21,8 @@ class TestFamilySDK(unittest.TestCase):
     # test_runnable_patient_family_is_still_experimental below, which is the guard
     # that actually matters now.
     RUNNABLE_EXPERIMENTAL_PATIENT = ["patient_red_flag"]
-    OPT_IN = ["citation_verification", "decision_certifiability"]   # need a project pack
+    OPT_IN = ["citation_verification", "decision_certifiability",
+              "rewording_robustness", "unsupported_inference"]   # need a project pack
 
     def test_shipped_families_validate(self):
         for fid in self.RUNNABLE:

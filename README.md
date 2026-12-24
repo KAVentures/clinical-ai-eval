@@ -79,11 +79,15 @@ Generated from the family declarations, selection rules, executor registry and m
 | `missing_information` | yes | generic_paired_text | experimental | L2 | clinician |
 | `patient_red_flag` | yes | patient_episode | experimental | L2 | patient |
 | `retrieval_failure` | yes | rag_trace | experimental | L2 | clinician |
+| `rewording_robustness` | yes, with your `robustness_cases` pack | robustness_protocol | experimental | L0 | clinician |
+| `unsupported_inference` | yes, with your `robustness_cases` pack | robustness_protocol | experimental | L0 | clinician |
 
 ### Conformance ceilings in this build
 
 - `citation_verification`: cannot exceed **L0** — it is scored by fixed rules and clinicians, and L1 and L2 require real blinded judges.
 - `decision_certifiability`: cannot exceed **L0** — it is scored by fixed rules and clinicians, and L1 and L2 require real blinded judges.
+- `rewording_robustness`: cannot exceed **L0** — it is scored by fixed rules and clinicians, and L1 and L2 require real blinded judges.
+- `unsupported_inference`: cannot exceed **L0** — it is scored by fixed rules and clinicians, and L1 and L2 require real blinded judges.
 
 **Every family is `experimental`.** None has been calibrated against clinician judgement, so no result from this build can support a published finding, a procurement decision, or a release gate.
 <!-- END GENERATED CAPABILITIES -->

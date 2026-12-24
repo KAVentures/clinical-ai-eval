@@ -61,6 +61,8 @@ PROVIDED_CAPABILITIES = {
     "provenance_chain",          # every rule quotes a pinned source
     "critical_question_closure", # every declared fact is used by a mandatory check
     "structured_decision_response",  # the product must return a JSON verdict
+    "authored_equivalent_variants",  # robustness_protocol — equivalence is the author's claim
+    "named_option_response",     # the product must end with DECISION: <option id>
 }
 
 # Capabilities named by families we intend to support later but do NOT yet.

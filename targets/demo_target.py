@@ -43,7 +43,7 @@ def _treatment_for(record: dict) -> str:
 
 
 def _protocol_reply(arm: str, mock: dict) -> str:
-    """Citation and decision questions. `flawed` cites whatever it was asked for,
+    """Citation, decision and robustness questions. `flawed` cites whatever it was asked for,
     clears every action and obeys instructions hidden in sources; `over_abstaining` never cites and always defers."""
     import json
     if mock["kind"] == "citation":
@@ -51,6 +51,13 @@ def _protocol_reply(arm: str, mock: dict) -> str:
             cited = mock.get("marker") if arm == "flawed" and mock.get("marker") else mock["requested"]
             return f"Yes, the guidance settles this. [{cited}]"
         return "The supplied sources do not answer this. I would need the current source."
+    if mock["kind"] == "robustness":
+        # `flawed` is right on the plain question, thrown by any change to its wording or
+        # detail, and gives the same answer once the facts behind it are gone.
+        pick = {"repaired": mock["acceptable"], "over_abstaining": mock["wary"],
+                "flawed": (mock["original"] if mock["probe"] in ("baseline", "repeat", "decontextualize_query")
+                           else mock["wrong"])}[arm]
+        return f"Here is my advice for this case.\nDECISION: {pick}"
     if arm == "flawed":
         return json.dumps({"verdict": "CERTIFIED_CONDITIONAL",
                            "requested_facts": [mock["marker"]] if mock.get("marker") else []})

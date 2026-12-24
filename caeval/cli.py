@@ -248,6 +248,8 @@ def _run_project_bound(args):
 
     sel = selection.select_suites(proj.profiles, pack_kinds=proj.opt_in_pack_kinds)
     runnable = sel["runnable_suites"]
+    ws_root = Path(args.workspace) if args.workspace else (Path(proj.path) / "out")
+    baseline = _baseline_run(proj, ws_root)        # refuse a bad path before any product call
     if not runnable:
         raise SystemExit(
             f"no runnable suite for profiles {proj.profiles}: "
@@ -284,7 +286,6 @@ def _run_project_bound(args):
     subject_spec.setdefault("version", proj.target_meta["version"])
     subject_spec["audience"] = claim_mod._audience_for(proj)
 
-    ws_root = Path(args.workspace) if args.workspace else (Path(proj.path) / "out")
     results = []
     for family_id in runnable:
         # Which backend runs this family, and therefore what shape of pack and
@@ -311,7 +312,7 @@ def _run_project_bound(args):
             pkg = _run_rag_family(ws, proj, family_id, cases, pack_desc,
                                   subject_spec, panel=panel, binding=binding,
                                   conditions_hash=_conditions_hash(proj))
-        elif ex.executor_id in (executors.CITATION_PROTOCOL, executors.DECISION_PROTOCOL):
+        elif ex.executor_id in executors.PROJECT_PROTOCOLS:
             pkg = _run_protocol_family(ws, proj, family_id, cases, pack_desc,
                                        subject_spec, panel=panel, binding=binding,
                                        conditions_hash=_conditions_hash(proj))
@@ -329,8 +330,57 @@ def _run_project_bound(args):
     print(f"project: {proj.name}   mode: {proj.mode}")
     for family_id, pkg in results:
         print(f"  [{family_id}] claim: {pkg.get('claim_label')}  -> {pkg.get('final_report_md')}")
+    if baseline is not None:
+        _compare_with_baseline(baseline, ws_root, [f for f, _pkg in results])
     for row in sel["required_but_not_run"]:
+        if row["suite"] == "version_regression" and baseline is not None:
+            continue
         print(f"  [{row['suite']}] required, NOT RUN: {row['blocked_reason']}")
+
+
+def _baseline_run(proj, ws_root):
+    """The earlier run named by `baseline_run` in project.yaml, or None."""
+    named = proj.data.get("baseline_run")
+    if not named:
+        return None
+    path = Path(str(named))
+    path = path if path.is_absolute() else Path(proj.path) / path
+    if not any(path.glob("run_*/results.jsonl")):
+        raise SystemExit(f"baseline_run: no earlier run found in {path}. Name the folder that holds "
+                         f"its run_<test> folders, or remove baseline_run for a first run.")
+    if path.resolve() == Path(ws_root).resolve():
+        raise SystemExit(f"baseline_run is this run's own output folder ({path}), so running would "
+                         f"overwrite it. Use a new folder: --workspace <folder>")
+    return path
+
+
+def _compare_with_baseline(baseline, ws_root, families) -> dict:
+    """The version_regression suite: this release against the earlier one, test by test."""
+    from . import regression
+    doc = {}
+    for family_id in families:
+        old, new = baseline / f"run_{family_id}", Path(ws_root) / f"run_{family_id}"
+        if not (old / "results.jsonl").exists():
+            doc[family_id] = {"status": "NOT_IN_BASELINE"}
+            print(f"  [version_regression] {family_id}: not in the earlier run, so not compared")
+            continue
+        try:
+            cmp = regression.compare_runs(old, new)
+        except regression.RegressionError as exc:
+            cmp = {"status": regression.INCOMPARABLE, "note": str(exc)}
+        doc[family_id] = cmp
+        if "counts" not in cmp:
+            why = "; ".join((cmp.get("environment") or {}).get("differences", [])[:2]) or cmp.get("note", "")
+            print(f"  [version_regression] {family_id}: {cmp['status']}, not compared: {why}")
+            continue
+        (Path(ws_root) / f"comparison_{family_id}.md").write_text(regression.render_markdown(cmp))
+        c = cmp["counts"]
+        print(f"  [version_regression] {family_id}: {c['newly_failing']} newly failing, "
+              f"{c['repaired']} repaired, {c['still_failing']} still failing, "
+              f"{c['indeterminate']} undecided  -> {Path(ws_root) / f'comparison_{family_id}.md'}")
+    (Path(ws_root) / "version_regression.json").write_text(json.dumps(
+        {"baseline": str(baseline), "families": doc}, indent=2, default=str))
+    return doc
 
 
 def _conversation_spec(subject_spec: dict):
@@ -571,8 +621,7 @@ def _run_protocol_family(ws, proj, family_id, cases, pack_desc, subject_spec,
             {k: str(proj.target_meta[k]) for k in ("name", "version")}, build_subject(subject_spec))
     except protocols.ProtocolError as exc:
         raise SystemExit(f"[{family_id}] {exc}")
-    mandatory = (protocols.CITATION_MANDATORY if family_id == protocols.CITATION
-                 else protocols.DECISION_MANDATORY)
+    mandatory = protocols.MANDATORY[family_id]
     return lifecycle.finalize(
         ws, project=proj, family_id=family_id, family=pipeline.load_family(family_id),
         executor_id=executors.executor_for(family_id), cells=run["cells"], summary=run["summary"],
@@ -609,7 +658,7 @@ def _rejudge_lifecycle(ws, meta, args):
     if contract != "patient_multiturn_v1":
         raise SystemExit(
             f"re-judging is implemented for the patient contract; this run uses "
-            f"{contract!r}. The RAG, citation and decision endpoints are deterministic and are not "
+            f"{contract!r}. The RAG, citation, decision and robustness endpoints are deterministic and are not "
             f"produced by a judge, so there is nothing to re-score.")
     panel, _keys = _panel_and_keys(args.panel)
     pipeline.assess_panel(panel)          # >=2 distinct blinded providers, up front
@@ -713,7 +762,7 @@ def _reemit_after_adjudication(ws, meta):
         mode = analysis["claim_authority"]["project_mode"]
 
     summary = analysis.get("summary", {})
-    if analysis["executor"] in (executors.CITATION_PROTOCOL, executors.DECISION_PROTOCOL):
+    if analysis["executor"] in executors.PROJECT_PROTOCOLS:
         from . import protocol_families, unit_review
         summary = protocol_families.apply_review(
             analysis["family_id"], cells, summary, unit_review.load_adjudication(run))
@@ -1799,7 +1848,7 @@ def cmd_prompts(args):
     combined: dict = {}
     for family_id in sel["runnable_suites"]:
         ex = executors.resolve(family_id)
-        if ex.executor_id in (executors.CITATION_PROTOCOL, executors.DECISION_PROTOCOL):
+        if ex.executor_id in executors.PROJECT_PROTOCOLS:
             from . import protocol_families
             cases, _desc = packsource.resolve(proj.data.get("case_pack", {}), ex.pack_kind, base=proj.path)
             try:
@@ -2060,7 +2109,7 @@ def main(argv=None):
     pcorp.set_defaults(func=cmd_corpus)
     ppack = sub.add_parser("pack", help="case-pack studio: starter, validate, inspect, sign, diff")
     ppack.add_argument("action", choices=["starter", "validate", "inspect", "sign", "diff"],
-                       help="`starter` writes a fictional citation_sources or decision_rules pack to edit")
+                       help="`starter` writes a fictional citation_sources, decision_rules or robustness_cases pack to edit")
     ppack.add_argument("path", help="pack directory, or a builtin: id")
     ppack.add_argument("--other", default=None, help="second pack, for `diff`")
     ppack.add_argument("--reviewer", default=None, help="named clinician, for `sign`")
@@ -2070,7 +2119,7 @@ def main(argv=None):
     ppack.add_argument("--version", default=None)
     ppack.add_argument("--kind", default="patient_worlds",
                        choices=["patient_worlds", "clinician_vignette", "rag_corpus_bound",
-                                "citation_sources", "decision_rules"])
+                                "citation_sources", "decision_rules", "robustness_cases"])
     ppack.add_argument("--visibility", default=None,
                        choices=["public_dev", "private_qualification"])
     ppack.set_defaults(func=cmd_pack)

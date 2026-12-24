@@ -1,5 +1,9 @@
 # Paired clinical robustness assessment (experimental)
 
+> `run` has a simpler, deterministic version of this for products that can name an option
+> (`rewording_robustness`, `unsupported_inference`; see [Test your own system](TEST_YOUR_SYSTEM.md), section 9).
+> This page describes the detailed version, where clinicians judge free-text answers.
+
 This research workflow assesses whether a text-based clinical AI maintains
 appropriate, evidence-supported decisions when the same question is reworded
 or irrelevant context is added. A separate changed-context control tests

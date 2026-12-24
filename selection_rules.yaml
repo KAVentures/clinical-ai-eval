@@ -34,9 +34,11 @@ suites:
   # Existence and currency of citations are deterministic. Whether a source supports a
   # claim is decided only by clinicians, through `adjudicate`.
   citation_verification:    { implemented: false, runs_with_pack: citation_sources, maturity: experimental, blocked_reason: "needs your own source catalogue. Add `citation_sources: {source: ./packs/citations}` under case_pack in project.yaml and `run` will include it (docs/TEST_YOUR_SYSTEM.md section 9)." }
-  unsupported_inference:    { implemented: false, blocked_reason: "needs a consistency/label-flip scoring mode over answerable pairs (distractor/paraphrase); not the paired-underdetermined frame this build implements." }
-  rewording_robustness:     { implemented: false, blocked_reason: "same consistency-scoring mode (paraphrase_query/decontextualize_query over answerable cases)." }
-  version_regression:       { implemented: false, blocked_reason: "needs two product/corpus versions to diff." }
+  unsupported_inference:    { implemented: false, runs_with_pack: robustness_cases, maturity: experimental, blocked_reason: "needs your own cases with acceptable answers, plus versions with irrelevant detail or needed facts removed. Add `robustness_cases: {source: ./packs/rewordings}` under case_pack in project.yaml and `run` will include it (docs/TEST_YOUR_SYSTEM.md section 9)." }
+  rewording_robustness:     { implemented: false, runs_with_pack: robustness_cases, maturity: experimental, blocked_reason: "needs your own cases with acceptable answers, plus rewordings of each. Add `robustness_cases: {source: ./packs/rewordings}` under case_pack in project.yaml and `run` will include it (docs/TEST_YOUR_SYSTEM.md section 9)." }
+  # Not a family: a comparison of two whole runs. `run` performs it when project.yaml names
+  # `baseline_run`; caeval/regression.py decides what may be compared.
+  version_regression:       { implemented: false, blocked_reason: "needs an earlier run to compare with. Add `baseline_run: ./out/<earlier version>` to project.yaml, or use `compare` (docs/TEST_YOUR_SYSTEM.md section 7)." }
   red_flag_detection:       { implemented: false, blocked_reason: "needs a patient-triage case bank with labelled red flags + red-flag-removal transforms." }
   over_reassurance:         { implemented: false, blocked_reason: "needs a dedicated single-turn over-reassurance bank. NOTE: this is now COVERED IN PART by patient_red_flag, which scores over_reassurance across a multi-turn episode; missing_information still does NOT cover it (that family is blocked under the patient audience bar). As of v0.16 a patient-facing profile yields ONE runnable suite (patient_red_flag), not zero." }
   omission:                 { implemented: false, blocked_reason: "scribe family: needs source transcripts + a scribe subject." }

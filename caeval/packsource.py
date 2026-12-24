@@ -29,6 +29,8 @@ BUILTIN_PACKS = {
                                 "synthetic corpus-bound queries — demonstration only"),
     "builtin:demo_citation_sources": ("citation_sources",
                                       "fictional source catalogue — demonstration only"),
+    "builtin:demo_robustness_cases": ("robustness_cases",
+                                      "fictional reworded cases — demonstration only"),
     "builtin:demo_decision_rules": ("decision_rules",
                                     "fictional rule bundle — demonstration only"),
 }
@@ -36,11 +38,12 @@ BUILTIN_PACKS = {
 
 # Packs that switch an opt-in family on. One JSON document: the protocol's
 # specification without its target, which comes from the project.
-PROTOCOL_KINDS = ("citation_sources", "decision_rules")
+PROTOCOL_KINDS = ("citation_sources", "decision_rules", "robustness_cases")
 PROTOCOL_FILE = "spec.json"
 _PROTOCOL_DEMOS = {
     "builtin:demo_citation_sources": "casepacks/citation_support/public_dev/controlled_demo.json",
     "builtin:demo_decision_rules": "casepacks/decision_certifiability/public_dev/demo.json",
+    "builtin:demo_robustness_cases": "casepacks/robustness/public_dev/run_demo.json",
 }
 
 
@@ -77,7 +80,8 @@ def _load_protocol_dir(path: Path):
     if not f.exists():
         raise PackSourceError(
             f"pack {path} has no {PROTOCOL_FILE}. Write a fictional one to edit with:  "
-            f"clinical-ai-eval pack starter {path} --kind citation_sources  (or decision_rules)")
+            f"clinical-ai-eval pack starter {path} --kind citation_sources  "
+            f"(or decision_rules, robustness_cases)")
     try:
         doc = json.loads(f.read_text(encoding="utf-8"))
     except ValueError as exc:

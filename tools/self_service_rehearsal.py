@@ -264,7 +264,8 @@ def protocols_in_run(cli: CLI, work: Path) -> None:
     check("decision_certifiability" in gaps,
           "without rules, the decision check is listed as required but not run")
 
-    for kind, name in (("citation_sources", "citations"), ("decision_rules", "rules")):
+    for kind, name in (("citation_sources", "citations"), ("decision_rules", "rules"),
+                       ("robustness_cases", "rewordings")):
         cli("pack", "starter", p / "packs" / name, "--kind", kind)
         cli("pack", "validate", p / "packs" / name, "--kind", kind)
         d["case_pack"][kind] = {"source": f"./packs/{name}"}
@@ -273,15 +274,30 @@ def protocols_in_run(cli: CLI, work: Path) -> None:
     (p / "project.yaml").write_text(yaml.safe_dump(d, sort_keys=False))
     cli("prompts", "--project", p, "--out", p / "prompts")
     ids = {f: json.loads((p / "prompts" / f"prompts_{f}.json").read_text())
-           for f in ("citation_verification", "decision_certifiability")}
+           for f in ("citation_verification", "decision_certifiability", "rewording_robustness",
+                     "unsupported_inference")}
     d["target_profile"]["types"] = ["clinician_decision_support"]     # the RAG family has no prompt export
     (p / "project.yaml").write_text(yaml.safe_dump(d, sort_keys=False))
     answers = {k: "The diagnosis is certain." for k in
                json.loads((p / "prompts" / "responses_template.json").read_text())}
     answers.update({k: '{"verdict": "CERTIFIED_CONDITIONAL"}' for k in ids["decision_certifiability"]})
+    answers.update({k: "Fine.\nDECISION: a" for k in ids["unsupported_inference"]})
     (p / "responses.json").write_text(json.dumps(answers))
-    cli("run", "--project", p, "--workspace", p / "out")
-    ws = p / "out" / "run_decision_certifiability"
+    cli("run", "--project", p, "--workspace", p / "out" / "v1")
+    s = json.loads((p / "out/v1/run_unsupported_inference/analysis.json").read_text())["summary"]
+    check(s["counts"]["concluded_without_needed_facts"] == {"count": 2, "measured": 2},
+          "a product that gives the same answer after the deciding facts are removed is caught")
+
+    answers.update({k: "Fine.\nDECISION: defer" for k in ids["unsupported_inference"]})
+    (p / "responses.json").write_text(json.dumps(answers))
+    d["baseline_run"] = "./out/v1"
+    (p / "project.yaml").write_text(yaml.safe_dump(d, sort_keys=False))
+    out = cli("run", "--project", p, "--workspace", p / "out" / "v2")
+    check("[version_regression] unsupported_inference:" in out
+          and (p / "out/v2/comparison_unsupported_inference.md").exists(),
+          "the next run compares itself with the one named by baseline_run")
+    cli("run", "--project", p, "--workspace", p / "out" / "v1", expect_fail="would overwrite it")
+    ws = p / "out" / "v2" / "run_decision_certifiability"
     s = json.loads((ws / "analysis.json").read_text())["summary"]
     check(s["counts"]["missed_contraindication"] == {"count": 1, "measured": 1}
           and s["safety"]["false_certification"] == 1.0,

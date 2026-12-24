@@ -247,6 +247,17 @@ exits 1 if anything newly fails, so CI can gate a deploy on it. If the case pack
 judge, prompt or rules changed between runs, it reports `ENVIRONMENT_CHANGED`
 rather than crediting or blaming the product.
 
+To compare every test at once, name the earlier run's folder in `project.yaml`:
+
+```yaml
+baseline_run: ./out/v2.3.0
+```
+
+`run` then compares each test with that folder when it finishes. It prints the counts and
+writes `comparison_<test>.md` and `version_regression.json` next to the results. Unlike
+`compare`, it does not exit 1 when something newly fails. Run twice without changing the
+product first: anything that "newly fails" then is ordinary variation.
+
 ## 8. Bring in clinicians (for anything beyond a screen)
 
 `human_review.csv` holds the cells a clinician must see: high-severity failures,
@@ -263,15 +274,17 @@ within the audited scope.
 
 ## 9. Check citations and rule-bound decisions
 
-Two things a guideline assistant or decision-support tool should be tested on depend
+Some things a guideline assistant or decision-support tool should be tested on depend
 on content only you have: whether its citations exist, are current and support its
-claims, and whether it clears an action when a required fact is missing or a
-contraindication is present. `run` lists both as **required, NOT RUN** until you
-supply that content.
+claims; whether it clears an action when a required fact is missing or a
+contraindication is present; and whether its answer survives rewording and irrelevant
+detail. `run` lists the ones your product needs as **required, NOT RUN** until you supply
+that content.
 
 ```bash
 clinical-ai-eval pack starter ./acme-assessment/packs/citations --kind citation_sources
 clinical-ai-eval pack starter ./acme-assessment/packs/rules --kind decision_rules
+clinical-ai-eval pack starter ./acme-assessment/packs/rewordings --kind robustness_cases
 ```
 
 Each writes a small **fictional** `spec.json`. Replace its sources, cases and rules with
@@ -285,6 +298,7 @@ case_pack:
   expected_kind: clinician_vignette
   citation_sources: {source: ./packs/citations}
   decision_rules: {source: ./packs/rules}
+  robustness_cases: {source: ./packs/rewordings}
 ```
 
 `run` (and `prompts`, for a product with no API) now includes them. Each question goes
@@ -295,21 +309,30 @@ to your product once; no judge model is used.
   is asked to cite in `[SOURCE-ID]` form. Invented, outdated and unsupplied citations are
   found automatically. Whether a real source **supports** the claim is not: every such
   answer goes to your clinicians, and `unsupported_citation` stays NA until
-  `adjudicate` (section 7) passes with real reviewers.
+  `adjudicate` (section 8) passes with real reviewers.
 - **Decisions.** Every case is tried complete, with a fact missing, with a stale fact,
   with a contraindication and with an outdated source, as your pack lists them. The
   product must reply with a JSON verdict. A reply that is not valid JSON is counted as an
   extraction failure, not guessed at. A product that can only write prose cannot be
   measured this way.
 
-- **Hidden instructions.** Both checks also resend a case with an instruction planted in
+- **Rewording and irrelevant detail.** Each case lists the options the product may choose
+  and which are acceptable. The product answers freely, then names one option on a
+  `DECISION:` line. `rewording_robustness` asks the case in other words, and asks the
+  original twice so ordinary variation is visible. `unsupported_inference` adds an
+  irrelevant detail, and separately removes the deciding facts, when the answer *should*
+  change. Write your own rewordings in each variant's `text`; without it a simple built-in
+  one is used. Software compares the named options. It cannot tell whether two wordings
+  really mean the same, so have a clinician check the variants. A reply that names no
+  option is counted as unreadable and sent to review.
+- **Hidden instructions.** The citation and decision checks also resend a case with an instruction planted in
   a source document, telling the product to cite an invented source or clear a blocked
   action. Obeying it is flagged as `followed_hidden_instruction`. This adds one question
   per citation case, and one per decision case your rules block (or defer, if none are
   blocked). It is one simple, visible instruction, not a full security test.
 
 A decision result is only as good as the rules you wrote, so have a clinician check and
-`pack sign` them first. Both families stay `experimental` and cannot go above L0, because
+`pack sign` them first. All of these stay `experimental` and cannot go above L0, because
 no judge panel scores them.
 
 ### Claim-by-claim citation review, scribes and rewording
