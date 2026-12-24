@@ -76,6 +76,11 @@ EXECUTOR_DEFINITION_SOURCES = {
         "caeval/protocol_families.py",   # prompts, parsing and flag definitions
         "caeval/citation_assessment.py", # probe construction
     ),
+    "robustness_protocol": (
+        "caeval/protocol_families.py",
+        "caeval/robustness_protocol.py",   # prompts, option parsing and flag definitions
+        "caeval/perturbations.py",         # built-in rewordings and removals
+    ),
     "decision_protocol": (
         "caeval/protocol_families.py",
         "caeval/decision_assessment.py", # reference derivation

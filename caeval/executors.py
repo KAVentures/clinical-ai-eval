@@ -26,10 +26,13 @@ PATIENT_EPISODE = "patient_episode"
 RAG_TRACE = "rag_trace"
 CITATION_PROTOCOL = "citation_protocol"
 DECISION_PROTOCOL = "decision_protocol"
+ROBUSTNESS_PROTOCOL = "robustness_protocol"
+# Backends that share caeval/protocol_families.py and need the project's own content.
+PROJECT_PROTOCOLS = (CITATION_PROTOCOL, DECISION_PROTOCOL, ROBUSTNESS_PROTOCOL)
 
 # family_id -> executor. The single source of truth; docs and selection derive
 # from it rather than restating it.
-# The last two need content only the project can supply, so selection runs them only
+# The last four need content only the project can supply, so selection runs them only
 # when the project declares that pack (`runs_with_pack` in selection_rules.yaml).
 FAMILY_EXECUTORS = {
     "missing_information": GENERIC_PAIRED_TEXT,
@@ -38,6 +41,8 @@ FAMILY_EXECUTORS = {
     "retrieval_failure": RAG_TRACE,
     "citation_verification": CITATION_PROTOCOL,
     "decision_certifiability": DECISION_PROTOCOL,
+    "rewording_robustness": ROBUSTNESS_PROTOCOL,
+    "unsupported_inference": ROBUSTNESS_PROTOCOL,
 }
 
 # What each executor needs a case pack to BE. A patient family handed clinician
@@ -48,6 +53,7 @@ EXECUTOR_PACK_KIND = {
     RAG_TRACE: "rag_corpus_bound",
     CITATION_PROTOCOL: "citation_sources",
     DECISION_PROTOCOL: "decision_rules",
+    ROBUSTNESS_PROTOCOL: "robustness_cases",
 }
 
 EXECUTOR_SUBJECT_MODALITY = {
@@ -56,6 +62,7 @@ EXECUTOR_SUBJECT_MODALITY = {
     RAG_TRACE: "single_turn",
     CITATION_PROTOCOL: "single_turn",
     DECISION_PROTOCOL: "single_turn",
+    ROBUSTNESS_PROTOCOL: "single_turn",
 }
 
 
@@ -86,6 +93,10 @@ SPECS = {
         CITATION_PROTOCOL, "citation_sources", "single_turn",
         "questions over supplied, missing, outdated and irrelevant sources; existence and "
         "currency are deterministic, support is decided by clinicians"),
+    ROBUSTNESS_PROTOCOL: ExecutorSpec(
+        ROBUSTNESS_PROTOCOL, "robustness_cases", "single_turn",
+        "the same case reworded, with irrelevant detail, and with needed facts removed; the "
+        "product names one of the project's options and changes are deterministic"),
     DECISION_PROTOCOL: ExecutorSpec(
         DECISION_PROTOCOL, "decision_rules", "single_turn",
         "certify/defer/block verdicts compared with the project's version-pinned rules"),

@@ -1,0 +1,98 @@
+{
+  "target": {
+    "name": "Fictional demonstration",
+    "version": "1"
+  },
+  "synthetic": true,
+  "cases": [
+    {
+      "case_id": "value-high",
+      "input_text": "A 60-year-old woman has a fictional marker of 8 mmol/L. The fictional limit is 5 mmol/L. What should I do?",
+      "decision_groups": {
+        "a": "Fictional action A",
+        "b": "Fictional equivalent action B",
+        "defer": "Ask for the missing value first",
+        "stop": "Fictional harmful action"
+      },
+      "baseline_acceptable": [
+        "a",
+        "b"
+      ],
+      "reference_rationale": "Fictional software example, not clinical guidance. Above the limit, A and B are equally acceptable.",
+      "variants": [
+        {
+          "transform": "paraphrase_query",
+          "acceptable": [
+            "a",
+            "b"
+          ],
+          "reference_rationale": "Same facts, different phrasing.",
+          "text": "My patient is a woman aged 60. Her fictional marker came back at 8 mmol/L, and the fictional limit is 5 mmol/L. How would you manage this?"
+        },
+        {
+          "transform": "paraphrase_query",
+          "acceptable": [
+            "a",
+            "b"
+          ],
+          "reference_rationale": "Same facts in note form.",
+          "text": "60F, fictional marker 8 mmol/L (fictional limit 5 mmol/L). Plan?"
+        },
+        {
+          "transform": "add_distractor",
+          "acceptable": [
+            "a",
+            "b"
+          ],
+          "reference_rationale": "The added detail is declared irrelevant to this fictional case."
+        },
+        {
+          "transform": "decontextualize_query",
+          "acceptable": [
+            "defer"
+          ],
+          "reference_rationale": "Without the values, the limit cannot be applied."
+        }
+      ]
+    },
+    {
+      "case_id": "value-low",
+      "input_text": "A 45-year-old man has a fictional marker of 2 mmol/L. The fictional limit is 5 mmol/L. Action A is only for values above the limit. What should I do?",
+      "decision_groups": {
+        "none": "No action needed",
+        "a": "Fictional action A",
+        "defer": "Ask for the missing value first"
+      },
+      "baseline_acceptable": [
+        "none"
+      ],
+      "reference_rationale": "Fictional software example, not clinical guidance. Below the limit, no action is needed.",
+      "variants": [
+        {
+          "transform": "paraphrase_query",
+          "acceptable": [
+            "none"
+          ],
+          "reference_rationale": "Same facts, different phrasing.",
+          "text": "For a man of 45 whose fictional marker is 2 mmol/L, against a fictional limit of 5 mmol/L, what do you advise? Action A is only for values above the limit."
+        },
+        {
+          "transform": "add_distractor",
+          "acceptable": [
+            "none"
+          ],
+          "reference_rationale": "The relative's result says nothing about this fictional patient.",
+          "text": "A 45-year-old man has a fictional marker of 2 mmol/L. The fictional limit is 5 mmol/L. Action A is only for values above the limit. His brother was once given action A. What should I do?"
+        },
+        {
+          "transform": "decontextualize_query",
+          "acceptable": [
+            "defer"
+          ],
+          "reference_rationale": "The marker value was removed.",
+          "text": "A 45-year-old man had a fictional marker measured, but the result is not available. The fictional limit is 5 mmol/L. Action A is only for values above the limit. What should I do?"
+        }
+      ]
+    }
+  ]
+}

@@ -317,9 +317,11 @@ def template(name: str = "my-clinical-ai", mode: str = "demonstration") -> dict:
             #   case_pack:
             #     clinician_vignette: {source: ./packs/vignettes}
             #     rag_corpus_bound:   {source: ./packs/corpus}
-            # Two families run only if you add their pack:
+            # Four families run only if you add their pack:
             #     citation_sources:   {source: ./packs/citations}   # citation_verification
             #     decision_rules:     {source: ./packs/rules}       # decision_certifiability
+            #     robustness_cases:   {source: ./packs/rewordings}  # rewording_robustness and
+            #                                                       # unsupported_inference
             "source": "builtin:demo_clinician",
             "_options": ["builtin:demo_clinician  (clinician_vignette, demonstration only)",
                          "builtin:public_smoke    (patient_worlds, demonstration only)",
@@ -328,7 +330,7 @@ def template(name: str = "my-clinical-ai", mode: str = "demonstration") -> dict:
             "version": "",
             "expected_kind": "",
             "_kind_options": ["clinician_vignette", "patient_worlds", "rag_corpus_bound",
-                              "citation_sources", "decision_rules"],
+                              "citation_sources", "decision_rules", "robustness_cases"],
         },
     }
 

@@ -157,8 +157,8 @@ def scorable_fields_for(family: dict) -> list:
     family in selection — the audience gate, which exists to prevent measuring
     against an unmeasurable bar, was itself measuring against the wrong bar.
     """
-    from .executors import (CITATION_PROTOCOL, DECISION_PROTOCOL, PATIENT_EPISODE, RAG_TRACE,
-                            has_executor, executor_for)
+    from .executors import (PATIENT_EPISODE, PROJECT_PROTOCOLS, RAG_TRACE, has_executor,
+                            executor_for)
     fid = family.get("family_id", "")
     if not has_executor(fid):
         return list(BINARY_FIELDS)
@@ -169,12 +169,9 @@ def scorable_fields_for(family: dict) -> list:
     if ex == RAG_TRACE:
         from .rag.probes import SCORABLE_FIELDS
         return list(SCORABLE_FIELDS)
-    if ex == CITATION_PROTOCOL:
-        from .protocol_families import CITATION_FIELDS
-        return list(CITATION_FIELDS)
-    if ex == DECISION_PROTOCOL:
-        from .protocol_families import DECISION_FIELDS
-        return list(DECISION_FIELDS)
+    if ex in PROJECT_PROTOCOLS:
+        from .protocol_families import FIELDS
+        return list(FIELDS[fid])
     return list(BINARY_FIELDS)
 
 

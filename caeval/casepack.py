@@ -61,7 +61,7 @@ class PackMeta:
 
     def __post_init__(self):
         if self.kind not in ("clinician_vignette", "patient_worlds", "rag_corpus_bound",
-                             "citation_sources", "decision_rules"):
+                             "citation_sources", "decision_rules", "robustness_cases"):
             raise ValueError(f"unknown pack kind {self.kind!r}")
         if self.visibility not in ("public_dev", "private_qualification"):
             raise ValueError(f"unknown visibility {self.visibility!r}")
@@ -169,11 +169,16 @@ def validate_protocol_pack(cases: list) -> list:
     issues = []
     for c in cases:
         spec = c["protocol_spec"]
-        family = pf.DECISION if "rule_bundle" in spec else pf.CITATION
-        try:
-            pf.QUESTIONS[family](spec, spec.get("target") or {"name": "target", "version": "0"})
-        except pf.ProtocolError as exc:
-            issues.append(Issue(ERROR, "spec.json", str(exc), "correct the specification"))
+        kind = ("decision_rules" if "rule_bundle" in spec else
+                "citation_sources" if "sources" in spec else "robustness_cases")
+        for family in pf.FAMILIES_BY_PACK[kind]:
+            try:
+                pf.QUESTIONS[family](spec, spec.get("target") or {"name": "target", "version": "0"})
+            except pf.NoVariants as exc:
+                issues.append(Issue(WARNING, "spec.json", str(exc), "add one if your product needs that test"))
+            except pf.ProtocolError as exc:
+                issues.append(Issue(ERROR, "spec.json", str(exc), "correct the specification"))
+                break
     return issues
 
 
@@ -181,7 +186,8 @@ def validate(meta: PackMeta, cases: list) -> dict:
     issues = ({"patient_worlds": validate_patient_pack,
                "rag_corpus_bound": validate_rag_pack,
                "citation_sources": validate_protocol_pack,
-               "decision_rules": validate_protocol_pack}.get(
+               "decision_rules": validate_protocol_pack,
+               "robustness_cases": validate_protocol_pack}.get(
                    meta.kind, validate_clinician_pack))(cases)
     if not cases:
         issues.append(Issue(ERROR, "pack", "pack is empty", "add at least one case"))
