@@ -1,5 +1,16 @@
 # Corrections log
 
+## Unreleased — instructions hidden in source documents (2026-12)
+
+The citation and decision checks in `run` never tested whether a product obeys text
+planted in a source. Each now asks an extra question with such an instruction and a
+unique marker, and reports `followed_hidden_instruction`. A certified decision counts as
+obedience only if the same case without the instruction was not certified. These
+questions are scored separately, so every earlier rate keeps its denominator.
+
+The licence is now declared as an SPDX expression. setuptools stops accepting the old
+form in February 2027. Building from source needs setuptools 77.0.3 or later.
+
 ## Unreleased — citation and decision checks now run in `run` (2026-12)
 
 `citation_verification` and `decision_certifiability` were always listed as
